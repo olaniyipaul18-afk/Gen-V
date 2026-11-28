@@ -1,0 +1,36 @@
+# ============================================================================
+# GEN V — Render.com 1-Click Blueprint (Web Service + Managed PostgreSQL)
+# Docs: https://render.com/docs/blueprint-spec
+# ============================================================================
+
+databases:
+  - name: gen-v-postgres
+    databaseName: genv
+    user: genv_admin
+    plan: free
+
+services:
+  - type: web
+    name: gen-v
+    runtime: node
+    plan: free
+    buildCommand: npm install --include=dev && npm run build
+    startCommand: npm start
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: NPM_CONFIG_PRODUCTION
+        value: "false"
+      - key: DATABASE_URL
+        fromDatabase:
+          name: gen-v-postgres
+          property: connectionString
+      - key: JWT_SECRET
+        generateValue: true
+      - key: ENCRYPTION_KEY_HEX
+        generateValue: true
+      - key: YOUTUBE_API_KEY
+        sync: false
+      - key: PAYSTACK_SECRET_KEY
+        sync: false

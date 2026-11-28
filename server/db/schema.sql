@@ -1,0 +1,592 @@
+-- ============================================================================
+-- GEN V (Generation Value) — Production PostgreSQL Schema
+-- Covers all MVP.pdf §16 tables + Beyond-Subscriber-Growth & Membership modules
+-- ============================================================================
+
+-- 1. Core Identity & Roles
+CREATE TABLE IF NOT EXISTS users (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  email TEXT NOT NULL UNIQUE,
+  password_hash TEXT NOT NULL,
+  google_id TEXT UNIQUE,
+  email_verified BOOLEAN NOT NULL DEFAULT FALSE,
+  verification_token TEXT,
+  reset_token TEXT,
+  reset_token_expires TIMESTAMPTZ,
+  is_demo BOOLEAN NOT NULL DEFAULT FALSE,
+  last_login_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS roles (
+  id SERIAL PRIMARY KEY,
+  slug TEXT NOT NULL UNIQUE CHECK (slug IN ('creator', 'pod_leader', 'admin_moderator', 'community_admin')),
+  name TEXT NOT NULL,
+  description TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS user_roles (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  role_id INTEGER NOT NULL REFERENCES roles(id) ON DELETE CASCADE,
+  assigned_by UUID REFERENCES users(id) ON DELETE SET NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  UNIQUE (user_id, role_id)
+);
+
+-- 2. Profiles (with encrypted phone & NDPA compliance)
+CREATE TABLE IF NOT EXISTS profiles (
+  user_id UUID PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+  full_name TEXT NOT NULL,
+  display_name TEXT NOT NULL,
+  avatar_url TEXT,
+  country TEXT NOT NULL DEFAULT 'Nigeria',
+  city TEXT NOT NULL DEFAULT 'Lagos',
+  timezone TEXT NOT NULL DEFAULT 'Africa/Lagos',
+  bio TEXT DEFAULT '',
+  phone_encrypted TEXT,
+  date_of_birth DATE,
+  adult_confirmed BOOLEAN NOT NULL DEFAULT FALSE,
+  ndpa_consent BOOLEAN NOT NULL DEFAULT FALSE,
+  ndpa_consent_at TIMESTAMPTZ,
+  terms_accepted BOOLEAN NOT NULL DEFAULT FALSE,
+  terms_accepted_at TIMESTAMPTZ,
+  onboarding_step INTEGER NOT NULL DEFAULT 1,
+  onboarding_completed BOOLEAN NOT NULL DEFAULT FALSE,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+-- 3. Tracks, Niches & Sub-Niches
+CREATE TABLE IF NOT EXISTS tracks (
+  id SERIAL PRIMARY KEY,
+  slug TEXT NOT NULL UNIQUE,
+  name TEXT NOT NULL,
+  description TEXT NOT NULL,
+  min_uploads_per_month INTEGER NOT NULL DEFAULT 4,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS niches (
+  id SERIAL PRIMARY KEY,
+  name TEXT NOT NULL UNIQUE,
+  slug TEXT NOT NULL UNIQUE,
+  category_group TEXT NOT NULL DEFAULT 'General',
+  is_active BOOLEAN NOT NULL DEFAULT TRUE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS sub_niches (
+  id SERIAL PRIMARY KEY,
+  niche_id INTEGER NOT NULL REFERENCES niches(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  slug TEXT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  UNIQUE (niche_id, slug)
+);
+
+-- 4. Creator Profiles, Niches, Skills, Goals & YouTube Channels
+CREATE TABLE IF NOT EXISTS creator_profiles (
+  user_id UUID PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+  track_id INTEGER REFERENCES tracks(id) ON DELETE SET NULL,
+  primary_niche_id INTEGER REFERENCES niches(id) ON DELETE SET NULL,
+  posting_frequency_monthly INTEGER NOT NULL DEFAULT 4 CHECK (posting_frequency_monthly >= 1),
+  member_status TEXT NOT NULL DEFAULT 'ACTIVE' CHECK (member_status IN ('ACTIVE', 'WARNING', 'PAUSED', 'SUSPENDED', 'EVICTED')),
+  warning_started_at TIMESTAMPTZ,
+  paused_at TIMESTAMPTZ,
+  pause_reason TEXT,
+  warnings_90d_count INTEGER NOT NULL DEFAULT 0,
+  current_streak INTEGER NOT NULL DEFAULT 0,
+  longest_streak INTEGER NOT NULL DEFAULT 0,
+  reciprocity_balance INTEGER NOT NULL DEFAULT 0,
+  current_rank TEXT NOT NULL DEFAULT 'Seed' CHECK (current_rank IN ('Seed', 'Spark', 'Riser', 'Builder', 'Trailblazer', 'Icon')),
+  membership_status TEXT NOT NULL DEFAULT 'ACTIVE' CHECK (membership_status IN ('PENDING', 'ACTIVE', 'PAST_DUE', 'WAIVED')),
+  membership_approved_at TIMESTAMPTZ DEFAULT NOW(),
+  target_completion_date DATE DEFAULT (CURRENT_DATE + INTERVAL '360 days'),
+  open_to_collab BOOLEAN NOT NULL DEFAULT TRUE,
+  open_to_mentor BOOLEAN NOT NULL DEFAULT FALSE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS creator_niches (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  niche_id INTEGER NOT NULL REFERENCES niches(id) ON DELETE CASCADE,
+  sub_niche_id INTEGER REFERENCES sub_niches(id) ON DELETE SET NULL,
+  is_primary BOOLEAN NOT NULL DEFAULT FALSE,
+  UNIQUE (user_id, niche_id)
+);
+
+CREATE TABLE IF NOT EXISTS creator_skills (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  skill_name TEXT NOT NULL,
+  proficiency TEXT NOT NULL DEFAULT 'Intermediate',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS creator_goals (
+  user_id UUID PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+  baseline_subscribers INTEGER NOT NULL DEFAULT 0,
+  target_subscribers INTEGER NOT NULL DEFAULT 1000,
+  baseline_watch_hours INTEGER NOT NULL DEFAULT 0,
+  target_watch_hours INTEGER NOT NULL DEFAULT 4000,
+  baseline_shorts_views INTEGER NOT NULL DEFAULT 0,
+  baseline_videos_count INTEGER NOT NULL DEFAULT 0,
+  monthly_upload_goal INTEGER NOT NULL DEFAULT 4,
+  target_date DATE NOT NULL DEFAULT (CURRENT_DATE + INTERVAL '360 days'),
+  personal_why TEXT DEFAULT '',
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS youtube_channels (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id UUID NOT NULL UNIQUE REFERENCES users(id) ON DELETE CASCADE,
+  channel_id TEXT,
+  channel_url TEXT NOT NULL,
+  channel_name TEXT NOT NULL,
+  channel_handle TEXT,
+  description TEXT DEFAULT '',
+  category TEXT DEFAULT 'Entertainment',
+  thumbnail_url TEXT,
+  verification_mode TEXT NOT NULL DEFAULT 'MANUAL_ADMIN' CHECK (verification_mode IN ('OAUTH_API', 'PUBLIC_API', 'MANUAL_ADMIN')),
+  verification_status TEXT NOT NULL DEFAULT 'VERIFIED' CHECK (verification_status IN ('PENDING', 'VERIFIED', 'REJECTED')),
+  oauth_token_encrypted TEXT,
+  subscribers_count INTEGER NOT NULL DEFAULT 0,
+  watch_hours INTEGER NOT NULL DEFAULT 0,
+  shorts_views INTEGER NOT NULL DEFAULT 0,
+  videos_count INTEGER NOT NULL DEFAULT 0,
+  last_synced_at TIMESTAMPTZ DEFAULT NOW(),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+-- 5. Pods, Pod Members & Weekly Commitments
+CREATE TABLE IF NOT EXISTS pods (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  pod_number INTEGER NOT NULL UNIQUE,
+  name TEXT NOT NULL,
+  description TEXT NOT NULL DEFAULT '',
+  capacity INTEGER NOT NULL DEFAULT 40,
+  leader_user_id UUID REFERENCES users(id) ON DELETE SET NULL,
+  whatsapp_link TEXT DEFAULT '',
+  focus_niches JSONB NOT NULL DEFAULT '[]'::jsonb,
+  cohort_cycle TEXT NOT NULL DEFAULT 'Cohort 1 — 360-Day Sprint',
+  last_policy_audit_at TIMESTAMPTZ,
+  last_policy_audit_notes TEXT,
+  is_active BOOLEAN NOT NULL DEFAULT TRUE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS pod_members (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  pod_id UUID NOT NULL REFERENCES pods(id) ON DELETE CASCADE,
+  user_id UUID NOT NULL UNIQUE REFERENCES users(id) ON DELETE CASCADE,
+  role_in_pod TEXT NOT NULL DEFAULT 'MEMBER' CHECK (role_in_pod IN ('MEMBER', 'POD_LEADER')),
+  flagged_inactive BOOLEAN NOT NULL DEFAULT FALSE,
+  flag_note TEXT,
+  flagged_at TIMESTAMPTZ,
+  joined_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS commitments (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  week_start DATE NOT NULL,
+  daily_actions_target INTEGER NOT NULL DEFAULT 21,
+  daily_actions_completed INTEGER NOT NULL DEFAULT 0,
+  videos_target INTEGER NOT NULL DEFAULT 1,
+  videos_published INTEGER NOT NULL DEFAULT 0,
+  completion_pct NUMERIC(5,2) NOT NULL DEFAULT 0,
+  status TEXT NOT NULL DEFAULT 'ON_TRACK' CHECK (status IN ('ON_TRACK', 'AT_RISK', 'COMPLETED', 'MISSED')),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  UNIQUE (user_id, week_start)
+);
+
+-- 6. Daily Action Engine, Verification & Reciprocity Ledger
+CREATE TABLE IF NOT EXISTS assignments (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  cycle_date DATE NOT NULL DEFAULT CURRENT_DATE,
+  slot_number INTEGER NOT NULL DEFAULT 1 CHECK (slot_number BETWEEN 1 AND 10),
+  subscriber_user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  target_user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  target_channel_id UUID REFERENCES youtube_channels(id) ON DELETE SET NULL,
+  match_reason TEXT NOT NULL DEFAULT 'NICHE_ADJACENT' CHECK (match_reason IN ('NICHE_ADJACENT', 'POD_CROSS_POLLINATION', 'FAIR_ROTATION', 'MANUAL_ADMIN')),
+  status TEXT NOT NULL DEFAULT 'PENDING' CHECK (status IN ('PENDING', 'SUBMITTED_PROOF', 'VERIFIED', 'FAILED', 'EXPIRED', 'CANCELLED')),
+  opened_channel BOOLEAN NOT NULL DEFAULT FALSE,
+  watched_sample BOOLEAN NOT NULL DEFAULT FALSE,
+  left_comment BOOLEAN NOT NULL DEFAULT FALSE,
+  deadline_utc TIMESTAMPTZ NOT NULL,
+  assigned_by UUID REFERENCES users(id) ON DELETE SET NULL,
+  completed_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  CHECK (subscriber_user_id <> target_user_id)
+);
+
+CREATE TABLE IF NOT EXISTS assignment_actions (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  assignment_id UUID NOT NULL REFERENCES assignments(id) ON DELETE CASCADE,
+  actor_user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  action_type TEXT NOT NULL,
+  metadata JSONB NOT NULL DEFAULT '{}'::jsonb,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS verification_records (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  assignment_id UUID NOT NULL UNIQUE REFERENCES assignments(id) ON DELETE CASCADE,
+  method TEXT NOT NULL CHECK (method IN ('YOUTUBE_OAUTH_API', 'SCREENSHOT_PROOF', 'ADMIN_OVERRIDE')),
+  proof_reference TEXT DEFAULT '',
+  watched_video_title TEXT DEFAULT '',
+  comment_excerpt TEXT DEFAULT '',
+  screenshot_data_url TEXT,
+  status TEXT NOT NULL DEFAULT 'APPROVED' CHECK (status IN ('PENDING_REVIEW', 'APPROVED', 'REJECTED')),
+  reviewed_by UUID REFERENCES users(id) ON DELETE SET NULL,
+  reviewed_at TIMESTAMPTZ,
+  rejection_reason TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS reciprocity_ledger (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  assignment_id UUID REFERENCES assignments(id) ON DELETE SET NULL,
+  delta INTEGER NOT NULL,
+  balance_after INTEGER NOT NULL,
+  entry_type TEXT NOT NULL CHECK (entry_type IN ('OUTBOUND_COMPLETED', 'INBOUND_ASSIGNED', 'ADMIN_ADJUSTMENT', 'INITIAL_SEED')),
+  description TEXT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+-- 7. Member Status Timeline, Leave of Absence & Appeals
+CREATE TABLE IF NOT EXISTS member_status_history (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  previous_status TEXT NOT NULL,
+  new_status TEXT NOT NULL,
+  reason TEXT NOT NULL,
+  triggered_by TEXT NOT NULL CHECK (triggered_by IN ('AUTOMATION_ENGINE', 'ADMIN', 'MODERATOR', 'POD_LEADER_FLAG', 'LEAVE_OF_ABSENCE', 'AUTO_RECOVERY')),
+  actor_user_id UUID REFERENCES users(id) ON DELETE SET NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS leave_requests (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  reason_category TEXT NOT NULL CHECK (reason_category IN ('ILLNESS', 'TRAVEL', 'EXAMS', 'FAMILY', 'PRODUCTION_BREAK', 'OTHER')),
+  reason_detail TEXT NOT NULL,
+  days_requested INTEGER NOT NULL CHECK (days_requested BETWEEN 1 AND 3),
+  start_date DATE NOT NULL,
+  end_date DATE NOT NULL,
+  status TEXT NOT NULL DEFAULT 'APPROVED' CHECK (status IN ('PENDING', 'APPROVED', 'COMPLETED', 'REJECTED')),
+  reviewed_by UUID REFERENCES users(id) ON DELETE SET NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS appeals (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  status_at_appeal TEXT NOT NULL,
+  appeal_reason TEXT NOT NULL,
+  supporting_evidence TEXT DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'OPEN' CHECK (status IN ('OPEN', 'UNDER_REVIEW', 'APPROVED', 'DENIED')),
+  decided_by UUID REFERENCES users(id) ON DELETE SET NULL,
+  decision_note TEXT,
+  decided_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+-- 8. Analytics, Snapshots, Milestones, Achievements & Consistency Ranking
+CREATE TABLE IF NOT EXISTS analytics (
+  user_id UUID PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+  current_subscribers INTEGER NOT NULL DEFAULT 0,
+  subscribers_gained_30d INTEGER NOT NULL DEFAULT 0,
+  subscribers_gained_total INTEGER NOT NULL DEFAULT 0,
+  watch_hours_total INTEGER NOT NULL DEFAULT 0,
+  watch_hours_30d INTEGER NOT NULL DEFAULT 0,
+  shorts_views_total INTEGER NOT NULL DEFAULT 0,
+  videos_published_total INTEGER NOT NULL DEFAULT 0,
+  videos_published_30d INTEGER NOT NULL DEFAULT 0,
+  completion_rate_pct NUMERIC(5,2) NOT NULL DEFAULT 100.0,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS analytics_snapshots (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  snapshot_date DATE NOT NULL,
+  subscribers INTEGER NOT NULL DEFAULT 0,
+  watch_hours INTEGER NOT NULL DEFAULT 0,
+  shorts_views INTEGER NOT NULL DEFAULT 0,
+  videos_count INTEGER NOT NULL DEFAULT 0,
+  daily_actions_completed INTEGER NOT NULL DEFAULT 0,
+  UNIQUE (user_id, snapshot_date)
+);
+
+CREATE TABLE IF NOT EXISTS milestones (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  threshold INTEGER NOT NULL CHECK (threshold IN (100, 250, 500, 750, 1000)),
+  rank_name TEXT NOT NULL CHECK (rank_name IN ('Spark', 'Riser', 'Builder', 'Trailblazer', 'Icon')),
+  achieved_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  UNIQUE (user_id, threshold)
+);
+
+CREATE TABLE IF NOT EXISTS achievements (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  badge_slug TEXT NOT NULL,
+  badge_name TEXT NOT NULL,
+  badge_description TEXT NOT NULL,
+  awarded_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  UNIQUE (user_id, badge_slug)
+);
+
+CREATE TABLE IF NOT EXISTS ranking (
+  user_id UUID PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+  pod_id UUID REFERENCES pods(id) ON DELETE SET NULL,
+  consistency_score NUMERIC(6,2) NOT NULL DEFAULT 0,
+  community_rank_pos INTEGER NOT NULL DEFAULT 1,
+  pod_rank_pos INTEGER NOT NULL DEFAULT 1,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+-- 9. Membership Subscriptions (₦500/month)
+CREATE TABLE IF NOT EXISTS subscription_payments (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  amount_ngn INTEGER NOT NULL DEFAULT 500,
+  currency TEXT NOT NULL DEFAULT 'NGN',
+  provider TEXT NOT NULL DEFAULT 'PAYSTACK' CHECK (provider IN ('PAYSTACK', 'MANUAL_ADMIN', 'DEMO_GRANT')),
+  reference TEXT NOT NULL UNIQUE,
+  billing_period_start DATE NOT NULL DEFAULT CURRENT_DATE,
+  billing_period_end DATE NOT NULL DEFAULT (CURRENT_DATE + INTERVAL '30 days'),
+  status TEXT NOT NULL DEFAULT 'PAID' CHECK (status IN ('PAID', 'PENDING', 'FAILED')),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+-- 10. Beyond Subscriber Growth: Academy, Conferences/Workshops, Mentorship/Collabs, Challenges & Discussions
+CREATE TABLE IF NOT EXISTS training_programs (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  title TEXT NOT NULL,
+  category TEXT NOT NULL,
+  level TEXT NOT NULL DEFAULT 'All Creators',
+  duration_minutes INTEGER NOT NULL DEFAULT 45,
+  instructor_name TEXT NOT NULL,
+  instructor_role TEXT NOT NULL,
+  summary TEXT NOT NULL,
+  modules_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+  enrolled_count INTEGER NOT NULL DEFAULT 0,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS program_enrollments (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  program_id UUID NOT NULL REFERENCES training_programs(id) ON DELETE CASCADE,
+  user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  completed_modules JSONB NOT NULL DEFAULT '[]'::jsonb,
+  progress_pct INTEGER NOT NULL DEFAULT 0,
+  completed_at TIMESTAMPTZ,
+  enrolled_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  UNIQUE (program_id, user_id)
+);
+
+CREATE TABLE IF NOT EXISTS events (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  title TEXT NOT NULL,
+  event_type TEXT NOT NULL CHECK (event_type IN ('VIRTUAL_CONFERENCE', 'PHYSICAL_CONFERENCE', 'WORKSHOP', 'MASTERCLASS', 'POD_SYNC')),
+  location_or_link TEXT NOT NULL,
+  city TEXT NOT NULL DEFAULT 'Virtual / Pan-African',
+  starts_at TIMESTAMPTZ NOT NULL,
+  ends_at TIMESTAMPTZ NOT NULL,
+  host_name TEXT NOT NULL,
+  capacity INTEGER NOT NULL DEFAULT 500,
+  rsvp_count INTEGER NOT NULL DEFAULT 0,
+  description TEXT NOT NULL,
+  is_featured BOOLEAN NOT NULL DEFAULT FALSE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS event_rsvps (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  event_id UUID NOT NULL REFERENCES events(id) ON DELETE CASCADE,
+  user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  status TEXT NOT NULL DEFAULT 'GOING' CHECK (status IN ('GOING', 'INTERESTED')),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  UNIQUE (event_id, user_id)
+);
+
+CREATE TABLE IF NOT EXISTS collaborations (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  creator_user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  collab_type TEXT NOT NULL CHECK (collab_type IN ('COLLAB_REQUEST', 'MENTORSHIP_OFFER', 'MENTORSHIP_REQUEST', 'CREW_SWAP')),
+  title TEXT NOT NULL,
+  niche_id INTEGER REFERENCES niches(id) ON DELETE SET NULL,
+  location TEXT NOT NULL DEFAULT 'Remote / Any City',
+  description TEXT NOT NULL,
+  spots_available INTEGER NOT NULL DEFAULT 2,
+  status TEXT NOT NULL DEFAULT 'OPEN' CHECK (status IN ('OPEN', 'MATCHED', 'CLOSED')),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS collaboration_responses (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  collaboration_id UUID NOT NULL REFERENCES collaborations(id) ON DELETE CASCADE,
+  responder_user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  pitch_message TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'PENDING' CHECK (status IN ('PENDING', 'ACCEPTED', 'DECLINED')),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  UNIQUE (collaboration_id, responder_user_id)
+);
+
+CREATE TABLE IF NOT EXISTS challenges (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  title TEXT NOT NULL,
+  challenge_type TEXT NOT NULL,
+  description TEXT NOT NULL,
+  reward_description TEXT NOT NULL,
+  starts_at TIMESTAMPTZ NOT NULL,
+  ends_at TIMESTAMPTZ NOT NULL,
+  entries_count INTEGER NOT NULL DEFAULT 0,
+  status TEXT NOT NULL DEFAULT 'ACTIVE' CHECK (status IN ('ACTIVE', 'UPCOMING', 'COMPLETED')),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS challenge_entries (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  challenge_id UUID NOT NULL REFERENCES challenges(id) ON DELETE CASCADE,
+  user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  video_or_asset_url TEXT NOT NULL,
+  submission_note TEXT NOT NULL,
+  votes_count INTEGER NOT NULL DEFAULT 1,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  UNIQUE (challenge_id, user_id)
+);
+
+CREATE TABLE IF NOT EXISTS community_threads (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  author_user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  category TEXT NOT NULL DEFAULT 'General',
+  title TEXT NOT NULL,
+  body TEXT NOT NULL,
+  is_pinned BOOLEAN NOT NULL DEFAULT FALSE,
+  likes_count INTEGER NOT NULL DEFAULT 0,
+  replies_count INTEGER NOT NULL DEFAULT 0,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS community_replies (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  thread_id UUID NOT NULL REFERENCES community_threads(id) ON DELETE CASCADE,
+  author_user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  body TEXT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+-- 11. Governance, Rules, Reports, Notifications, Broadcasts, Town Halls, Settings & Logs
+CREATE TABLE IF NOT EXISTS community_rules (
+  id SERIAL PRIMARY KEY,
+  version TEXT NOT NULL DEFAULT 'v1.0',
+  section_code TEXT NOT NULL UNIQUE,
+  title TEXT NOT NULL,
+  body TEXT NOT NULL,
+  is_active BOOLEAN NOT NULL DEFAULT TRUE,
+  published_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS rule_acceptances (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  rule_version TEXT NOT NULL DEFAULT 'v1.0',
+  accepted_username TEXT NOT NULL,
+  accepted_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  UNIQUE (user_id, rule_version)
+);
+
+CREATE TABLE IF NOT EXISTS reports (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  reporter_user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  target_user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  category TEXT NOT NULL CHECK (category IN ('SPAM', 'HARASSMENT', 'FAKE_ACTIVITY', 'INAPPROPRIATE_CONTENT', 'IP_VIOLATION', 'RULE_VIOLATION', 'SYSTEM_ABUSE', 'POD_AUDIT_FLAG', 'OTHER')),
+  description TEXT NOT NULL,
+  evidence_url TEXT DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'OPEN' CHECK (status IN ('OPEN', 'UNDER_REVIEW', 'RESOLVED', 'DISMISSED')),
+  assigned_moderator_id UUID REFERENCES users(id) ON DELETE SET NULL,
+  resolution_note TEXT,
+  sla_due_at TIMESTAMPTZ NOT NULL DEFAULT (NOW() + INTERVAL '72 hours'),
+  resolved_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS notifications (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  notif_type TEXT NOT NULL CHECK (notif_type IN ('DAILY_ASSIGNMENTS', 'DEADLINE_APPROACHING', 'MILESTONE_REACHED', 'WEEKLY_COMMITMENT', 'ACCOUNT_STATUS', 'ADMIN_MESSAGE', 'POD_ALERT', 'EVENT_REMINDER')),
+  title TEXT NOT NULL,
+  body TEXT NOT NULL,
+  action_tab TEXT DEFAULT 'dashboard',
+  is_read BOOLEAN NOT NULL DEFAULT FALSE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS messages (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  sender_user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  recipient_scope TEXT NOT NULL CHECK (recipient_scope IN ('INDIVIDUAL', 'POD', 'ALL_CREATORS', 'POD_LEADERS')),
+  recipient_user_id UUID REFERENCES users(id) ON DELETE CASCADE,
+  recipient_pod_id UUID REFERENCES pods(id) ON DELETE CASCADE,
+  subject TEXT NOT NULL,
+  body TEXT NOT NULL,
+  message_type TEXT NOT NULL DEFAULT 'BROADCAST' CHECK (message_type IN ('QUERY', 'FLAG', 'BROADCAST', 'ENCOURAGEMENT')),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS town_halls (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  title TEXT NOT NULL,
+  scheduled_at TIMESTAMPTZ NOT NULL,
+  summary TEXT NOT NULL,
+  defaulter_count INTEGER NOT NULL DEFAULT 0,
+  defaulters_snapshot JSONB NOT NULL DEFAULT '[]'::jsonb,
+  published_by UUID REFERENCES users(id) ON DELETE SET NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS admin_actions (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  admin_user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  action_type TEXT NOT NULL,
+  target_user_id UUID REFERENCES users(id) ON DELETE SET NULL,
+  target_entity TEXT NOT NULL,
+  reason TEXT NOT NULL DEFAULT '',
+  metadata JSONB NOT NULL DEFAULT '{}'::jsonb,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS system_settings (
+  key TEXT PRIMARY KEY,
+  value_json JSONB NOT NULL,
+  description TEXT NOT NULL,
+  updated_by UUID REFERENCES users(id) ON DELETE SET NULL,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS activity_logs (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id UUID REFERENCES users(id) ON DELETE SET NULL,
+  event_type TEXT NOT NULL,
+  metadata JSONB NOT NULL DEFAULT '{}'::jsonb,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+-- Performance Indexes
+CREATE INDEX IF NOT EXISTS idx_assignments_subscriber_date ON assignments(subscriber_user_id, cycle_date);
+CREATE INDEX IF NOT EXISTS idx_assignments_target_date ON assignments(target_user_id, cycle_date);
+CREATE INDEX IF NOT EXISTS idx_assignments_status ON assignments(status);
+CREATE INDEX IF NOT EXISTS idx_pod_members_pod ON pod_members(pod_id);
+CREATE INDEX IF NOT EXISTS idx_creator_profiles_status ON creator_profiles(member_status);
+CREATE INDEX IF NOT EXISTS idx_creator_profiles_niche ON creator_profiles(primary_niche_id);
+CREATE INDEX IF NOT EXISTS idx_notifications_user_unread ON notifications(user_id, is_read, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_reports_status ON reports(status, sla_due_at);
+CREATE INDEX IF NOT EXISTS idx_ledger_user ON reciprocity_ledger(user_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_activity_logs_user ON activity_logs(user_id, created_at DESC);

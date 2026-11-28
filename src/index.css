@@ -1,0 +1,92 @@
+@import "tailwindcss";
+
+@layer base {
+  :root {
+    color-scheme: dark;
+  }
+
+  html.light {
+    color-scheme: light;
+  }
+
+  /* Smooth Clean Light Studio theme overrides when html.light is active */
+  html.light body {
+    background-color: #f4f6fb;
+    color: #0f172a;
+  }
+
+  html.light .studio-bg {
+    background-color: #f4f6fb !important;
+    color: #0f172a !important;
+  }
+
+  html.light .studio-surface {
+    background-color: #ffffff !important;
+    border-color: #e2e8f0 !important;
+    color: #0f172a !important;
+    box-shadow: 0 1px 3px rgba(15, 23, 42, 0.05);
+  }
+
+  html.light .studio-surface-muted {
+    background-color: #f8fafc !important;
+    border-color: #e2e8f0 !important;
+    color: #1e293b !important;
+  }
+
+  html.light .text-slate-100,
+  html.light .text-white {
+    color: #0f172a;
+  }
+
+  html.light .keep-white {
+    color: #ffffff !important;
+  }
+
+  html.light .text-slate-300 {
+    color: #334155;
+  }
+
+  html.light .text-slate-400 {
+    color: #475569;
+  }
+
+  html.light .border-slate-800,
+  html.light .border-slate-800\/80 {
+    border-color: #e2e8f0;
+  }
+
+  html.light .bg-slate-900,
+  html.light .bg-slate-900\/80,
+  html.light .bg-slate-900\/60 {
+    background-color: #ffffff;
+  }
+
+  html.light .bg-slate-950,
+  html.light .bg-slate-950\/80 {
+    background-color: #f1f5f9;
+  }
+
+  html.light input,
+  html.light select,
+  html.light textarea {
+    background-color: #ffffff !important;
+    border-color: #cbd5e1 !important;
+    color: #0f172a !important;
+  }
+}
+
+/* Custom subtle scrollbars */
+::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.25);
+  border-radius: 9999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(148, 163, 184, 0.45);
+}
