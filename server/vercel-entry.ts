@@ -1,4 +1,4 @@
-import { createApiExpressApp, ensureBackendReady } from '../server/app.js';
+import { createApiExpressApp, ensureBackendReady } from './app.js';
 
 const app = createApiExpressApp();
 
