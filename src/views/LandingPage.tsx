@@ -605,7 +605,7 @@ export function LandingPage({ overview, onAuthenticated, theme, onToggleTheme }:
               </button>
             </div>
 
-            <div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-slate-950 border border-slate-800 mb-5 text-xs font-bold studio-surface-muted">
+            <div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-slate-950 border border-slate-800 mb-5 text-[11px] sm:text-xs font-bold studio-surface-muted">
               <button
                 type="button"
                 onClick={() => {
@@ -613,11 +613,11 @@ export function LandingPage({ overview, onAuthenticated, theme, onToggleTheme }:
                   setAuthError(null);
                   setAuthNotice(null);
                 }}
-                className={`py-2 rounded-lg transition ${
+                className={`py-2 px-1.5 rounded-lg transition leading-tight ${
                   authMode === 'register' ? 'bg-rose-600 text-white keep-white' : 'text-slate-400'
                 }`}
               >
-                Join Cohort
+                Create an account
               </button>
               <button
                 type="button"
@@ -626,7 +626,7 @@ export function LandingPage({ overview, onAuthenticated, theme, onToggleTheme }:
                   setAuthError(null);
                   setAuthNotice(null);
                 }}
-                className={`py-2 rounded-lg transition ${
+                className={`py-2 px-1.5 rounded-lg transition leading-tight ${
                   authMode === 'login' ? 'bg-rose-600 text-white keep-white' : 'text-slate-400'
                 }`}
               >
@@ -639,7 +639,7 @@ export function LandingPage({ overview, onAuthenticated, theme, onToggleTheme }:
                   setAuthError(null);
                   setAuthNotice(null);
                 }}
-                className={`py-2 rounded-lg transition ${
+                className={`py-2 px-1.5 rounded-lg transition leading-tight ${
                   authMode === 'reset' ? 'bg-rose-600 text-white keep-white' : 'text-slate-400'
                 }`}
               >

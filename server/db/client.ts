@@ -33,6 +33,10 @@ function resolveExternalDbUrl(): string | undefined {
   return url || undefined;
 }
 
+export function isExternalDatabaseConfigured(): boolean {
+  return Boolean(resolveExternalDbUrl());
+}
+
 export function getDbEngineName(): string {
   if (resolveExternalDbUrl()) {
     return 'PostgreSQL (Managed Cloud Pool)';

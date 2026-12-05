@@ -191,11 +191,13 @@ export function OnboardingWizard({
 
       if (step < 5) {
         setStep(step + 1);
+        window.scrollTo({ top: 0, behavior: 'smooth' });
       } else {
         onUpdatedUser(res.user);
       }
     } catch (err: any) {
       setError(err.message);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
     } finally {
       setLoading(false);
     }
@@ -337,11 +339,11 @@ export function OnboardingWizard({
               <div>
                 <label className="block text-xs font-semibold text-slate-300 mb-1">Short Creator Bio</label>
                 <textarea
-                  rows={2}
+                  rows={3}
                   value={bio}
                   onChange={(e) => setBio(e.target.value)}
                   placeholder="What kind of value do your videos bring to viewers?"
-                  className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-sm"
+                  className="w-full px-3 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-sm leading-relaxed min-h-[84px]"
                 />
               </div>
 

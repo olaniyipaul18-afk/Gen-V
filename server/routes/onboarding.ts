@@ -4,6 +4,7 @@ import { decryptAtRest, encryptAtRest } from '../lib/crypto.js';
 import { requireAuth } from '../middleware/auth.js';
 import { buildSessionPayload } from './auth.js';
 import { lookupYouTubeChannel, buildGoogleOAuthUrl } from '../services/youtube.js';
+import { issueFreshSessionToken } from '../services/sessionSnapshot.js';
 import {
   assignCreatorToOptimalPod,
   generateDailyAssignmentsForMember,
@@ -109,10 +110,28 @@ onboardingRouter.post('/onboarding/step', requireAuth, async (req, res) => {
   } else if (stepNum === 2) {
     // Step 2: YouTube Channel details & primary niche
     const { channelUrl, channelName, channelHandle, description, category, primaryNicheId } = data || {};
-    if (!channelUrl || !channelName) {
-      res.status(400).json({ error: 'YouTube channel URL and channel name are required.' });
+    const rawUrl = String(channelUrl || '').trim();
+    if (!rawUrl && !channelName) {
+      res.status(400).json({ error: 'Please enter your YouTube channel URL or @handle.' });
       return;
     }
+
+    let normalizedUrl = rawUrl;
+    let derivedHandle = String(channelHandle || '').trim();
+    if (normalizedUrl && !normalizedUrl.startsWith('http')) {
+      const cleanHandle = normalizedUrl.startsWith('@') ? normalizedUrl : `@${normalizedUrl.replace(/\s+/g, '')}`;
+      normalizedUrl = `https://www.youtube.com/${cleanHandle}`;
+      if (!derivedHandle) derivedHandle = cleanHandle;
+    }
+    if (!derivedHandle && normalizedUrl.includes('/@')) {
+      derivedHandle = `@${normalizedUrl.split('/@')[1].split(/[/?#]/)[0]}`;
+    }
+
+    const finalChannelName =
+      String(channelName || '').trim() ||
+      (derivedHandle ? derivedHandle.replace(/^@/, '') : req.user!.displayName);
+    const finalChannelUrl =
+      normalizedUrl || `https://www.youtube.com/@${finalChannelName.replace(/\s+/g, '')}`;
 
     await query(
       `INSERT INTO youtube_channels (user_id, channel_url, channel_name, channel_handle, description, category, verification_mode, verification_status)
@@ -125,9 +144,9 @@ onboardingRouter.post('/onboarding/step', requireAuth, async (req, res) => {
          category = EXCLUDED.category`,
       [
         userId,
-        String(channelUrl).trim(),
-        String(channelName).trim(),
-        String(channelHandle || '').trim(),
+        finalChannelUrl,
+        finalChannelName,
+        derivedHandle,
         String(description || '').trim(),
         String(category || 'General').trim(),
       ]
@@ -283,8 +302,9 @@ onboardingRouter.post('/onboarding/step', requireAuth, async (req, res) => {
     return;
   }
 
+  const token = await issueFreshSessionToken(res, userId);
   const updatedUser = await buildSessionPayload(userId);
-  res.json({ user: updatedUser });
+  res.json({ token, user: updatedUser });
 });
 
 // Profile & Account Settings update
@@ -351,8 +371,9 @@ onboardingRouter.put('/profile', requireAuth, async (req, res) => {
     ]);
   }
 
+  const token = await issueFreshSessionToken(res, userId);
   const updatedUser = await buildSessionPayload(userId);
-  res.json({ message: 'Profile updated successfully.', user: updatedUser });
+  res.json({ message: 'Profile updated successfully.', token, user: updatedUser });
 });
 
 // Get own decrypted phone + subscription billing history for Account Settings

@@ -1,22 +1,13 @@
-import { Router, type Response } from 'express';
+import { Router } from 'express';
 import crypto from 'node:crypto';
 import bcrypt from 'bcryptjs';
 import { query } from '../db/client.js';
-import { signAuthToken } from '../lib/crypto.js';
 import { requireAuth } from '../middleware/auth.js';
 import { logActivity } from '../services/engine.js';
+import { issueFreshSessionToken } from '../services/sessionSnapshot.js';
 import { buildGoogleOAuthUrl, getYouTubeIntegrationStatus } from '../services/youtube.js';
 
 export const authRouter = Router();
-
-function setSessionCookie(res: Response, token: string) {
-  res.cookie('genv_session', token, {
-    httpOnly: true,
-    sameSite: 'lax',
-    maxAge: 14 * 24 * 60 * 60 * 1000,
-    path: '/',
-  });
-}
 
 async function buildSessionPayload(userId: string) {
   const userRes = await query<any>(
@@ -246,9 +237,7 @@ authRouter.post('/auth/register', async (req, res) => {
 
   await logActivity(userId, 'LOGIN', { method: 'register' });
 
-  const token = signAuthToken({ userId, email: cleanEmail, roles: ['creator'] });
-  setSessionCookie(res, token);
-
+  const token = await issueFreshSessionToken(res, userId);
   const user = await buildSessionPayload(userId);
   res.status(201).json({
     token,
@@ -289,8 +278,7 @@ authRouter.post('/auth/login', async (req, res) => {
   }
 
   await logActivity(u.id, 'LOGIN', { method: 'password' });
-  const token = signAuthToken({ userId: u.id, email: u.email, roles: sessionUser.roles });
-  setSessionCookie(res, token);
+  const token = await issueFreshSessionToken(res, u.id);
 
   res.json({ token, user: sessionUser });
 });
@@ -313,8 +301,7 @@ authRouter.post('/auth/demo-login', async (req, res) => {
   const sessionUser = await buildSessionPayload(u.id);
   await logActivity(u.id, 'LOGIN', { method: 'demo_switcher' });
 
-  const token = signAuthToken({ userId: u.id, email: u.email, roles: sessionUser.roles });
-  setSessionCookie(res, token);
+  const token = await issueFreshSessionToken(res, u.id);
   res.json({ token, user: sessionUser });
 });
 

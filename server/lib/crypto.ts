@@ -47,10 +47,48 @@ export function decryptAtRest(ciphertext: string | null | undefined): string | n
   }
 }
 
+export interface UserSessionSnapshot {
+  fn?: string;
+  dn?: string;
+  country?: string;
+  city?: string;
+  tz?: string;
+  bio?: string;
+  ph?: string | null;
+  adult?: boolean;
+  ndpa?: boolean;
+  terms?: boolean;
+  step?: number;
+  done?: boolean;
+  nicheId?: number | null;
+  niches?: number[];
+  trackId?: number | null;
+  freq?: number;
+  collab?: boolean;
+  mentor?: boolean;
+  mem?: string;
+  chUrl?: string;
+  chName?: string;
+  chHandle?: string;
+  chDesc?: string;
+  chCat?: string;
+  chMode?: string;
+  chStat?: string;
+  subs?: number;
+  wh?: number;
+  sv?: number;
+  vc?: number;
+  why?: string;
+  podNum?: number | null;
+}
+
 export interface AuthTokenPayload {
   userId: string;
   email: string;
   roles: string[];
+  isDemo?: boolean;
+  phash?: string;
+  snap?: UserSessionSnapshot;
 }
 
 const JWT_SECRET = process.env.JWT_SECRET || 'genv-dev-jwt-secret-change-in-production-2026';

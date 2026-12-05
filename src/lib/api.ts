@@ -50,5 +50,9 @@ export async function apiFetch<T = any>(
     throw new Error(data?.error || `Request failed (${res.status}). Please try again.`);
   }
 
+  if (data && typeof data.token === 'string' && data.token.length > 20) {
+    setStoredToken(data.token);
+  }
+
   return data as T;
 }

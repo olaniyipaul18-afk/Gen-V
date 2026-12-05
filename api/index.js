@@ -27,6 +27,9 @@ function resolveExternalDbUrl() {
   const url = process.env.DATABASE_URL?.trim() || process.env.POSTGRES_URL?.trim() || process.env.POSTGRES_URL_NON_POOLING?.trim();
   return url || void 0;
 }
+function isExternalDatabaseConfigured() {
+  return Boolean(resolveExternalDbUrl());
+}
 function getDbEngineName() {
   if (resolveExternalDbUrl()) {
     return "PostgreSQL (Managed Cloud Pool)";
@@ -2074,6 +2077,287 @@ async function seedDatabaseIfEmpty() {
   console.log("[GEN V] Seed complete.");
 }
 
+// server/services/sessionSnapshot.ts
+function setSessionCookie(res, token) {
+  res.cookie("genv_session", token, {
+    httpOnly: true,
+    sameSite: "lax",
+    maxAge: 14 * 24 * 60 * 60 * 1e3,
+    path: "/"
+  });
+}
+async function issueFreshSessionToken(res, userId) {
+  const resRow = await query(
+    `SELECT
+       u.id,
+       u.email,
+       u.is_demo,
+       u.password_hash,
+       p.full_name,
+       p.display_name,
+       p.country,
+       p.city,
+       p.timezone,
+       p.bio,
+       p.phone_encrypted,
+       p.adult_confirmed,
+       p.ndpa_consent,
+       p.terms_accepted,
+       p.onboarding_step,
+       p.onboarding_completed,
+       cp.primary_niche_id,
+       cp.track_id,
+       cp.posting_frequency_monthly,
+       cp.open_to_collab,
+       cp.open_to_mentor,
+       cp.membership_status,
+       yc.channel_url,
+       yc.channel_name,
+       yc.channel_handle,
+       yc.description AS channel_desc,
+       yc.category AS channel_cat,
+       yc.verification_mode,
+       yc.verification_status,
+       yc.subscribers_count,
+       yc.watch_hours,
+       yc.shorts_views,
+       yc.videos_count,
+       cg.personal_why,
+       pods.pod_number,
+       COALESCE(
+         ARRAY(SELECT cn.niche_id FROM creator_niches cn WHERE cn.user_id = u.id),
+         ARRAY[]::int[]
+       ) AS niche_ids,
+       COALESCE(
+         ARRAY(
+           SELECT r.slug FROM user_roles ur
+           JOIN roles r ON r.id = ur.role_id
+           WHERE ur.user_id = u.id
+         ),
+         ARRAY['creator']::text[]
+       ) AS roles
+     FROM users u
+     LEFT JOIN profiles p ON p.user_id = u.id
+     LEFT JOIN creator_profiles cp ON cp.user_id = u.id
+     LEFT JOIN youtube_channels yc ON yc.user_id = u.id
+     LEFT JOIN creator_goals cg ON cg.user_id = u.id
+     LEFT JOIN pod_members pm ON pm.user_id = u.id
+     LEFT JOIN pods ON pods.id = pm.pod_id
+     WHERE u.id = $1`,
+    [userId]
+  );
+  const row = resRow.rows[0];
+  if (!row) {
+    throw new Error("User not found while issuing session token");
+  }
+  let snap;
+  if (!row.is_demo) {
+    snap = {
+      fn: row.full_name || void 0,
+      dn: row.display_name || void 0,
+      country: row.country || "Nigeria",
+      city: row.city || "Lagos",
+      tz: row.timezone || "Africa/Lagos",
+      bio: row.bio ? String(row.bio).slice(0, 280) : void 0,
+      ph: row.phone_encrypted || null,
+      adult: Boolean(row.adult_confirmed),
+      ndpa: Boolean(row.ndpa_consent),
+      terms: Boolean(row.terms_accepted),
+      step: Number(row.onboarding_step || 1),
+      done: Boolean(row.onboarding_completed),
+      nicheId: row.primary_niche_id || null,
+      niches: Array.isArray(row.niche_ids) ? row.niche_ids.slice(0, 6) : [],
+      trackId: row.track_id || null,
+      freq: Number(row.posting_frequency_monthly || 4),
+      collab: row.open_to_collab ?? true,
+      mentor: row.open_to_mentor ?? false,
+      mem: row.membership_status || "PENDING",
+      chUrl: row.channel_url || void 0,
+      chName: row.channel_name || void 0,
+      chHandle: row.channel_handle || void 0,
+      chDesc: row.channel_desc ? String(row.channel_desc).slice(0, 240) : void 0,
+      chCat: row.channel_cat || void 0,
+      chMode: row.verification_mode || void 0,
+      chStat: row.verification_status || void 0,
+      subs: Number(row.subscribers_count || 0),
+      wh: Number(row.watch_hours || 0),
+      sv: Number(row.shorts_views || 0),
+      vc: Number(row.videos_count || 0),
+      why: row.personal_why ? String(row.personal_why).slice(0, 200) : void 0,
+      podNum: row.pod_number ? Number(row.pod_number) : null
+    };
+  }
+  const token = signAuthToken({
+    userId: row.id,
+    email: row.email,
+    roles: row.roles,
+    isDemo: Boolean(row.is_demo),
+    phash: !row.is_demo ? row.password_hash : void 0,
+    snap
+  });
+  setSessionCookie(res, token);
+  return token;
+}
+async function rehydrateServerlessUserIfMissing(decoded) {
+  if (isExternalDatabaseConfigured()) return false;
+  if (decoded.isDemo || !decoded.userId || !decoded.email) return false;
+  const existing = await query(`SELECT id FROM users WHERE id = $1 OR email = $2`, [
+    decoded.userId,
+    decoded.email
+  ]);
+  if (existing.rows.length > 0) return true;
+  const snap = decoded.snap || {};
+  const userId = decoded.userId;
+  const fallbackName = snap.fn || snap.dn || decoded.email.split("@")[0];
+  const displayName = snap.dn || fallbackName;
+  const passHash = decoded.phash || "$2b$10$serverlessRehydratedAccountPlaceholderHash00000000000";
+  await query(
+    `INSERT INTO users (id, email, password_hash, email_verified, is_demo, last_login_at)
+     VALUES ($1, $2, $3, FALSE, FALSE, NOW())
+     ON CONFLICT DO NOTHING`,
+    [userId, decoded.email, passHash]
+  );
+  const roles = Array.isArray(decoded.roles) && decoded.roles.length > 0 ? decoded.roles : ["creator"];
+  for (const rSlug of roles) {
+    const rRes = await query(`SELECT id FROM roles WHERE slug = $1`, [rSlug]);
+    if (rRes.rows[0]) {
+      await query(`INSERT INTO user_roles (user_id, role_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`, [
+        userId,
+        rRes.rows[0].id
+      ]);
+    }
+  }
+  await query(
+    `INSERT INTO profiles (
+       user_id, full_name, display_name, country, city, timezone, bio, phone_encrypted,
+       adult_confirmed, ndpa_consent, ndpa_consent_at, terms_accepted, terms_accepted_at,
+       onboarding_step, onboarding_completed
+     ) VALUES (
+       $1, $2, $3, $4, $5, $6, $7, $8,
+       $9, $10, CASE WHEN $10 THEN NOW() ELSE NULL END, $11, CASE WHEN $11 THEN NOW() ELSE NULL END,
+       $12, $13
+     ) ON CONFLICT (user_id) DO NOTHING`,
+    [
+      userId,
+      fallbackName,
+      displayName,
+      snap.country || "Nigeria",
+      snap.city || "Lagos",
+      snap.tz || "Africa/Lagos",
+      snap.bio || "",
+      snap.ph || null,
+      Boolean(snap.adult),
+      Boolean(snap.ndpa),
+      Boolean(snap.terms),
+      Number(snap.step || 1),
+      Boolean(snap.done)
+    ]
+  );
+  await query(
+    `INSERT INTO creator_profiles (
+       user_id, primary_niche_id, track_id, posting_frequency_monthly,
+       open_to_collab, open_to_mentor, member_status, membership_status,
+       membership_approved_at, target_completion_date, reciprocity_balance
+     ) VALUES (
+       $1, $2, $3, $4, $5, $6, 'ACTIVE', $7,
+       CASE WHEN $7 = 'ACTIVE' THEN NOW() ELSE NULL END,
+       CURRENT_DATE + INTERVAL '360 days', 2
+     ) ON CONFLICT (user_id) DO NOTHING`,
+    [
+      userId,
+      snap.nicheId || null,
+      snap.trackId || 1,
+      Number(snap.freq || 4),
+      snap.collab ?? true,
+      snap.mentor ?? false,
+      snap.mem || (snap.done ? "ACTIVE" : "PENDING")
+    ]
+  );
+  const subs = Number(snap.subs || 0);
+  const wh = Number(snap.wh || 0);
+  const sv = Number(snap.sv || 0);
+  const vc = Number(snap.vc || 0);
+  await query(
+    `INSERT INTO creator_goals (
+       user_id, baseline_subscribers, target_subscribers, baseline_watch_hours,
+       baseline_shorts_views, baseline_videos_count, target_date, personal_why
+     ) VALUES ($1, $2, $3, $4, $5, $6, CURRENT_DATE + INTERVAL '360 days', $7)
+     ON CONFLICT (user_id) DO NOTHING`,
+    [userId, subs, Math.max(1e3, subs + 1e3), wh, sv, vc, snap.why || ""]
+  );
+  await query(
+    `INSERT INTO analytics (user_id, current_subscribers, watch_hours_total, shorts_views_total, videos_published_total)
+     VALUES ($1, $2, $3, $4, $5)
+     ON CONFLICT (user_id) DO NOTHING`,
+    [userId, subs, wh, sv, vc]
+  );
+  await query(
+    `INSERT INTO reciprocity_ledger (user_id, delta, balance_after, entry_type, description)
+     VALUES ($1, 2, 2, 'INITIAL_SEED', 'Welcome reciprocity starter credit upon joining GEN V')`,
+    [userId]
+  );
+  if (snap.chUrl || snap.chName) {
+    await query(
+      `INSERT INTO youtube_channels (
+         user_id, channel_url, channel_name, channel_handle, description, category,
+         verification_mode, verification_status, subscribers_count, watch_hours, shorts_views, videos_count
+       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+       ON CONFLICT (user_id) DO NOTHING`,
+      [
+        userId,
+        snap.chUrl || `https://www.youtube.com/@${displayName.replace(/\s+/g, "")}`,
+        snap.chName || displayName,
+        snap.chHandle || "",
+        snap.chDesc || "",
+        snap.chCat || "General",
+        snap.chMode || "MANUAL_ADMIN",
+        snap.chStat || "VERIFIED",
+        subs,
+        wh,
+        sv,
+        vc
+      ]
+    );
+  }
+  if (Array.isArray(snap.niches) && snap.niches.length > 0) {
+    for (let i = 0; i < snap.niches.length; i++) {
+      await query(
+        `INSERT INTO creator_niches (user_id, niche_id, is_primary) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING`,
+        [userId, snap.niches[i], i === 0]
+      );
+    }
+  }
+  await syncMilestonesAndRank(userId, subs);
+  if (snap.done) {
+    try {
+      let placed = false;
+      if (snap.podNum) {
+        const podRes = await query(`SELECT id FROM pods WHERE pod_number = $1`, [snap.podNum]);
+        if (podRes.rows[0]) {
+          await query(
+            `INSERT INTO pod_members (pod_id, user_id, role_in_pod) VALUES ($1, $2, 'MEMBER') ON CONFLICT (user_id) DO NOTHING`,
+            [podRes.rows[0].id, userId]
+          );
+          placed = true;
+        }
+      }
+      if (!placed) {
+        await assignCreatorToOptimalPod(userId);
+      }
+      await generateDailyAssignmentsForMember(userId);
+      await query(
+        `INSERT INTO subscription_payments (user_id, amount_ngn, provider, reference, status)
+         VALUES ($1, 500, 'DEMO_GRANT', $2, 'PAID')
+         ON CONFLICT (reference) DO NOTHING`,
+        [userId, `GENV-SYNC-${userId.slice(0, 8)}`]
+      );
+    } catch (err) {
+      console.error("[GEN V Rehydrate Pod/Assignments Warning]:", err);
+    }
+  }
+  return true;
+}
+
 // server/middleware/auth.ts
 function extractToken(req) {
   const authHeader = req.headers.authorization;
@@ -2091,34 +2375,45 @@ function getHighestRoleForRls(roles) {
   if (roles.includes("pod_leader")) return "pod_leader";
   return "creator";
 }
+var USER_LOOKUP_SQL = `SELECT
+   u.id,
+   u.email,
+   u.is_demo,
+   cp.member_status,
+   p.onboarding_completed,
+   p.display_name,
+   COALESCE(
+     ARRAY(
+       SELECT r.slug FROM user_roles ur
+       JOIN roles r ON r.id = ur.role_id
+       WHERE ur.user_id = u.id
+     ),
+     ARRAY['creator']::text[]
+   ) AS roles
+ FROM users u
+ LEFT JOIN creator_profiles cp ON cp.user_id = u.id
+ LEFT JOIN profiles p ON p.user_id = u.id
+ WHERE u.id = $1`;
 async function attachUserIfPresent(req, _res, next) {
   try {
     const token = extractToken(req);
     if (!token) return next();
     const decoded = verifyAuthToken(token);
     if (!decoded?.userId) return next();
-    const userRes = await query(
-      `SELECT
-         u.id,
-         u.email,
-         u.is_demo,
-         cp.member_status,
-         p.onboarding_completed,
-         p.display_name,
-         COALESCE(
-           ARRAY(
-             SELECT r.slug FROM user_roles ur
-             JOIN roles r ON r.id = ur.role_id
-             WHERE ur.user_id = u.id
-           ),
-           ARRAY['creator']::text[]
-         ) AS roles
-       FROM users u
-       LEFT JOIN creator_profiles cp ON cp.user_id = u.id
-       LEFT JOIN profiles p ON p.user_id = u.id
-       WHERE u.id = $1`,
-      [decoded.userId]
-    );
+    let userRes = await query(USER_LOOKUP_SQL, [decoded.userId]);
+    if (userRes.rows.length === 0 && decoded.email) {
+      if (decoded.isDemo) {
+        userRes = await query(
+          USER_LOOKUP_SQL.replace("WHERE u.id = $1", "WHERE u.email = $1 AND u.is_demo = TRUE"),
+          [decoded.email]
+        );
+      } else {
+        const rehydrated = await rehydrateServerlessUserIfMissing(decoded);
+        if (rehydrated) {
+          userRes = await query(USER_LOOKUP_SQL, [decoded.userId]);
+        }
+      }
+    }
     if (userRes.rows.length > 0) {
       const row = userRes.rows[0];
       req.user = {
@@ -2289,14 +2584,6 @@ function buildGoogleOAuthUrl(stateToken) {
 
 // server/routes/auth.ts
 var authRouter = Router();
-function setSessionCookie(res, token) {
-  res.cookie("genv_session", token, {
-    httpOnly: true,
-    sameSite: "lax",
-    maxAge: 14 * 24 * 60 * 60 * 1e3,
-    path: "/"
-  });
-}
 async function buildSessionPayload(userId) {
   const userRes = await query(
     `SELECT
@@ -2512,8 +2799,7 @@ authRouter.post("/auth/register", async (req, res) => {
     [userId]
   );
   await logActivity(userId, "LOGIN", { method: "register" });
-  const token = signAuthToken({ userId, email: cleanEmail, roles: ["creator"] });
-  setSessionCookie(res, token);
+  const token = await issueFreshSessionToken(res, userId);
   const user = await buildSessionPayload(userId);
   res.status(201).json({
     token,
@@ -2550,8 +2836,7 @@ authRouter.post("/auth/login", async (req, res) => {
     return;
   }
   await logActivity(u.id, "LOGIN", { method: "password" });
-  const token = signAuthToken({ userId: u.id, email: u.email, roles: sessionUser.roles });
-  setSessionCookie(res, token);
+  const token = await issueFreshSessionToken(res, u.id);
   res.json({ token, user: sessionUser });
 });
 authRouter.post("/auth/demo-login", async (req, res) => {
@@ -2569,8 +2854,7 @@ authRouter.post("/auth/demo-login", async (req, res) => {
   await query(`UPDATE users SET last_login_at = NOW() WHERE id = $1`, [u.id]);
   const sessionUser = await buildSessionPayload(u.id);
   await logActivity(u.id, "LOGIN", { method: "demo_switcher" });
-  const token = signAuthToken({ userId: u.id, email: u.email, roles: sessionUser.roles });
-  setSessionCookie(res, token);
+  const token = await issueFreshSessionToken(res, u.id);
   res.json({ token, user: sessionUser });
 });
 authRouter.post("/auth/google/init", async (req, res) => {
@@ -2729,10 +3013,23 @@ onboardingRouter.post("/onboarding/step", requireAuth, async (req, res) => {
     await logActivity(userId, "RULE_ACCEPTED", { version: "v1.0" });
   } else if (stepNum === 2) {
     const { channelUrl, channelName, channelHandle, description, category, primaryNicheId } = data || {};
-    if (!channelUrl || !channelName) {
-      res.status(400).json({ error: "YouTube channel URL and channel name are required." });
+    const rawUrl = String(channelUrl || "").trim();
+    if (!rawUrl && !channelName) {
+      res.status(400).json({ error: "Please enter your YouTube channel URL or @handle." });
       return;
     }
+    let normalizedUrl = rawUrl;
+    let derivedHandle = String(channelHandle || "").trim();
+    if (normalizedUrl && !normalizedUrl.startsWith("http")) {
+      const cleanHandle = normalizedUrl.startsWith("@") ? normalizedUrl : `@${normalizedUrl.replace(/\s+/g, "")}`;
+      normalizedUrl = `https://www.youtube.com/${cleanHandle}`;
+      if (!derivedHandle) derivedHandle = cleanHandle;
+    }
+    if (!derivedHandle && normalizedUrl.includes("/@")) {
+      derivedHandle = `@${normalizedUrl.split("/@")[1].split(/[/?#]/)[0]}`;
+    }
+    const finalChannelName = String(channelName || "").trim() || (derivedHandle ? derivedHandle.replace(/^@/, "") : req.user.displayName);
+    const finalChannelUrl = normalizedUrl || `https://www.youtube.com/@${finalChannelName.replace(/\s+/g, "")}`;
     await query(
       `INSERT INTO youtube_channels (user_id, channel_url, channel_name, channel_handle, description, category, verification_mode, verification_status)
        VALUES ($1, $2, $3, $4, $5, $6, 'MANUAL_ADMIN', 'PENDING')
@@ -2744,9 +3041,9 @@ onboardingRouter.post("/onboarding/step", requireAuth, async (req, res) => {
          category = EXCLUDED.category`,
       [
         userId,
-        String(channelUrl).trim(),
-        String(channelName).trim(),
-        String(channelHandle || "").trim(),
+        finalChannelUrl,
+        finalChannelName,
+        derivedHandle,
         String(description || "").trim(),
         String(category || "General").trim()
       ]
@@ -2880,8 +3177,9 @@ onboardingRouter.post("/onboarding/step", requireAuth, async (req, res) => {
     res.status(400).json({ error: "Invalid onboarding step." });
     return;
   }
+  const token = await issueFreshSessionToken(res, userId);
   const updatedUser = await buildSessionPayload(userId);
-  res.json({ user: updatedUser });
+  res.json({ token, user: updatedUser });
 });
 onboardingRouter.put("/profile", requireAuth, async (req, res) => {
   const userId = req.user.id;
@@ -2941,8 +3239,9 @@ onboardingRouter.put("/profile", requireAuth, async (req, res) => {
       String(personalWhy)
     ]);
   }
+  const token = await issueFreshSessionToken(res, userId);
   const updatedUser = await buildSessionPayload(userId);
-  res.json({ message: "Profile updated successfully.", user: updatedUser });
+  res.json({ message: "Profile updated successfully.", token, user: updatedUser });
 });
 onboardingRouter.get("/profile/account-details", requireAuth, async (req, res) => {
   const userId = req.user.id;
