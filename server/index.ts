@@ -2,7 +2,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import express from 'express';
 import { createApiExpressApp, ensureBackendReady } from './app.js';
-import { recalculateLeaderboards, runAccountabilityStatusEngine } from './services/engine.js';
+import { closeDatabase } from './db/client.js';
+import { ensureAutonomousEngineTick } from './services/engine.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT || 3000);
@@ -32,18 +33,35 @@ async function startServer() {
     });
   }
 
-  setInterval(async () => {
+  // Autonomous background engine check every 5 minutes
+  const scheduler = setInterval(async () => {
     try {
-      await runAccountabilityStatusEngine();
-      await recalculateLeaderboards();
+      await ensureAutonomousEngineTick(false);
     } catch (e) {
       console.error('[GEN V Scheduler Error]:', e);
     }
-  }, 30 * 60 * 1000);
+  }, 5 * 60 * 1000);
 
-  app.listen(PORT, '0.0.0.0', () => {
+  const server = app.listen(PORT, '0.0.0.0', () => {
     console.log(`[GEN V] Platform running on http://0.0.0.0:${PORT}`);
   });
+
+  let shuttingDown = false;
+  const gracefulShutdown = async () => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    clearInterval(scheduler);
+    server.close();
+    try {
+      await closeDatabase();
+    } catch {
+      // ignore
+    }
+    process.exit(0);
+  };
+
+  process.on('SIGTERM', gracefulShutdown);
+  process.on('SIGINT', gracefulShutdown);
 }
 
 startServer().catch((err) => {

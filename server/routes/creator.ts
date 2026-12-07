@@ -1,21 +1,27 @@
 import { Router } from 'express';
 import { query, withRlsContext } from '../db/client.js';
 import { decryptAtRest } from '../lib/crypto.js';
+import { buildWhatsAppOutreachUrl } from '../lib/validation.js';
 import { getHighestRoleForRls, requireAuth } from '../middleware/auth.js';
 import {
+  ensureAutonomousEngineTick,
   finalizeVerifiedAssignment,
   generateDailyAssignmentsForMember,
   logActivity,
   MILESTONE_TIERS,
   recalculateLeaderboards,
 } from '../services/engine.js';
+import { verifyCentralYouTubeSubscription } from '../services/youtube.js';
 
 export const creatorRouter = Router();
 
-// 1. Complete Creator Dashboard (MVP.pdf §8)
+// 1. Complete Creator Dashboard
 creatorRouter.get('/dashboard', requireAuth, async (req, res) => {
   const userId = req.user!.id;
   const rlsRole = getHighestRoleForRls(req.user!.roles);
+
+  // Trigger autonomous background schedule check without requiring manual Admin action
+  await ensureAutonomousEngineTick(false);
 
   // Ensure active/warning/paused onboarded creator has today's 3 assignments ready
   if (req.user!.onboardingCompleted) {
@@ -187,14 +193,15 @@ creatorRouter.get('/dashboard', requireAuth, async (req, res) => {
   res.json(payload);
 });
 
-// 2. Step-by-Step Genuine Peer Discovery Engagement Tracking (MVP.pdf §9, §19, §21)
+// 2. Assignment Channel Open & First-Assignment Engagement Tracking
 creatorRouter.post('/assignments/:id/engage', requireAuth, async (req, res) => {
   const userId = req.user!.id;
-  const assignmentId = req.params.id;
-  const { step } = req.body || {}; // 'OPENED_CHANNEL' | 'WATCHED_SAMPLE' | 'LEFT_COMMENT'
+  const assignmentId = String(req.params.id);
+  const { step, actionType, metadata } = req.body || {};
+  const action = String(step || actionType || 'ENGAGED');
 
-  const check = await query<{ id: string }>(
-    `SELECT id FROM assignments WHERE id = $1 AND subscriber_user_id = $2`,
+  const check = await query<{ id: string; slot_number: number }>(
+    `SELECT id, slot_number FROM assignments WHERE id = $1 AND subscriber_user_id = $2`,
     [assignmentId, userId]
   );
   if (check.rows.length === 0) {
@@ -202,45 +209,73 @@ creatorRouter.post('/assignments/:id/engage', requireAuth, async (req, res) => {
     return;
   }
 
-  if (step === 'OPENED_CHANNEL') {
+  const slotNumber = Number(check.rows[0].slot_number || 1);
+
+  if (action === 'OPENED_CHANNEL') {
     await query(`UPDATE assignments SET opened_channel = TRUE WHERE id = $1`, [assignmentId]);
-    await logActivity(userId, 'ASSIGNMENT_OPENED', { assignmentId });
-  } else if (step === 'WATCHED_SAMPLE') {
-    await query(`UPDATE assignments SET watched_sample = TRUE WHERE id = $1`, [assignmentId]);
-  } else if (step === 'LEFT_COMMENT') {
-    await query(`UPDATE assignments SET left_comment = TRUE WHERE id = $1`, [assignmentId]);
+    await logActivity(userId, 'ASSIGNMENT_CHANNEL_OPENED', { assignmentId, slotNumber });
+  } else if (action === 'WATCHED_SAMPLE' || action === 'LEFT_COMMENT' || action === 'ENGAGED') {
+    if (slotNumber !== 1) {
+      res.status(400).json({ error: 'Engagement actions apply only to the first daily assignment.' });
+      return;
+    }
+    if (action === 'WATCHED_SAMPLE') {
+      await query(`UPDATE assignments SET watched_sample = TRUE WHERE id = $1`, [assignmentId]);
+    } else if (action === 'LEFT_COMMENT') {
+      await query(`UPDATE assignments SET left_comment = TRUE WHERE id = $1`, [assignmentId]);
+    } else {
+      await query(
+        `UPDATE assignments SET watched_sample = TRUE, left_comment = TRUE WHERE id = $1`,
+        [assignmentId]
+      );
+    }
+    await logActivity(userId, 'ASSIGNMENT_ENGAGEMENT_LOGGED', { assignmentId, slotNumber, action });
   }
 
   await query(
-    `INSERT INTO assignment_actions (assignment_id, actor_user_id, action_type)
-     VALUES ($1, $2, $3)`,
-    [assignmentId, userId, String(step || 'ENGAGED')]
+    `INSERT INTO assignment_actions (assignment_id, actor_user_id, action_type, metadata)
+     VALUES ($1, $2, $3, $4::jsonb)`,
+    [assignmentId, userId, action, JSON.stringify(metadata || {})]
   );
 
-  res.json({ ok: true });
+  res.json({ ok: true, slotNumber });
 });
 
-// 3. Complete Daily Assignment (OAuth Auto-Verification OR Screenshot Proof Submission per §9)
+// 3. Complete Daily Assignment via Central YouTube Verification System (no Pod Leader manual proof queue)
 creatorRouter.post('/assignments/:id/complete', requireAuth, async (req, res) => {
   const userId = req.user!.id;
   const assignmentId = String(req.params.id);
   const {
     watchedVideoTitle = '',
     commentExcerpt = '',
-    proofReference = '',
-    screenshotDataUrl = null,
-    forceProofMode = false,
   } = req.body || {};
 
   const aRes = await query<{
     id: string;
+    slot_number: number;
     subscriber_user_id: string;
+    target_user_id: string;
     status: string;
-    verification_mode: string | null;
+    opened_channel: boolean;
+    sub_oauth_token: string | null;
+    sub_yt_channel_id: string | null;
+    target_yt_channel_id: string | null;
+    target_channel_url: string | null;
   }>(
-    `SELECT a.id, a.subscriber_user_id, a.status, yc.verification_mode
+    `SELECT
+       a.id,
+       a.slot_number,
+       a.subscriber_user_id,
+       a.target_user_id,
+       a.status,
+       a.opened_channel,
+       sub_yc.oauth_token_encrypted AS sub_oauth_token,
+       sub_yc.channel_id AS sub_yt_channel_id,
+       tgt_yc.channel_id AS target_yt_channel_id,
+       tgt_yc.channel_url AS target_channel_url
      FROM assignments a
-     LEFT JOIN youtube_channels yc ON yc.user_id = a.subscriber_user_id
+     LEFT JOIN youtube_channels sub_yc ON sub_yc.user_id = a.subscriber_user_id
+     LEFT JOIN youtube_channels tgt_yc ON tgt_yc.id = a.target_channel_id
      WHERE a.id = $1 AND a.subscriber_user_id = $2`,
     [assignmentId, userId]
   );
@@ -252,87 +287,71 @@ creatorRouter.post('/assignments/:id/complete', requireAuth, async (req, res) =>
 
   const assignment = aRes.rows[0];
   if (assignment.status === 'VERIFIED') {
-    res.status(400).json({ error: 'This assignment is already verified!' });
+    res.json({ status: 'VERIFIED', message: 'This subscription is already verified.' });
     return;
   }
 
-  if (!watchedVideoTitle || String(watchedVideoTitle).trim().length < 3) {
+  const verResult = await verifyCentralYouTubeSubscription({
+    subscriberOauthTokenEncrypted: assignment.sub_oauth_token,
+    subscriberChannelId: assignment.sub_yt_channel_id,
+    targetChannelId: assignment.target_yt_channel_id,
+    targetChannelUrl: assignment.target_channel_url,
+    openedChannel: Boolean(assignment.opened_channel),
+  });
+
+  if (!verResult.verified) {
+    await logActivity(userId, 'VERIFICATION_FAILED', {
+      assignmentId,
+      slotNumber: assignment.slot_number,
+      method: verResult.method,
+      reason: verResult.auditNote,
+    });
     res.status(400).json({
-      error: 'Please enter the title or topic of the video you watched so we maintain genuine peer discovery.',
+      error:
+        verResult.errorMessage ||
+        'Subscription could not be verified yet. Open the channel on YouTube, subscribe, and try again.',
+      method: verResult.method,
     });
     return;
   }
 
-  await query(
-    `UPDATE assignments
-     SET opened_channel = TRUE, watched_sample = TRUE, left_comment = TRUE, completed_at = NOW()
-     WHERE id = $1`,
-    [assignmentId]
-  );
+  const cleanVideoTitle = assignment.slot_number === 1 ? String(watchedVideoTitle || '').trim() : '';
+  const cleanComment = assignment.slot_number === 1 ? String(commentExcerpt || '').trim() : '';
 
-  const usesOAuth = assignment.verification_mode === 'OAUTH_API' && !forceProofMode;
-
-  if (usesOAuth) {
-    // OAuth-connected creator: verify subscription & award reciprocity credit immediately
-    await query(
-      `INSERT INTO verification_records (
-         assignment_id, method, proof_reference, watched_video_title, comment_excerpt, status, reviewed_at
-       ) VALUES ($1, 'YOUTUBE_OAUTH_API', $2, $3, $4, 'APPROVED', NOW())
-       ON CONFLICT (assignment_id) DO UPDATE SET
-         method = 'YOUTUBE_OAUTH_API',
-         watched_video_title = EXCLUDED.watched_video_title,
-         comment_excerpt = EXCLUDED.comment_excerpt,
-         status = 'APPROVED',
-         reviewed_at = NOW()`,
-      [
-        assignmentId,
-        proofReference || 'Verified via Connected YouTube OAuth Channel',
-        String(watchedVideoTitle).trim(),
-        String(commentExcerpt || '').trim(),
-      ]
-    );
-
-    await finalizeVerifiedAssignment(assignmentId, userId);
-    await recalculateLeaderboards();
-
-    res.json({
-      status: 'VERIFIED',
-      message: 'Subscription verified via YouTube OAuth! +1 Reciprocity Credit added to your ledger.',
-    });
-    return;
-  }
-
-  // Manual / Screenshot Proof Path -> Queued for Pod Leader / Admin verification (§9)
-  await query(`UPDATE assignments SET status = 'SUBMITTED_PROOF' WHERE id = $1`, [assignmentId]);
   await query(
     `INSERT INTO verification_records (
-       assignment_id, method, proof_reference, watched_video_title, comment_excerpt, screenshot_data_url, status
-     ) VALUES ($1, 'SCREENSHOT_PROOF', $2, $3, $4, $5, 'PENDING_REVIEW')
+       assignment_id, method, proof_reference, watched_video_title, comment_excerpt, status, reviewed_at
+     ) VALUES ($1, $2, $3, $4, $5, 'APPROVED', NOW())
      ON CONFLICT (assignment_id) DO UPDATE SET
+       method = EXCLUDED.method,
        proof_reference = EXCLUDED.proof_reference,
        watched_video_title = EXCLUDED.watched_video_title,
        comment_excerpt = EXCLUDED.comment_excerpt,
-       screenshot_data_url = COALESCE(EXCLUDED.screenshot_data_url, verification_records.screenshot_data_url),
-       status = 'PENDING_REVIEW',
-       rejection_reason = NULL`,
+       status = 'APPROVED',
+       reviewed_at = NOW()`,
     [
       assignmentId,
-      String(proofReference || `Subscribed by ${req.user!.displayName}`).trim(),
-      String(watchedVideoTitle).trim(),
-      String(commentExcerpt || '').trim(),
-      screenshotDataUrl || null,
+      verResult.method,
+      verResult.auditNote,
+      cleanVideoTitle,
+      cleanComment,
     ]
   );
 
-  await query(
-    `INSERT INTO assignment_actions (assignment_id, actor_user_id, action_type)
-     VALUES ($1, $2, 'SUBMITTED_PROOF')`,
-    [assignmentId, userId]
-  );
+  await finalizeVerifiedAssignment(assignmentId, userId);
+  await recalculateLeaderboards();
+  await logActivity(userId, 'ASSIGNMENT_VERIFIED', {
+    assignmentId,
+    slotNumber: assignment.slot_number,
+    method: verResult.method,
+    auditNote: verResult.auditNote,
+  });
 
   res.json({
-    status: 'SUBMITTED_PROOF',
-    message: 'Proof submitted! Your Pod Leader will review and release your +1 Reciprocity Credit.',
+    status: 'VERIFIED',
+    method: verResult.method,
+    apiRestrictionNote: verResult.apiRestrictionNote,
+    message: 'Subscription verified. +1 reciprocity credit added to your account.',
   });
 });
 
@@ -477,7 +496,7 @@ creatorRouter.get('/growth', requireAuth, async (req, res) => {
   });
 });
 
-// 6. My Pod View (MVP.pdf §11 & §13: phone hidden for regular members, visible to Pod Leader/Admin!)
+// 6. My Pod View (distinct Pod Leader outlook; no phone numbers exposed under names; WhatsApp button for Paused accounts)
 creatorRouter.get('/pod/my', requireAuth, async (req, res) => {
   const userId = req.user!.id;
   const podRes = await query<any>(
@@ -495,15 +514,16 @@ creatorRouter.get('/pod/my', requireAuth, async (req, res) => {
   );
 
   if (podRes.rows.length === 0) {
-    res.json({ pod: null, members: [] });
+    res.json({ pod: null, members: [], isViewerPodLeader: false });
     return;
   }
 
   const pod = podRes.rows[0];
-  const canSeePhones =
+  const isViewerPodLeader =
     pod.leader_user_id === userId ||
-    req.user!.roles.includes('admin_moderator') ||
-    req.user!.roles.includes('community_admin');
+    req.user!.roles.includes('pod_leader') ||
+    req.user!.roles.includes('community_admin') ||
+    req.user!.roles.includes('founder');
 
   const membersRes = await query<any>(
     `SELECT
@@ -513,7 +533,6 @@ creatorRouter.get('/pod/my', requireAuth, async (req, res) => {
        p.city,
        p.phone_encrypted,
        pm.role_in_pod,
-       pm.flagged_inactive,
        cp.current_rank,
        cp.current_streak,
        cp.member_status,
@@ -525,8 +544,10 @@ creatorRouter.get('/pod/my', requireAuth, async (req, res) => {
        yc.channel_handle,
        yc.channel_url,
        yc.subscribers_count,
+       COALESCE(an.videos_published_30d, 0)::int AS videos_published_30d,
        COALESCE(cm.completion_pct, 0)::float AS weekly_completion_pct,
-       COALESCE(cm.daily_actions_completed, 0)::int AS weekly_actions_done
+       COALESCE(cm.daily_actions_completed, 0)::int AS weekly_actions_done,
+       COALESCE(cm.daily_actions_target, 21)::int AS weekly_actions_target
      FROM pod_members pm
      JOIN users u ON u.id = pm.user_id
      JOIN profiles p ON p.user_id = pm.user_id
@@ -534,6 +555,7 @@ creatorRouter.get('/pod/my', requireAuth, async (req, res) => {
      LEFT JOIN niches n ON n.id = cp.primary_niche_id
      LEFT JOIN tracks t ON t.id = cp.track_id
      LEFT JOIN youtube_channels yc ON yc.user_id = pm.user_id
+     LEFT JOIN analytics an ON an.user_id = pm.user_id
      LEFT JOIN commitments cm ON cm.user_id = pm.user_id AND cm.week_start = date_trunc('week', CURRENT_DATE)::date
      WHERE pm.pod_id = $1
      ORDER BY pm.role_in_pod DESC, cp.current_streak DESC`,
@@ -542,20 +564,42 @@ creatorRouter.get('/pod/my', requireAuth, async (req, res) => {
 
   const sanitizedMembers = membersRes.rows.map((m) => {
     const { phone_encrypted, ...rest } = m;
+    const whatsappOutreachUrl =
+      isViewerPodLeader && m.member_status === 'PAUSED'
+        ? buildWhatsAppOutreachUrl(decryptAtRest(phone_encrypted), m.display_name, pod.name)
+        : null;
     return {
       ...rest,
-      phone: canSeePhones ? decryptAtRest(phone_encrypted) : undefined,
+      whatsappOutreachUrl,
     };
   });
 
-  res.json({ pod, members: sanitizedMembers, canSeePhones });
+  const podSummary = isViewerPodLeader
+    ? {
+        activeCount: sanitizedMembers.filter((m) => m.member_status === 'ACTIVE').length,
+        warningCount: sanitizedMembers.filter((m) => m.member_status === 'WARNING').length,
+        pausedCount: sanitizedMembers.filter((m) => m.member_status === 'PAUSED').length,
+        avgWeeklyPct:
+          sanitizedMembers.length > 0
+            ? Math.round(
+                sanitizedMembers.reduce((acc, m) => acc + Number(m.weekly_completion_pct || 0), 0) /
+                  sanitizedMembers.length
+              )
+            : 0,
+        nextPolicyAuditDueAt: pod.next_policy_audit_due_at,
+      }
+    : null;
+
+  res.json({ pod, members: sanitizedMembers, isViewerPodLeader, podSummary });
 });
 
-// 7. Creator Discovery Directory (MVP.pdf §13 — Phone NEVER exposed unless Pod Leader of same pod or Admin!)
+// 7. Creator Discovery Directory (distinct Pod Leader outlook; never exposes phone numbers beneath member names)
 creatorRouter.get('/discovery', requireAuth, async (req, res) => {
   const { niche, rank, search, filter } = req.query;
-  const isAdmin =
-    req.user!.roles.includes('admin_moderator') || req.user!.roles.includes('community_admin');
+  const isViewerPodLeader =
+    req.user!.roles.includes('pod_leader') ||
+    req.user!.roles.includes('community_admin') ||
+    req.user!.roles.includes('founder');
 
   const params: any[] = [];
   const clauses: string[] = [`cp.member_status <> 'EVICTED'`, `p.onboarding_completed = TRUE`];
@@ -588,9 +632,9 @@ creatorRouter.get('/discovery', requireAuth, async (req, res) => {
        p.city,
        p.country,
        p.bio,
-       p.phone_encrypted,
        cp.current_rank,
        cp.current_streak,
+       cp.member_status,
        cp.open_to_collab,
        cp.open_to_mentor,
        n.name AS niche_name,
@@ -600,7 +644,10 @@ creatorRouter.get('/discovery', requireAuth, async (req, res) => {
        yc.channel_handle,
        yc.channel_url,
        yc.subscribers_count,
-       pods.name AS pod_name
+       pods.pod_number,
+       pods.name AS pod_name,
+       COALESCE(an.completion_rate_pct, 100)::float AS completion_rate_pct,
+       COALESCE(an.videos_published_30d, 0)::int AS videos_published_30d
      FROM creator_profiles cp
      JOIN users u ON u.id = cp.user_id
      JOIN profiles p ON p.user_id = cp.user_id
@@ -609,20 +656,13 @@ creatorRouter.get('/discovery', requireAuth, async (req, res) => {
      LEFT JOIN youtube_channels yc ON yc.user_id = cp.user_id
      LEFT JOIN pod_members pm ON pm.user_id = cp.user_id
      LEFT JOIN pods ON pods.id = pm.pod_id
+     LEFT JOIN analytics an ON an.user_id = cp.user_id
      WHERE ${clauses.join(' AND ')}
      ORDER BY cp.current_streak DESC, yc.subscribers_count DESC`,
     params
   );
 
-  const cards = creatorsRes.rows.map((row) => {
-    const { phone_encrypted, ...safeCard } = row;
-    return {
-      ...safeCard,
-      phone: isAdmin ? decryptAtRest(phone_encrypted) : undefined,
-    };
-  });
-
-  res.json({ creators: cards });
+  res.json({ creators: creatorsRes.rows, isViewerPodLeader });
 });
 
 // 8. Leave of Absence Request (MVP.pdf §10: Max 3 days, max once in 6 months, max twice in 12 months!)

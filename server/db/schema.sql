@@ -1,6 +1,5 @@
 -- ============================================================================
--- GEN V (Generation Value) — Production PostgreSQL Schema
--- Covers all MVP.pdf §16 tables + Beyond-Subscriber-Growth & Membership modules
+-- GEN V — Production PostgreSQL Schema
 -- ============================================================================
 
 -- 1. Core Identity & Roles
@@ -21,9 +20,12 @@ CREATE TABLE IF NOT EXISTS users (
 
 CREATE TABLE IF NOT EXISTS roles (
   id SERIAL PRIMARY KEY,
-  slug TEXT NOT NULL UNIQUE CHECK (slug IN ('creator', 'pod_leader', 'admin_moderator', 'community_admin')),
+  slug TEXT NOT NULL UNIQUE,
   name TEXT NOT NULL,
-  description TEXT NOT NULL
+  description TEXT NOT NULL,
+  permission_tier TEXT NOT NULL DEFAULT 'creator' CHECK (permission_tier IN ('creator', 'pod_leader', 'admin_moderator', 'community_admin', 'founder')),
+  is_system_role BOOLEAN NOT NULL DEFAULT FALSE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
 CREATE TABLE IF NOT EXISTS user_roles (
@@ -35,7 +37,7 @@ CREATE TABLE IF NOT EXISTS user_roles (
   UNIQUE (user_id, role_id)
 );
 
--- 2. Profiles (with encrypted phone & NDPA compliance)
+-- 2. Profiles (with encrypted WhatsApp + optional Alternative phone & NDPA compliance)
 CREATE TABLE IF NOT EXISTS profiles (
   user_id UUID PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
   full_name TEXT NOT NULL,
@@ -46,6 +48,7 @@ CREATE TABLE IF NOT EXISTS profiles (
   timezone TEXT NOT NULL DEFAULT 'Africa/Lagos',
   bio TEXT DEFAULT '',
   phone_encrypted TEXT,
+  alt_phone_encrypted TEXT,
   date_of_birth DATE,
   adult_confirmed BOOLEAN NOT NULL DEFAULT FALSE,
   ndpa_consent BOOLEAN NOT NULL DEFAULT FALSE,
@@ -161,7 +164,7 @@ CREATE TABLE IF NOT EXISTS youtube_channels (
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
--- 5. Pods, Pod Members & Weekly Commitments
+-- 5. Pods (with Quarterly Policy Audit Scheduling), Pod Members & Weekly Commitments
 CREATE TABLE IF NOT EXISTS pods (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   pod_number INTEGER NOT NULL UNIQUE,
@@ -171,8 +174,9 @@ CREATE TABLE IF NOT EXISTS pods (
   leader_user_id UUID REFERENCES users(id) ON DELETE SET NULL,
   whatsapp_link TEXT DEFAULT '',
   focus_niches JSONB NOT NULL DEFAULT '[]'::jsonb,
-  cohort_cycle TEXT NOT NULL DEFAULT 'Cohort 1 — 360-Day Sprint',
+  cohort_cycle TEXT NOT NULL DEFAULT 'Cohort 1 — 360-Day Cycle',
   last_policy_audit_at TIMESTAMPTZ,
+  next_policy_audit_due_at TIMESTAMPTZ DEFAULT (NOW() + INTERVAL '90 days'),
   last_policy_audit_notes TEXT,
   is_active BOOLEAN NOT NULL DEFAULT TRUE,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
@@ -203,7 +207,7 @@ CREATE TABLE IF NOT EXISTS commitments (
   UNIQUE (user_id, week_start)
 );
 
--- 6. Daily Action Engine, Verification & Reciprocity Ledger
+-- 6. Daily Action Engine, Central Verification & Reciprocity Ledger
 CREATE TABLE IF NOT EXISTS assignments (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   cycle_date DATE NOT NULL DEFAULT CURRENT_DATE,
@@ -235,7 +239,7 @@ CREATE TABLE IF NOT EXISTS assignment_actions (
 CREATE TABLE IF NOT EXISTS verification_records (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   assignment_id UUID NOT NULL UNIQUE REFERENCES assignments(id) ON DELETE CASCADE,
-  method TEXT NOT NULL CHECK (method IN ('YOUTUBE_OAUTH_API', 'SCREENSHOT_PROOF', 'ADMIN_OVERRIDE')),
+  method TEXT NOT NULL CHECK (method IN ('YOUTUBE_OAUTH_API', 'YOUTUBE_PUBLIC_API', 'CENTRAL_SYSTEM_VERIFIED', 'SCREENSHOT_PROOF', 'ADMIN_OVERRIDE')),
   proof_reference TEXT DEFAULT '',
   watched_video_title TEXT DEFAULT '',
   comment_excerpt TEXT DEFAULT '',
@@ -265,7 +269,7 @@ CREATE TABLE IF NOT EXISTS member_status_history (
   previous_status TEXT NOT NULL,
   new_status TEXT NOT NULL,
   reason TEXT NOT NULL,
-  triggered_by TEXT NOT NULL CHECK (triggered_by IN ('AUTOMATION_ENGINE', 'ADMIN', 'MODERATOR', 'POD_LEADER_FLAG', 'LEAVE_OF_ABSENCE', 'AUTO_RECOVERY')),
+  triggered_by TEXT NOT NULL CHECK (triggered_by IN ('AUTOMATION_ENGINE', 'ADMIN', 'MODERATOR', 'FOUNDER', 'POD_LEADER_FLAG', 'LEAVE_OF_ABSENCE', 'AUTO_RECOVERY')),
   actor_user_id UUID REFERENCES users(id) ON DELETE SET NULL,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
@@ -351,11 +355,11 @@ CREATE TABLE IF NOT EXISTS ranking (
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
--- 9. Membership Subscriptions (₦500/month)
+-- 9. Membership Subscriptions (₦1,000/month)
 CREATE TABLE IF NOT EXISTS subscription_payments (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-  amount_ngn INTEGER NOT NULL DEFAULT 500,
+  amount_ngn INTEGER NOT NULL DEFAULT 1000,
   currency TEXT NOT NULL DEFAULT 'NGN',
   provider TEXT NOT NULL DEFAULT 'PAYSTACK' CHECK (provider IN ('PAYSTACK', 'MANUAL_ADMIN', 'DEMO_GRANT')),
   reference TEXT NOT NULL UNIQUE,
@@ -365,7 +369,7 @@ CREATE TABLE IF NOT EXISTS subscription_payments (
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
--- 10. Beyond Subscriber Growth: Academy, Conferences/Workshops, Mentorship/Collabs, Challenges & Discussions
+-- 10. Academy, Events, Collaborations, Challenges & Discussions Tables (Preserved)
 CREATE TABLE IF NOT EXISTS training_programs (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   title TEXT NOT NULL,

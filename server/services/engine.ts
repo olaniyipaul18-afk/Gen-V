@@ -36,9 +36,58 @@ export async function getSystemConfig() {
     totalPodsTarget: Number(map.total_pods_target?.value ?? 30),
     tribeTargetMembers: Number(map.tribe_target_members?.value ?? 1000),
     tribeEnrolledCap: Number(map.tribe_enrolled_cap?.value ?? 1200),
-    monthlyFeeNgn: Number(map.monthly_fee_ngn?.value ?? 500),
+    monthlyFeeNgn: Number(map.monthly_fee_ngn?.value ?? 1000),
     cycleDays: Number(map.cycle_days?.value ?? 360),
+    auditIntervalDays: Number(map.audit_interval_days?.value ?? 90),
   };
+}
+
+export interface AutomationControllerState {
+  enabled: boolean;
+  pausedByAdmin: boolean;
+  overrideReason: string;
+  dailyDistributionEnabled: boolean;
+  accountabilityEnforcementEnabled: boolean;
+  leaderboardSyncEnabled: boolean;
+  quarterlyAuditAlertsEnabled: boolean;
+  lastAutoCycleDate: string;
+  lastHeartbeatAt: string;
+}
+
+export async function getAutomationControllerState(): Promise<AutomationControllerState> {
+  const res = await query<{ value_json: any }>(
+    `SELECT value_json FROM system_settings WHERE key = 'automation_controller'`
+  );
+  const raw = res.rows[0]?.value_json || {};
+  return {
+    enabled: raw.enabled !== false,
+    pausedByAdmin: Boolean(raw.pausedByAdmin),
+    overrideReason: String(raw.overrideReason || ''),
+    dailyDistributionEnabled: raw.dailyDistributionEnabled !== false,
+    accountabilityEnforcementEnabled: raw.accountabilityEnforcementEnabled !== false,
+    leaderboardSyncEnabled: raw.leaderboardSyncEnabled !== false,
+    quarterlyAuditAlertsEnabled: raw.quarterlyAuditAlertsEnabled !== false,
+    lastAutoCycleDate: String(raw.lastAutoCycleDate || ''),
+    lastHeartbeatAt: String(raw.lastHeartbeatAt || new Date(0).toISOString()),
+  };
+}
+
+export async function updateAutomationControllerState(
+  patch: Partial<AutomationControllerState>,
+  actorUserId?: string | null
+): Promise<AutomationControllerState> {
+  const current = await getAutomationControllerState();
+  const next: AutomationControllerState = { ...current, ...patch };
+  await query(
+    `INSERT INTO system_settings (key, value_json, description, updated_by, updated_at)
+     VALUES ('automation_controller', $1::jsonb, 'Autonomous Assignment & Accountability Engine supervisor state', $2, NOW())
+     ON CONFLICT (key) DO UPDATE SET
+       value_json = EXCLUDED.value_json,
+       updated_by = EXCLUDED.updated_by,
+       updated_at = NOW()`,
+    [JSON.stringify(next), actorUserId || null]
+  );
+  return next;
 }
 
 /**
@@ -60,13 +109,13 @@ export function computeEndOfDayForTimezone(dateStr: string, timezone: string): s
 }
 
 export async function logActivity(
-  userId: string | null,
+  userId: string | null | undefined,
   eventType: string,
   metadata: Record<string, any> = {}
 ) {
   await query(
     `INSERT INTO activity_logs (user_id, event_type, metadata) VALUES ($1, $2, $3::jsonb)`,
-    [userId, eventType, JSON.stringify(metadata)]
+    [userId || null, eventType, JSON.stringify(metadata)]
   );
 }
 
@@ -668,4 +717,177 @@ export async function recalculateLeaderboards(): Promise<void> {
       [item.user_id, item.pod_id, item.score, commPos, podPos]
     );
   }
+}
+
+/**
+ * Checks Quarterly Pod Channel Policy Audits (every 90 days) and alerts Pod Leaders when due.
+ */
+export async function checkQuarterlyPodAudits(): Promise<number> {
+  const duePods = await query<{
+    id: string;
+    pod_number: number;
+    name: string;
+    leader_user_id: string | null;
+  }>(
+    `SELECT id, pod_number, name, leader_user_id
+     FROM pods
+     WHERE is_active = TRUE
+       AND leader_user_id IS NOT NULL
+       AND COALESCE(next_policy_audit_due_at, COALESCE(last_policy_audit_at, created_at) + INTERVAL '90 days') <= NOW()`
+  );
+
+  let alerted = 0;
+  for (const pod of duePods.rows) {
+    if (!pod.leader_user_id) continue;
+    const recentAlert = await query<{ id: string }>(
+      `SELECT id FROM notifications
+       WHERE user_id = $1
+         AND notif_type = 'POD_ALERT'
+         AND title LIKE 'Quarterly Pod Channel Policy Audit Due%'
+         AND created_at >= NOW() - INTERVAL '7 days'
+       LIMIT 1`,
+      [pod.leader_user_id]
+    );
+    if (recentAlert.rows.length === 0) {
+      await query(
+        `INSERT INTO notifications (user_id, notif_type, title, body, action_tab)
+         VALUES ($1, 'POD_ALERT', $2, $3, 'pod-leader')`,
+        [
+          pod.leader_user_id,
+          `Quarterly Pod Channel Policy Audit Due — ${pod.name}`,
+          `Your 90-day Quarterly Pod Channel Policy Audit for ${pod.name} is due. Submit your review in Pod Leader Studio.`,
+        ]
+      );
+      await logActivity(pod.leader_user_id, 'QUARTERLY_AUDIT_DUE_ALERT', {
+        podId: pod.id,
+        podNumber: pod.pod_number,
+        podName: pod.name,
+      });
+      alerted++;
+    }
+  }
+  return alerted;
+}
+
+let lastAutoTickMemoryMs = 0;
+let autoTickInFlight: Promise<void> | null = null;
+
+/**
+ * Autonomous Engine Supervisor Tick:
+ * Distributes daily assignments, enforces 24h/48h/Day-4 status rules, checks 90-day quarterly
+ * pod audits, and recalculates leaderboards automatically without manual Admin initiation,
+ * while honoring Admin/Founder pause/override controls.
+ */
+export async function ensureAutonomousEngineTick(force = false): Promise<{
+  skipped: boolean;
+  reason?: string;
+  assignmentsCreated?: number;
+  statusChanges?: { warningsIssued: number; pausedIssued: number; suspendedIssued: number };
+}> {
+  const nowMs = Date.now();
+  if (!force && nowMs - lastAutoTickMemoryMs < 60_000) {
+    return { skipped: true, reason: 'throttled_60s' };
+  }
+  if (autoTickInFlight && !force) {
+    await autoTickInFlight;
+    return { skipped: true, reason: 'in_flight' };
+  }
+
+  let resultSummary: any = { skipped: false };
+  const runner = (async () => {
+    try {
+      lastAutoTickMemoryMs = nowMs;
+      const ctrl = await getAutomationControllerState();
+      if (!ctrl.enabled || ctrl.pausedByAdmin) {
+        resultSummary = {
+          skipped: true,
+          reason: ctrl.pausedByAdmin ? 'paused_by_supervisor' : 'disabled',
+        };
+        return;
+      }
+
+      const todayIso = new Date().toISOString().slice(0, 10);
+      const lastBeatMs = Date.parse(ctrl.lastHeartbeatAt || '') || 0;
+      const isNewDay = ctrl.lastAutoCycleDate !== todayIso;
+      const isHeartbeatDue = force || isNewDay || nowMs - lastBeatMs >= 15 * 60 * 1000;
+
+      let unservedActiveCount = 0;
+      if (ctrl.dailyDistributionEnabled) {
+        const unservedRes = await query<{ cnt: number }>(
+          `SELECT COUNT(*)::int AS cnt
+           FROM creator_profiles cp
+           JOIN profiles p ON p.user_id = cp.user_id
+           WHERE cp.member_status IN ('ACTIVE', 'WARNING')
+             AND p.onboarding_completed = TRUE
+             AND NOT EXISTS (
+               SELECT 1 FROM assignments a
+               WHERE a.subscriber_user_id = cp.user_id AND a.cycle_date = CURRENT_DATE
+             )`
+        );
+        unservedActiveCount = Number(unservedRes.rows[0]?.cnt || 0);
+      }
+
+      if (!isHeartbeatDue && unservedActiveCount === 0) {
+        resultSummary = { skipped: true, reason: 'up_to_date' };
+        return;
+      }
+
+      let assignmentsCreated = 0;
+      if (ctrl.dailyDistributionEnabled && (isNewDay || force || unservedActiveCount > 0)) {
+        const dist = await runDailyAssignmentCycleForAll();
+        assignmentsCreated = dist.assignmentsCreated;
+        if (assignmentsCreated > 0 || isNewDay || force) {
+          await logActivity(null, 'AUTOMATION_DAILY_CYCLE', {
+            mode: force ? 'SUPERVISOR_SYNC' : 'AUTONOMOUS_SCHEDULE',
+            cycleDate: todayIso,
+            membersProcessed: dist.membersProcessed,
+            assignmentsCreated: dist.assignmentsCreated,
+          });
+        }
+      }
+
+      let statusChanges = { warningsIssued: 0, pausedIssued: 0, suspendedIssued: 0 };
+      if (ctrl.accountabilityEnforcementEnabled && isHeartbeatDue) {
+        statusChanges = await runAccountabilityStatusEngine();
+        if (
+          statusChanges.warningsIssued > 0 ||
+          statusChanges.pausedIssued > 0 ||
+          statusChanges.suspendedIssued > 0 ||
+          force
+        ) {
+          await logActivity(null, 'AUTOMATION_STATUS_CHECK', {
+            mode: force ? 'SUPERVISOR_SYNC' : 'AUTONOMOUS_SCHEDULE',
+            ...statusChanges,
+          });
+        }
+      }
+
+      if (ctrl.quarterlyAuditAlertsEnabled && isHeartbeatDue) {
+        await checkQuarterlyPodAudits();
+      }
+
+      if (ctrl.leaderboardSyncEnabled && isHeartbeatDue) {
+        await recalculateLeaderboards();
+      }
+
+      await updateAutomationControllerState({
+        lastAutoCycleDate: todayIso,
+        lastHeartbeatAt: new Date().toISOString(),
+      });
+
+      resultSummary = {
+        skipped: false,
+        assignmentsCreated,
+        statusChanges,
+      };
+    } catch (err) {
+      console.error('[GEN V Autonomous Engine Warning]:', err);
+    } finally {
+      autoTickInFlight = null;
+    }
+  })();
+
+  autoTickInFlight = runner;
+  await runner;
+  return resultSummary;
 }

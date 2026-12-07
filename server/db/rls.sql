@@ -26,7 +26,7 @@ CREATE OR REPLACE FUNCTION app_role() RETURNS TEXT AS $$
 $$ LANGUAGE SQL STABLE;
 
 CREATE OR REPLACE FUNCTION app_is_admin() RETURNS BOOLEAN AS $$
-  SELECT app_role() IN ('admin_moderator', 'community_admin');
+  SELECT app_role() IN ('admin_moderator', 'community_admin', 'founder');
 $$ LANGUAGE SQL STABLE;
 
 -- Enable RLS on sensitive tables per §17

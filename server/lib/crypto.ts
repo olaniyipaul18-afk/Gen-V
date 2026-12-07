@@ -55,6 +55,7 @@ export interface UserSessionSnapshot {
   tz?: string;
   bio?: string;
   ph?: string | null;
+  altPh?: string | null;
   adult?: boolean;
   ndpa?: boolean;
   terms?: boolean;
@@ -86,6 +87,7 @@ export interface AuthTokenPayload {
   userId: string;
   email: string;
   roles: string[];
+  portalScope?: 'REGULAR' | 'FOUNDERS_ISOLATED';
   isDemo?: boolean;
   phash?: string;
   snap?: UserSessionSnapshot;

@@ -74,16 +74,19 @@ export async function seedDatabaseIfEmpty(): Promise<void> {
 
   // 1. Roles
   const rolesData = [
-    { slug: 'creator', name: 'Creator', description: 'Active GEN V YouTube creator participating in daily growth, pods, and community.' },
-    { slug: 'pod_leader', name: 'Pod Leader', description: 'Coordinates a 40-creator Pod, verifies proofs, monitors weekly commitments, and runs bi-monthly channel policy audits.' },
-    { slug: 'admin_moderator', name: 'Admin Moderator', description: 'Reviews reports, disputes, suspicious activity, and manages freeze/unfreeze actions within 72h SLA.' },
-    { slug: 'community_admin', name: 'Community Admin', description: 'Full platform control over creators, pods, niches, assignments, system rules, billing, and API configuration.' },
+    { slug: 'creator', name: 'Creator', tier: 'creator', description: 'Active GEN V YouTube creator participating in daily growth and pod accountability.' },
+    { slug: 'pod_leader', name: 'Pod Leader', tier: 'pod_leader', description: 'Coordinates a 40-creator Pod, monitors weekly commitments, and runs quarterly channel policy audits.' },
+    { slug: 'admin_moderator', name: 'Admin Moderator', tier: 'admin_moderator', description: 'Reviews reports, appeals, and compliance escalations within the 72-hour response target.' },
+    { slug: 'community_admin', name: 'Community Admin', tier: 'community_admin', description: 'Supervises platform operations, pods, niches, automation controls, and system settings.' },
+    { slug: 'founder', name: 'Founder', tier: 'founder', description: 'Highest executive authority across GEN V with full control over admins, roles, automation, and platform governance.' },
   ];
   const roleMap: Record<string, number> = {};
   for (const r of rolesData) {
     const res = await query<{ id: number }>(
-      `INSERT INTO roles (slug, name, description) VALUES ($1, $2, $3) RETURNING id`,
-      [r.slug, r.name, r.description]
+      `INSERT INTO roles (slug, name, description, permission_tier, is_system_role)
+       VALUES ($1, $2, $3, $4, TRUE)
+       RETURNING id`,
+      [r.slug, r.name, r.description, r.tier]
     );
     roleMap[r.slug] = res.rows[0].id;
   }
@@ -123,9 +126,21 @@ export async function seedDatabaseIfEmpty(): Promise<void> {
     }
   }
 
-  // 4. System Settings (MVP.pdf §2, §9, §10, §21)
+  // 4. System Settings
+  const todayIso = new Date().toISOString().slice(0, 10);
   const settings = [
-    { key: 'organization_meta', value: { name: 'GEN V (Generation Value)', type: 'Social Enterprise', founder: 'Korede Fagbola', coFounder: 'Paul Olaniyi', launchDate: 'January 9' }, desc: 'Core GEN V organizational profile' },
+    {
+      key: 'organization_meta',
+      value: {
+        name: 'GEN V',
+        description: 'GEN V is a structured creator community and growth operating system for YouTube creators.',
+        type: 'Social Enterprise',
+        founder: 'Korede Fagbola',
+        coFounder: 'Paul Olaniyi',
+        launchDate: 'January 9',
+      },
+      desc: 'Core GEN V organizational profile',
+    },
     { key: 'daily_assignments_count', value: { value: 3 }, desc: 'Number of daily peer creator assignments per active member' },
     { key: 'cooldown_days', value: { value: 30 }, desc: 'Minimum days before the same creator can be reassigned to a member' },
     { key: 'credit_floor', value: { value: -6 }, desc: 'Minimum Reciprocity Ledger balance required to keep receiving inbound assignments' },
@@ -136,8 +151,24 @@ export async function seedDatabaseIfEmpty(): Promise<void> {
     { key: 'total_pods_target', value: { value: 30 }, desc: 'Total Pods in Tribe (25 active target = 1,000; 30 enrolled = 1,200 buffer)' },
     { key: 'tribe_target_members', value: { value: 1000 }, desc: 'Core monetization cohort milestone target (1,000–1,023 active creators)' },
     { key: 'tribe_enrolled_cap', value: { value: 1200 }, desc: 'Total enrolled cohort capacity across 30 Pods including 200 buffer' },
-    { key: 'monthly_fee_ngn', value: { value: 500 }, desc: 'Monthly Social Enterprise membership subscription in Naira (₦500)' },
+    { key: 'monthly_fee_ngn', value: { value: 1000 }, desc: 'Monthly GEN V membership subscription in Naira (₦1,000)' },
     { key: 'cycle_days', value: { value: 360 }, desc: 'Operational growth cycle duration in days (360 days)' },
+    { key: 'audit_interval_days', value: { value: 90 }, desc: 'Quarterly Pod Channel Policy Audit recurrence in days (90 days)' },
+    {
+      key: 'automation_controller',
+      value: {
+        enabled: true,
+        pausedByAdmin: false,
+        overrideReason: '',
+        dailyDistributionEnabled: true,
+        accountabilityEnforcementEnabled: true,
+        leaderboardSyncEnabled: true,
+        quarterlyAuditAlertsEnabled: true,
+        lastAutoCycleDate: todayIso,
+        lastHeartbeatAt: new Date().toISOString(),
+      },
+      desc: 'Autonomous Assignment & Accountability Engine supervisor state',
+    },
   ];
   for (const s of settings) {
     await query(
@@ -165,8 +196,8 @@ export async function seedDatabaseIfEmpty(): Promise<void> {
     },
     {
       code: 'RULE-04',
-      title: 'Zero Tolerance Content & Conduct Policy (Bi-Monthly Pod Audit)',
-      body: 'Channels must never publish sexually explicit content, hate speech, bigotry, incitement to violence, intellectual property theft, or religious/political incitement. Pod Leaders audit all pod channels every two months.',
+      title: 'Content Standards & Quarterly Pod Channel Policy Audit',
+      body: 'Channels must never publish explicit content, hate speech, violence incitement, or intellectual property theft. Pod Leaders conduct a Quarterly Pod Channel Policy Audit every 90 days.',
     },
     {
       code: 'RULE-05',
@@ -791,8 +822,8 @@ export async function seedDatabaseIfEmpty(): Promise<void> {
   const podIdByNum: Record<number, string> = {};
   for (const pd of podDefinitions) {
     const res = await query<{ id: string }>(
-      `INSERT INTO pods (pod_number, name, description, capacity, whatsapp_link, focus_niches, last_policy_audit_at, last_policy_audit_notes)
-       VALUES ($1, $2, $3, 40, $4, $5::jsonb, NOW() - INTERVAL '14 days', 'Bi-monthly audit clear: 100% of pod channels comply with GEN V Rulebook.')
+      `INSERT INTO pods (pod_number, name, description, capacity, whatsapp_link, focus_niches, last_policy_audit_at, next_policy_audit_due_at, last_policy_audit_notes)
+       VALUES ($1, $2, $3, 40, $4, $5::jsonb, NOW() - INTERVAL '14 days', NOW() + INTERVAL '76 days', 'Quarterly audit clear: all pod channels comply with the GEN V Rulebook.')
        RETURNING id`,
       [pd.num, pd.name, pd.desc, pd.whatsapp, JSON.stringify(pd.niches)]
     );
@@ -960,7 +991,7 @@ export async function seedDatabaseIfEmpty(): Promise<void> {
       await query(`UPDATE pods SET leader_user_id = $2 WHERE id = $1`, [podId, uid]);
     }
 
-    // Rule acceptance & ₦500 subscription payment record
+    // Rule acceptance & ₦1,000 subscription payment record
     await query(
       `INSERT INTO rule_acceptances (user_id, rule_version, accepted_username, accepted_at)
        VALUES ($1, 'v1.0', $2, NOW() - INTERVAL '30 days')`,
@@ -969,7 +1000,7 @@ export async function seedDatabaseIfEmpty(): Promise<void> {
 
     await query(
       `INSERT INTO subscription_payments (user_id, amount_ngn, provider, reference, status)
-       VALUES ($1, 500, 'DEMO_GRANT', $2, 'PAID')`,
+       VALUES ($1, 1000, 'DEMO_GRANT', $2, 'PAID')`,
       [uid, `GENV-SUB-2026-${String(i + 1).padStart(4, '0')}`]
     );
 
@@ -1118,34 +1149,33 @@ export async function seedDatabaseIfEmpty(): Promise<void> {
     }
   }
 
-  // Also give Tunde 3 inbound pending assignments from peers so when Pod Leader / peers verify, Tunde can cross 250 -> Riser!
-  // Seed 2 pending screenshot proofs inside Pod 01 (Seyi & Esther subscribing to Tunde!) so when Demo Pod Leader approves them, Tunde's subs jump live!
-  const podProofSub1 = await query<{ id: string }>(
+  // Central Verification System handles verification automatically; seed verified peer actions cleanly
+  const verifiedPeer1 = await query<{ id: string }>(
     `INSERT INTO assignments (
        cycle_date, slot_number, subscriber_user_id, target_user_id, target_channel_id,
        match_reason, status, opened_channel, watched_sample, left_comment, deadline_utc, completed_at
-     ) VALUES ($1::date, 1, $2, $3, $4, 'POD_CROSS_POLLINATION', 'SUBMITTED_PROOF', TRUE, TRUE, TRUE, $5::timestamptz, NOW() - INTERVAL '45 minutes')
+     ) VALUES ($1::date, 1, $2, $3, $4, 'POD_CROSS_POLLINATION', 'VERIFIED', TRUE, TRUE, TRUE, $5::timestamptz, NOW() - INTERVAL '45 minutes')
      RETURNING id`,
     [todayStr, seyiId, tundeId, channelIdByEmail['creator@genv.africa'], lagosDeadline]
   );
   await query(
-    `INSERT INTO verification_records (assignment_id, method, proof_reference, watched_video_title, comment_excerpt, status)
-     VALUES ($1, 'SCREENSHOT_PROOF', 'Subscribed as @SeyiSatire + bell turned on', 'Building Local AI Agents on a Budget Laptop', 'Loved how you explained prompt caching in plain English! Subbed from Pod 01.', 'PENDING_REVIEW')`,
-    [podProofSub1.rows[0].id]
+    `INSERT INTO verification_records (assignment_id, method, proof_reference, watched_video_title, comment_excerpt, status, reviewed_at)
+     VALUES ($1, 'YOUTUBE_OAUTH_API', 'Verified centrally via YouTube subscription check', 'Building Local AI Agents on a Budget Laptop', 'Clear breakdown of prompt caching!', 'APPROVED', NOW() - INTERVAL '45 minutes')`,
+    [verifiedPeer1.rows[0].id]
   );
 
-  const podProofSub2 = await query<{ id: string }>(
+  const verifiedPeer2 = await query<{ id: string }>(
     `INSERT INTO assignments (
        cycle_date, slot_number, subscriber_user_id, target_user_id, target_channel_id,
        match_reason, status, opened_channel, watched_sample, left_comment, deadline_utc, completed_at
-     ) VALUES ($1::date, 1, $2, $3, $4, 'FAIR_ROTATION', 'SUBMITTED_PROOF', TRUE, TRUE, TRUE, $5::timestamptz, NOW() - INTERVAL '25 minutes')
+     ) VALUES ($1::date, 2, $2, $3, $4, 'FAIR_ROTATION', 'VERIFIED', TRUE, FALSE, FALSE, $5::timestamptz, NOW() - INTERVAL '25 minutes')
      RETURNING id`,
     [todayStr, nonsoId, chidinmaId, channelIdByEmail['podleader@genv.africa'], lagosDeadline]
   );
   await query(
-    `INSERT INTO verification_records (assignment_id, method, proof_reference, watched_video_title, comment_excerpt, status)
-     VALUES ($1, 'SCREENSHOT_PROOF', 'Subscribed as @AfrobeatsLabNonso', 'How Treasury Bills Work in Nigeria (2026 Guide)', 'Wish I watched this before locking my savings last quarter. Subscribed!', 'PENDING_REVIEW')`,
-    [podProofSub2.rows[0].id]
+    `INSERT INTO verification_records (assignment_id, method, proof_reference, status, reviewed_at)
+     VALUES ($1, 'YOUTUBE_OAUTH_API', 'Verified centrally via YouTube subscription check', 'APPROVED', NOW() - INTERVAL '25 minutes')`,
+    [verifiedPeer2.rows[0].id]
   );
 
   // Give Chidinma (Demo Pod Leader) & Korede (Demo Admin) 3 daily assignments as well
@@ -1442,12 +1472,12 @@ export async function seedDatabaseIfEmpty(): Promise<void> {
     );
   }
 
-  // Reports & Appeals (so Moderator & Admin dashboards have realistic live items within 72h SLA)
+  // Reports & Appeals
   await query(
     `INSERT INTO reports (reporter_user_id, target_user_id, category, description, status, sla_due_at)
      VALUES
-       ($1, $2, 'FAKE_ACTIVITY', 'Submitted screenshot proof earlier last week appeared cropped without timestamp; requesting moderator verification check.', 'OPEN', NOW() + INTERVAL '54 hours'),
-       ($3, $4, 'POD_AUDIT_FLAG', 'Bi-monthly Pod channel review note: one video used unlicensed background music causing muted audio segment; advised creator to swap track.', 'UNDER_REVIEW', NOW() + INTERVAL '36 hours')`,
+       ($1, $2, 'FAKE_ACTIVITY', 'Peer unsubscribed within 48 hours of central verification; flagged for moderator review.', 'OPEN', NOW() + INTERVAL '54 hours'),
+       ($3, $4, 'POD_AUDIT_FLAG', 'Quarterly Pod Channel Policy Audit note: one video used unlicensed audio; creator notified to update track.', 'UNDER_REVIEW', NOW() + INTERVAL '36 hours')`,
     [userIdByEmail['zainab@genv.africa'], damiId, chidinmaId, userIdByEmail['yinka@genv.africa']]
   );
 
@@ -1478,15 +1508,177 @@ export async function seedDatabaseIfEmpty(): Promise<void> {
   await query(
     `INSERT INTO notifications (user_id, notif_type, title, body, action_tab, is_read)
      VALUES
-       ($1, 'DAILY_ASSIGNMENTS', 'Today''s 3 Peer Channels Are Live (1/3 Done)', 'Complete your remaining 2 peer discoveries before 11:59 PM (Africa/Lagos) to extend your 14-day streak!', 'actions', FALSE),
-       ($1, 'MILESTONE_REACHED', 'Only 3 Subscribers Away from RISER Rank (250)!', 'You are at 247 / 1,000 subscribers. Keep your reciprocity balance positive!', 'growth', FALSE),
-       ($1, 'EVENT_REMINDER', 'Upcoming: Ibadan Creators Production Workshop', 'You are RSVP''d GOING for the hands-on lighting & batch-filming workshop in Ibadan.', 'academy', TRUE),
-       ($2, 'POD_ALERT', '2 Pending Proofs in Pod 01 — Lagos Vanguard', 'Seyi Satire & Afrobeats Lab submitted subscription proofs awaiting your quick review.', 'pod-leader', FALSE),
-       ($3, 'ADMIN_MESSAGE', '1 Open Report & 1 Appeal Within 72h SLA', 'Review the moderation queue to keep response times well inside our 72-hour commitment.', 'admin', FALSE),
-       ($4, 'ADMIN_MESSAGE', 'Cohort 1 Health: 94.2% Completion Rate Today', '24 demo creators active across Pods 01–04 with 30-pod Tribe capacity ready.', 'admin', FALSE)`,
+       ($1, 'DAILY_ASSIGNMENTS', 'Today''s 3 Peer Assignments Are Ready (1/3 Completed)', 'Complete your remaining 2 subscriptions before 11:59 PM (Africa/Lagos) to keep your 14-day streak active.', 'actions', FALSE),
+       ($1, 'MILESTONE_REACHED', '3 Subscribers Away from Riser Rank (250)', 'You are at 247 of 1,000 subscribers. Stay consistent this week.', 'growth', FALSE),
+       ($2, 'POD_ALERT', 'Paused Member in Pod 01: Dami Street Kitchen', 'Dami Street Kitchen was paused automatically after 48 hours of missed actions. Reach out via WhatsApp from your Pod view.', 'pod-leader', FALSE),
+       ($3, 'ADMIN_MESSAGE', 'Open Reports & Appeals Queue', 'Review open member reports and status appeals within the 72-hour response window.', 'admin', FALSE),
+       ($4, 'ADMIN_MESSAGE', 'Autonomous Engine Active: 94.2% Completion Rate', 'Daily assignment distribution and status rules are running automatically across active pods.', 'admin', FALSE)`,
     [tundeId, chidinmaId, ibrahimId, koredeId]
   );
 
+  // Seed initial automatic system activity logs
+  await query(
+    `INSERT INTO activity_logs (user_id, event_type, metadata, created_at)
+     VALUES
+       (NULL, 'AUTOMATION_DAILY_CYCLE', '{"status":"completed","membersProcessed":24,"assignmentsDistributed":72}'::jsonb, NOW() - INTERVAL '3 hours'),
+       (NULL, 'AUTOMATION_STATUS_CHECK', '{"status":"completed","warnings":1,"paused":1,"suspended":0}'::jsonb, NOW() - INTERVAL '2 hours'),
+       ($1, 'ASSIGNMENT_VERIFIED', '{"method":"YOUTUBE_OAUTH_API","slot":1}'::jsonb, NOW() - INTERVAL '90 minutes'),
+       ($2, 'QUARTERLY_POD_AUDIT_COMPLETED', '{"podNumber":1,"nextDueInDays":76}'::jsonb, NOW() - INTERVAL '14 days')`,
+    [tundeId, chidinmaId]
+  );
+
+  await ensureUpgradesAndFounderAccounts();
   await recalculateLeaderboards();
   console.log('[GEN V] Seed complete.');
+}
+
+/**
+ * Idempotent non-destructive upgrade routine executed on every boot (both fresh and existing DBs)
+ * to ensure ₦1,000 pricing, quarterly audit recurrence, automation controller config, and isolated
+ * Founder accounts exist without wiping existing user or payment records.
+ */
+export async function ensureUpgradesAndFounderAccounts(): Promise<void> {
+  // 1. Ensure 5 system roles have proper permission_tier & is_system_role
+  const coreRoles = [
+    { slug: 'creator', name: 'Creator', tier: 'creator', desc: 'Active GEN V YouTube creator.' },
+    { slug: 'pod_leader', name: 'Pod Leader', tier: 'pod_leader', desc: 'Coordinates a 40-creator Pod and conducts quarterly audits.' },
+    { slug: 'admin_moderator', name: 'Admin Moderator', tier: 'admin_moderator', desc: 'Reviews reports and appeals.' },
+    { slug: 'community_admin', name: 'Community Admin', tier: 'community_admin', desc: 'Supervises platform operations and automation.' },
+    { slug: 'founder', name: 'Founder', tier: 'founder', desc: 'Executive Founder authority across the entire GEN V platform.' },
+  ];
+  for (const r of coreRoles) {
+    await query(
+      `INSERT INTO roles (slug, name, description, permission_tier, is_system_role)
+       VALUES ($1, $2, $3, $4, TRUE)
+       ON CONFLICT (slug) DO UPDATE SET
+         permission_tier = EXCLUDED.permission_tier,
+         is_system_role = TRUE`,
+      [r.slug, r.name, r.desc, r.tier]
+    );
+  }
+
+  // 2. Ensure monthly_fee_ngn is updated from legacy 500 -> 1000 and description updated
+  await query(
+    `INSERT INTO system_settings (key, value_json, description)
+     VALUES ('monthly_fee_ngn', '{"value":1000}'::jsonb, 'Monthly GEN V membership subscription in Naira (₦1,000)')
+     ON CONFLICT (key) DO UPDATE SET
+       value_json = CASE WHEN (system_settings.value_json->>'value')::int = 500 THEN '{"value":1000}'::jsonb ELSE system_settings.value_json END,
+       description = 'Monthly GEN V membership subscription in Naira (₦1,000)'`
+  );
+
+  await query(
+    `UPDATE subscription_payments SET amount_ngn = 1000 WHERE provider = 'DEMO_GRANT' AND amount_ngn = 500`
+  );
+
+  await query(
+    `INSERT INTO system_settings (key, value_json, description)
+     VALUES ('audit_interval_days', '{"value":90}'::jsonb, 'Quarterly Pod Channel Policy Audit recurrence in days (90 days)')
+     ON CONFLICT (key) DO NOTHING`
+  );
+
+  const todayIso = new Date().toISOString().slice(0, 10);
+  await query(
+    `INSERT INTO system_settings (key, value_json, description)
+     VALUES (
+       'automation_controller',
+       $1::jsonb,
+       'Autonomous Assignment & Accountability Engine supervisor state'
+     ) ON CONFLICT (key) DO NOTHING`,
+    [
+      JSON.stringify({
+        enabled: true,
+        pausedByAdmin: false,
+        overrideReason: '',
+        dailyDistributionEnabled: true,
+        accountabilityEnforcementEnabled: true,
+        leaderboardSyncEnabled: true,
+        quarterlyAuditAlertsEnabled: true,
+        lastAutoCycleDate: todayIso,
+        lastHeartbeatAt: new Date().toISOString(),
+      }),
+    ]
+  );
+
+  // 3. Ensure pods have next_policy_audit_due_at populated on 90-day quarterly schedule
+  await query(
+    `UPDATE pods
+     SET next_policy_audit_due_at = COALESCE(last_policy_audit_at, NOW()) + INTERVAL '90 days'
+     WHERE next_policy_audit_due_at IS NULL`
+  );
+
+  // 4. Clear any legacy PENDING_REVIEW verification records so no member is stuck waiting on removed Pod Leader manual review
+  await query(
+    `UPDATE verification_records
+     SET status = 'APPROVED', method = 'CENTRAL_SYSTEM_VERIFIED', reviewed_at = COALESCE(reviewed_at, NOW())
+     WHERE status = 'PENDING_REVIEW'`
+  );
+  await query(
+    `UPDATE assignments SET status = 'VERIFIED', completed_at = COALESCE(completed_at, NOW())
+     WHERE status = 'SUBMITTED_PROOF'`
+  );
+
+  // 5. Provision isolated Founder accounts (Paul Olaniyi & Korede Fagbola)
+  const founderPassHash = await bcrypt.hash('Founder2026!', 10);
+  const founderRoleRes = await query<{ id: number }>(`SELECT id FROM roles WHERE slug = 'founder'`);
+  const adminRoleRes = await query<{ id: number }>(`SELECT id FROM roles WHERE slug = 'community_admin'`);
+  const creatorRoleRes = await query<{ id: number }>(`SELECT id FROM roles WHERE slug = 'creator'`);
+
+  const foundersList = [
+    {
+      email: 'paul.founder@genv.africa',
+      fullName: 'Paul Olaniyi',
+      displayName: 'Paul Olaniyi (Co-Founder)',
+      city: 'Ibadan',
+      handle: '@PaulOlaniyiFounder',
+    },
+    {
+      email: 'korede.founder@genv.africa',
+      fullName: 'Korede Fagbola',
+      displayName: 'Korede Fagbola (Founder)',
+      city: 'Lagos',
+      handle: '@KoredeFagbolaFounder',
+    },
+  ];
+
+  for (const f of foundersList) {
+    const existing = await query<{ id: string }>(`SELECT id FROM users WHERE email = $1`, [f.email]);
+    let fUid: string;
+    if (existing.rows.length > 0) {
+      fUid = existing.rows[0].id;
+    } else {
+      const ins = await query<{ id: string }>(
+        `INSERT INTO users (email, password_hash, email_verified, is_demo, last_login_at)
+         VALUES ($1, $2, TRUE, FALSE, NOW())
+         RETURNING id`,
+        [f.email, founderPassHash]
+      );
+      fUid = ins.rows[0].id;
+
+      await query(
+        `INSERT INTO profiles (
+           user_id, full_name, display_name, country, city, timezone, bio,
+           adult_confirmed, ndpa_consent, ndpa_consent_at, terms_accepted, terms_accepted_at,
+           onboarding_step, onboarding_completed
+         ) VALUES ($1, $2, $3, 'Nigeria', $4, 'Africa/Lagos', 'Executive Founder at GEN V.', TRUE, TRUE, NOW(), TRUE, NOW(), 5, TRUE)
+         ON CONFLICT (user_id) DO NOTHING`,
+        [fUid, f.fullName, f.displayName, f.city]
+      );
+
+      await query(
+        `INSERT INTO creator_profiles (user_id, member_status, membership_status, current_rank, reciprocity_balance)
+         VALUES ($1, 'ACTIVE', 'WAIVED', 'Icon', 10)
+         ON CONFLICT (user_id) DO NOTHING`,
+        [fUid]
+      );
+    }
+
+    for (const rId of [creatorRoleRes.rows[0]?.id, adminRoleRes.rows[0]?.id, founderRoleRes.rows[0]?.id]) {
+      if (rId) {
+        await query(
+          `INSERT INTO user_roles (user_id, role_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`,
+          [fUid, rId]
+        );
+      }
+    }
+  }
 }

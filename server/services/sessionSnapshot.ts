@@ -16,6 +16,46 @@ export function setSessionCookie(res: Response, token: string) {
   });
 }
 
+export function setFoundersSessionCookie(res: Response, token: string) {
+  res.cookie('genv_founders_session', token, {
+    httpOnly: true,
+    sameSite: 'lax',
+    maxAge: 7 * 24 * 60 * 60 * 1000,
+    path: '/',
+  });
+}
+
+export async function issueFoundersSessionToken(res: Response, userId: string): Promise<string> {
+  const resRow = await query<any>(
+    `SELECT
+       u.id,
+       u.email,
+       COALESCE(
+         ARRAY(
+           SELECT r.slug FROM user_roles ur
+           JOIN roles r ON r.id = ur.role_id
+           WHERE ur.user_id = u.id
+         ),
+         ARRAY[]::text[]
+       ) AS roles
+     FROM users u
+     WHERE u.id = $1`,
+    [userId]
+  );
+  const row = resRow.rows[0];
+  if (!row || !Array.isArray(row.roles) || !row.roles.includes('founder')) {
+    throw new Error('Unauthorized Founder session request');
+  }
+  const token = signAuthToken({
+    userId: row.id,
+    email: row.email,
+    roles: row.roles,
+    portalScope: 'FOUNDERS_ISOLATED',
+  });
+  setFoundersSessionCookie(res, token);
+  return token;
+}
+
 export async function issueFreshSessionToken(res: Response, userId: string): Promise<string> {
   const resRow = await query<any>(
     `SELECT
@@ -30,6 +70,7 @@ export async function issueFreshSessionToken(res: Response, userId: string): Pro
        p.timezone,
        p.bio,
        p.phone_encrypted,
+       p.alt_phone_encrypted,
        p.adult_confirmed,
        p.ndpa_consent,
        p.terms_accepted,
@@ -92,6 +133,7 @@ export async function issueFreshSessionToken(res: Response, userId: string): Pro
       tz: row.timezone || 'Africa/Lagos',
       bio: row.bio ? String(row.bio).slice(0, 280) : undefined,
       ph: row.phone_encrypted || null,
+      altPh: row.alt_phone_encrypted || null,
       adult: Boolean(row.adult_confirmed),
       ndpa: Boolean(row.ndpa_consent),
       terms: Boolean(row.terms_accepted),
@@ -124,6 +166,7 @@ export async function issueFreshSessionToken(res: Response, userId: string): Pro
     userId: row.id,
     email: row.email,
     roles: row.roles,
+    portalScope: 'REGULAR',
     isDemo: Boolean(row.is_demo),
     phash: !row.is_demo ? row.password_hash : undefined,
     snap,
@@ -175,13 +218,13 @@ export async function rehydrateServerlessUserIfMissing(decoded: AuthTokenPayload
 
   await query(
     `INSERT INTO profiles (
-       user_id, full_name, display_name, country, city, timezone, bio, phone_encrypted,
+       user_id, full_name, display_name, country, city, timezone, bio, phone_encrypted, alt_phone_encrypted,
        adult_confirmed, ndpa_consent, ndpa_consent_at, terms_accepted, terms_accepted_at,
        onboarding_step, onboarding_completed
      ) VALUES (
-       $1, $2, $3, $4, $5, $6, $7, $8,
-       $9, $10, CASE WHEN $10 THEN NOW() ELSE NULL END, $11, CASE WHEN $11 THEN NOW() ELSE NULL END,
-       $12, $13
+       $1, $2, $3, $4, $5, $6, $7, $8, $9,
+       $10, $11, CASE WHEN $11 THEN NOW() ELSE NULL END, $12, CASE WHEN $12 THEN NOW() ELSE NULL END,
+       $13, $14
      ) ON CONFLICT (user_id) DO NOTHING`,
     [
       userId,
@@ -192,6 +235,7 @@ export async function rehydrateServerlessUserIfMissing(decoded: AuthTokenPayload
       snap.tz || 'Africa/Lagos',
       snap.bio || '',
       snap.ph || null,
+      snap.altPh || null,
       Boolean(snap.adult),
       Boolean(snap.ndpa),
       Boolean(snap.terms),
@@ -302,7 +346,7 @@ export async function rehydrateServerlessUserIfMissing(decoded: AuthTokenPayload
       await generateDailyAssignmentsForMember(userId);
       await query(
         `INSERT INTO subscription_payments (user_id, amount_ngn, provider, reference, status)
-         VALUES ($1, 500, 'DEMO_GRANT', $2, 'PAID')
+         VALUES ($1, 1000, 'DEMO_GRANT', $2, 'PAID')
          ON CONFLICT (reference) DO NOTHING`,
         [userId, `GENV-SYNC-${userId.slice(0, 8)}`]
       );

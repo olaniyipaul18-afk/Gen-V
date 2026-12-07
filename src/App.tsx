@@ -1,23 +1,25 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState, useCallback } from 'react';
 import {
   LayoutDashboard,
-  CheckSquare,
+  Zap,
   TrendingUp,
   Users,
+  Compass,
   GraduationCap,
+  Calendar,
   ShieldCheck,
   Sliders,
+  UserCircle,
   Bell,
-  User,
-  LogOut,
+  BookOpen,
+  CheckCircle2,
   Sun,
   Moon,
+  LogOut,
   Menu,
   X,
-  Globe,
-  RefreshCw,
 } from 'lucide-react';
-import { BrandLogo, DemoBadge, RankBadge } from './components/BrandLogo';
+import { BrandLogo, DemoBadge, RankBadge, StatusBadge } from './components/BrandLogo';
 import { apiFetch, getStoredToken, setStoredToken } from './lib/api';
 import { LandingPage } from './views/LandingPage';
 import { OnboardingWizard } from './views/OnboardingWizard';
@@ -29,8 +31,15 @@ import { AcademyAndCommunityView } from './views/AcademyAndCommunityView';
 import { PodLeaderStudioView } from './views/PodLeaderStudioView';
 import { AdminDashboardView } from './views/AdminDashboardView';
 import { ProfileAndRulesView } from './views/ProfileAndRulesView';
+import { FoundersPortalView } from './views/FoundersPortalView';
+
+function isFoundersRoutePath(): boolean {
+  const path = window.location.pathname.replace(/\/+$/, '');
+  return path === '/founders';
+}
 
 export function App() {
+  const [isFoundersPortal, setIsFoundersPortal] = useState<boolean>(() => isFoundersRoutePath());
   const [theme, setTheme] = useState<'dark' | 'light'>(() => {
     try {
       return (localStorage.getItem('genv_theme') as 'dark' | 'light') || 'dark';
@@ -39,23 +48,36 @@ export function App() {
     }
   });
 
-  const [booting, setBooting] = useState(true);
   const [publicOverview, setPublicOverview] = useState<any>(null);
-  const [user, setUser] = useState<any>(null);
-  const [dashboardData, setDashboardData] = useState<any>(null);
+  const [user, setUser] = useState<any | null>(null);
+  const [dashboard, setDashboard] = useState<any | null>(null);
+  const [bootLoading, setBootLoading] = useState(true);
   const [activeTab, setActiveTab] = useState<string>('dashboard');
-  const [profileSubTab, setProfileSubTab] = useState<'notifications' | 'profile' | 'billing' | 'rules'>('profile');
-  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-  const [showPublicLanding, setShowPublicLanding] = useState(false);
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
+
+  // Global Header Modals/Drawers: Rules & Notifications (accessible from any page)
+  const [rulesDrawerOpen, setRulesDrawerOpen] = useState(false);
+  const [rulesData, setRulesData] = useState<{ rules: any[]; acceptance: any | null }>({
+    rules: [],
+    acceptance: null,
+  });
+  const [notifsDrawerOpen, setNotifsDrawerOpen] = useState(false);
+  const [notificationsList, setNotificationsList] = useState<any[]>([]);
 
   useEffect(() => {
-    const html = document.documentElement;
+    const handlePop = () => setIsFoundersPortal(isFoundersRoutePath());
+    window.addEventListener('popstate', handlePop);
+    return () => window.removeEventListener('popstate', handlePop);
+  }, []);
+
+  useEffect(() => {
+    const root = document.documentElement;
     if (theme === 'light') {
-      html.classList.remove('dark');
-      html.classList.add('light');
+      root.classList.add('light');
+      root.classList.remove('dark');
     } else {
-      html.classList.remove('light');
-      html.classList.add('dark');
+      root.classList.add('dark');
+      root.classList.remove('light');
     }
     try {
       localStorage.setItem('genv_theme', theme);
@@ -64,70 +86,75 @@ export function App() {
     }
   }, [theme]);
 
-  async function loadPublicOverview() {
+  const loadPublicOverview = useCallback(async () => {
     try {
-      const pub = await apiFetch('/public/overview');
-      setPublicOverview(pub);
-    } catch (e) {
-      console.error('Public overview error:', e);
+      const ov = await apiFetch('/public/overview');
+      setPublicOverview(ov);
+    } catch {
+      // ignore
     }
-  }
+  }, []);
 
-  async function loadAuthenticatedDashboard() {
+  const refreshDashboard = useCallback(async () => {
     try {
-      const dash = await apiFetch('/dashboard');
-      setDashboardData(dash);
-    } catch (e) {
-      console.error('Dashboard load error:', e);
+      const [meRes, dashRes] = await Promise.all([apiFetch('/auth/me'), apiFetch('/dashboard')]);
+      setUser(meRes.user);
+      setDashboard(dashRes);
+    } catch {
+      // ignore
     }
-  }
+  }, []);
 
   useEffect(() => {
     (async () => {
       await loadPublicOverview();
-      if (getStoredToken()) {
+      const existingToken = getStoredToken();
+      if (existingToken) {
         try {
-          const me = await apiFetch('/auth/me');
-          if (me?.user) {
-            setUser(me.user);
-            if (me.user.onboarding_completed) {
-              await loadAuthenticatedDashboard();
-            }
+          const meRes = await apiFetch('/auth/me');
+          setUser(meRes.user);
+          if (meRes.user?.onboarding_completed) {
+            const dashRes = await apiFetch('/dashboard');
+            setDashboard(dashRes);
           }
         } catch {
           setStoredToken(null);
+          setUser(null);
         }
       }
-      setBooting(false);
+      setBootLoading(false);
     })();
-  }, []);
+  }, [loadPublicOverview]);
 
-  async function handleUserAuthenticated(authenticatedUser: any) {
-    setUser(authenticatedUser);
-    setShowPublicLanding(false);
-    setActiveTab('dashboard');
-    if (authenticatedUser?.onboarding_completed) {
-      await loadAuthenticatedDashboard();
+  async function handleAuthenticated(loggedInUser: any) {
+    setUser(loggedInUser);
+    if (loggedInUser?.onboarding_completed) {
+      const dashRes = await apiFetch('/dashboard');
+      setDashboard(dashRes);
+      if (loggedInUser.roles?.includes('community_admin')) {
+        setActiveTab('dashboard');
+      } else {
+        setActiveTab('dashboard');
+      }
     }
   }
 
   async function handleQuickRoleSwitch(demoEmail: string) {
-    const res = await apiFetch('/auth/demo-login', {
-      method: 'POST',
-      body: JSON.stringify({ email: demoEmail }),
-    });
-    setStoredToken(res.token);
-    setUser(res.user);
-    setShowPublicLanding(false);
-
-    if (demoEmail === 'podleader@genv.africa') {
-      setActiveTab('pod-leader');
-    } else if (demoEmail === 'admin@genv.africa' || demoEmail === 'moderator@genv.africa') {
-      setActiveTab('admin');
-    } else {
-      setActiveTab('dashboard');
+    try {
+      const res = await apiFetch('/auth/demo-login', {
+        method: 'POST',
+        body: JSON.stringify({ email: demoEmail }),
+      });
+      setStoredToken(res.token);
+      setUser(res.user);
+      const dashRes = await apiFetch('/dashboard');
+      setDashboard(dashRes);
+      if (demoEmail.includes('podleader')) setActiveTab('pod-leader');
+      else if (demoEmail.includes('admin') || demoEmail.includes('moderator')) setActiveTab('admin');
+      else setActiveTab('dashboard');
+    } catch {
+      // ignore
     }
-    await loadAuthenticatedDashboard();
   }
 
   async function handleLogout() {
@@ -138,55 +165,89 @@ export function App() {
     }
     setStoredToken(null);
     setUser(null);
-    setDashboardData(null);
-    setShowPublicLanding(false);
+    setDashboard(null);
+    setActiveTab('dashboard');
+    setRulesDrawerOpen(false);
+    setNotifsDrawerOpen(false);
   }
 
-  async function refreshAllUserContext() {
-    const [me] = await Promise.all([apiFetch('/auth/me'), loadAuthenticatedDashboard()]);
-    if (me?.user) setUser(me.user);
+  async function openGlobalRules() {
+    setNotifsDrawerOpen(false);
+    setRulesDrawerOpen(true);
+    try {
+      const res = await apiFetch('/rules');
+      setRulesData({ rules: res.rules || [], acceptance: res.acceptance || null });
+    } catch {
+      // ignore
+    }
   }
 
-  function toggleTheme() {
-    setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'));
+  async function openGlobalNotifications() {
+    setRulesDrawerOpen(false);
+    setNotifsDrawerOpen(true);
+    try {
+      const res = await apiFetch('/notifications');
+      setNotificationsList(res.notifications || []);
+    } catch {
+      // ignore
+    }
   }
 
-  if (booting) {
+  async function handleMarkAllNotificationsRead() {
+    try {
+      await apiFetch('/notifications/read-all', { method: 'POST' });
+      const res = await apiFetch('/notifications');
+      setNotificationsList(res.notifications || []);
+      await refreshDashboard();
+    } catch {
+      // ignore
+    }
+  }
+
+  // Isolated Founders Portal Route (/founders)
+  if (isFoundersPortal) {
     return (
-      <div className="min-h-screen studio-bg bg-[#090A0F] text-slate-100 flex flex-col items-center justify-center gap-3">
-        <BrandLogo size="lg" />
-        <div className="text-xs text-slate-400 flex items-center gap-2">
-          <RefreshCw className="w-3.5 h-3.5 animate-spin text-rose-500" />
-          Initializing GEN V Creator Growth OS…
-        </div>
-      </div>
-    );
-  }
-
-  // Show Public Landing Page when unauthenticated or explicitly viewing Landing
-  if (!user || showPublicLanding) {
-    return (
-      <LandingPage
-        overview={publicOverview}
-        onAuthenticated={handleUserAuthenticated}
+      <FoundersPortalView
         theme={theme}
-        onToggleTheme={toggleTheme}
+        onExitPortal={() => {
+          window.history.pushState({}, '', '/');
+          setIsFoundersPortal(false);
+        }}
       />
     );
   }
 
-  // Send newly registered creators into the 5-step Onboarding Wizard (MVP.pdf §4 & §5)
+  if (bootLoading) {
+    return (
+      <div className="min-h-screen bg-[#090A0F] text-slate-100 flex flex-col items-center justify-center gap-4">
+        <BrandLogo size="lg" />
+        <div className="text-xs text-slate-400">Loading GEN V…</div>
+      </div>
+    );
+  }
+
+  if (!user) {
+    return (
+      <LandingPage
+        overview={publicOverview}
+        onAuthenticated={handleAuthenticated}
+        theme={theme}
+        onToggleTheme={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
+      />
+    );
+  }
+
   if (!user.onboarding_completed) {
     return (
       <OnboardingWizard
         user={user}
         niches={publicOverview?.niches || []}
         tracks={publicOverview?.tracks || []}
-        onUpdatedUser={async (updated) => {
-          setUser(updated);
-          if (updated?.onboarding_completed) {
-            await loadAuthenticatedDashboard();
-          }
+        onUpdatedUser={async (updatedUser) => {
+          setUser(updatedUser);
+          const dash = await apiFetch('/dashboard');
+          setDashboard(dash);
+          setActiveTab('dashboard');
         }}
         onLogout={handleLogout}
       />
@@ -195,53 +256,138 @@ export function App() {
 
   const roles: string[] = user.roles || ['creator'];
   const isPodLeader =
-    roles.includes('pod_leader') ||
-    roles.includes('admin_moderator') ||
-    roles.includes('community_admin');
-  const isAdminOrMod = roles.includes('admin_moderator') || roles.includes('community_admin');
+    roles.includes('pod_leader') || roles.includes('community_admin') || roles.includes('founder');
+  const isAdminOrMod =
+    roles.includes('admin_moderator') || roles.includes('community_admin') || roles.includes('founder');
+
+  const pendingActionsToday = (dashboard?.assignments || []).filter(
+    (a: any) => a.status === 'PENDING'
+  ).length;
+  const unreadNotifs = Number(user.unread_notifications || 0);
 
   const navItems = [
     { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
-    { id: 'actions', label: 'Daily Actions (3/d)', icon: CheckSquare },
-    { id: 'growth', label: 'My Growth (0→1K)', icon: TrendingUp },
-    { id: 'pod', label: 'My Pod & Discovery', icon: Users },
-    { id: 'academy', label: 'Academy & Events', icon: GraduationCap },
-    ...(isPodLeader ? [{ id: 'pod-leader', label: 'Pod Leader Studio', icon: ShieldCheck }] : []),
-    ...(isAdminOrMod ? [{ id: 'admin', label: 'Admin & Moderation', icon: Sliders }] : []),
-    { id: 'profile', label: 'Profile & Rules', icon: User },
+    {
+      id: 'actions',
+      label: 'Daily Actions',
+      icon: Zap,
+      badge: pendingActionsToday > 0 ? pendingActionsToday : undefined,
+    },
+    { id: 'growth', label: 'My Growth', icon: TrendingUp },
+    { id: 'pod', label: 'My Pod', icon: Users },
+    { id: 'discovery', label: 'Discovery', icon: Compass },
+    { id: 'academy', label: 'Academy', icon: GraduationCap },
+    { id: 'events', label: 'Events', icon: Calendar },
+    ...(isPodLeader ? [{ id: 'pod-leader', label: 'Pod Leader', icon: ShieldCheck }] : []),
+    ...(isAdminOrMod ? [{ id: 'admin', label: 'Admin', icon: Sliders }] : []),
+    { id: 'profile', label: 'Account Settings', icon: UserCircle },
   ];
 
   return (
-    <div className="min-h-screen studio-bg bg-[#090A0F] text-slate-100 flex flex-col lg:flex-row">
-      {/* Desktop Left Sidebar (MVP.pdf §7) */}
-      <aside className="hidden lg:flex lg:w-64 lg:flex-col lg:fixed lg:inset-y-0 border-r border-slate-800/80 bg-[#0D0F17] z-30 studio-surface">
-        <div className="h-16 px-5 flex items-center justify-between border-b border-slate-800/80">
-          <BrandLogo size="md" />
+    <div className="min-h-screen studio-bg bg-[#090A0F] text-slate-100 flex flex-col">
+      {/* Global Sticky Header with Rules & Notifications Accessible Everywhere */}
+      <header className="sticky top-0 z-40 h-16 border-b border-slate-800/80 bg-[#0D0F17]/90 backdrop-blur-xl px-4 sm:px-6 flex items-center justify-between gap-3 studio-surface">
+        <div className="flex items-center gap-3">
           <button
-            onClick={() => setShowPublicLanding(true)}
-            title="Preview Public Landing Page"
-            className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800/60"
+            onClick={() => setMobileNavOpen(!mobileNavOpen)}
+            className="lg:hidden p-2 rounded-lg border border-slate-800 text-slate-300"
+            aria-label="Toggle navigation"
           >
-            <Globe className="w-4 h-4" />
+            {mobileNavOpen ? <X className="w-4 h-4" /> : <Menu className="w-4 h-4" />}
+          </button>
+          <BrandLogo size="sm" />
+          {user.is_demo && <DemoBadge className="hidden sm:inline-flex" />}
+        </div>
+
+        <div className="flex items-center gap-1.5 sm:gap-2">
+          {/* Quick Demo Switcher when in Demo Mode */}
+          {user.is_demo && (
+            <select
+              value={user.email}
+              onChange={(e) => handleQuickRoleSwitch(e.target.value)}
+              className="hidden md:block px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-800 text-xs font-medium text-amber-300"
+              title="Switch Demo Role"
+            >
+              <option value="creator@genv.africa">Switch: Creator (Tunde)</option>
+              <option value="podleader@genv.africa">Switch: Pod Leader (Chidinma)</option>
+              <option value="moderator@genv.africa">Switch: Moderator (Ibrahim)</option>
+              <option value="admin@genv.africa">Switch: Admin (Korede)</option>
+              <option value="paused@genv.africa">Switch: Paused State (Damilola)</option>
+            </select>
+          )}
+
+          {/* Global Rules Access */}
+          <button
+            onClick={openGlobalRules}
+            title="Community Rules"
+            className="px-2.5 py-1.5 rounded-lg border border-slate-800 hover:border-slate-700 text-slate-300 hover:text-white text-xs font-medium inline-flex items-center gap-1.5 transition"
+          >
+            <BookOpen className="w-4 h-4 text-rose-400" />
+            <span className="hidden sm:inline">Rules</span>
+          </button>
+
+          {/* Global Notifications Access */}
+          <button
+            onClick={openGlobalNotifications}
+            title="Notifications"
+            className="relative px-2.5 py-1.5 rounded-lg border border-slate-800 hover:border-slate-700 text-slate-300 hover:text-white text-xs font-medium inline-flex items-center gap-1.5 transition"
+          >
+            <Bell className="w-4 h-4 text-emerald-400" />
+            <span className="hidden sm:inline">Notifications</span>
+            {unreadNotifs > 0 && (
+              <span className="px-1.5 py-0.2 min-w-[18px] h-[18px] rounded-full bg-rose-600 text-white keep-white text-[10px] font-semibold inline-flex items-center justify-center">
+                {unreadNotifs}
+              </span>
+            )}
+          </button>
+
+          <button
+            onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
+            title="Switch theme"
+            className="p-2 rounded-lg border border-slate-800 text-slate-300 hover:text-white transition"
+          >
+            {theme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+          </button>
+
+          <div className="hidden sm:flex items-center gap-2 pl-2 border-l border-slate-800">
+            <div className="text-right">
+              <div className="text-xs font-medium leading-tight">{user.display_name}</div>
+              <div className="flex items-center justify-end gap-1 mt-0.5">
+                <RankBadge rank={user.current_rank || 'Seed'} />
+              </div>
+            </div>
+          </div>
+
+          <button
+            onClick={handleLogout}
+            title="Sign out"
+            className="p-2 rounded-lg border border-slate-800 text-slate-400 hover:text-rose-400 transition"
+          >
+            <LogOut className="w-4 h-4" />
           </button>
         </div>
+      </header>
 
-        {/* User Mini Card */}
-        <div className="p-4 border-b border-slate-800/80">
-          <div className="flex items-center justify-between gap-1 mb-1">
-            <span className="font-bold text-sm truncate">{user.display_name}</span>
-            {user.is_demo && <DemoBadge />}
+      <div className="flex-1 max-w-7xl w-full mx-auto flex relative">
+        {/* Sidebar Navigation */}
+        <aside
+          className={`${
+            mobileNavOpen ? 'fixed inset-y-16 left-0 z-30 w-64 bg-[#0D0F17]' : 'hidden'
+          } lg:block lg:w-60 shrink-0 border-r border-slate-800/80 p-4 space-y-1.5 studio-surface`}
+        >
+          <div className="p-3 rounded-xl bg-slate-950/70 border border-slate-800 mb-4 studio-surface-muted">
+            <div className="flex items-center justify-between mb-1">
+              <span className="text-[11px] font-medium text-slate-400">Account</span>
+              <StatusBadge status={user.member_status || 'ACTIVE'} />
+            </div>
+            <div className="text-xs font-medium text-slate-200 truncate">
+              {user.pod_name || 'Assigned Pod'}
+            </div>
+            <div className="text-[11px] text-slate-400 mt-0.5">
+              {(user.subscribers_count || 0).toLocaleString()} / 1,000 subscribers
+            </div>
           </div>
-          <div className="flex items-center justify-between gap-2">
-            <RankBadge rank={user.current_rank} />
-            <span className="text-xs font-mono text-emerald-400 font-bold">
-              {Number(user.subscribers_count || 0).toLocaleString()} / 1K
-            </span>
-          </div>
-        </div>
 
-        {/* Navigation Links */}
-        <nav className="flex-1 p-3 space-y-1 overflow-y-auto">
           {navItems.map((item) => {
             const active = activeTab === item.id;
             return (
@@ -249,229 +395,193 @@ export function App() {
                 key={item.id}
                 onClick={() => {
                   setActiveTab(item.id);
-                  if (item.id === 'profile') setProfileSubTab('profile');
+                  setMobileNavOpen(false);
                 }}
-                className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-bold transition ${
+                className={`w-full px-3.5 py-2.5 rounded-xl text-xs font-medium flex items-center justify-between transition ${
                   active
-                    ? 'bg-gradient-to-r from-rose-600 to-red-500 text-white keep-white shadow-md shadow-rose-600/20'
-                    : 'text-slate-400 hover:text-white hover:bg-slate-800/50'
+                    ? 'bg-rose-600 text-white keep-white'
+                    : 'text-slate-300 hover:bg-slate-800/50'
                 }`}
               >
-                <item.icon className="w-4 h-4 shrink-0" />
-                <span className="truncate">{item.label}</span>
+                <span className="flex items-center gap-2.5">
+                  <item.icon className="w-4 h-4" />
+                  {item.label}
+                </span>
+                {item.badge !== undefined && (
+                  <span
+                    className={`px-1.5 py-0.5 rounded-full text-[10px] font-semibold ${
+                      active ? 'bg-white text-rose-600' : 'bg-rose-500/20 text-rose-400'
+                    }`}
+                  >
+                    {item.badge}
+                  </span>
+                )}
               </button>
             );
           })}
-        </nav>
+        </aside>
 
-        {/* Bottom Sidebar Footer */}
-        <div className="p-3 border-t border-slate-800/80 space-y-2">
-          <button
-            onClick={handleLogout}
-            className="w-full flex items-center justify-center gap-2 px-3 py-2 rounded-xl border border-slate-800 hover:border-rose-500/40 text-xs font-semibold text-slate-400 hover:text-rose-400 transition"
-          >
-            <LogOut className="w-3.5 h-3.5" /> Sign Out
-          </button>
-        </div>
-      </aside>
-
-      {/* Main Content Area */}
-      <div className="flex-1 lg:pl-64 flex flex-col min-h-screen pb-20 lg:pb-8">
-        {/* Top Utility Bar */}
-        <header className="sticky top-0 z-20 h-16 px-4 sm:px-6 border-b border-slate-800/80 bg-[#090A0F]/85 backdrop-blur-xl flex items-center justify-between gap-3 studio-surface">
-          <div className="flex items-center gap-3">
-            <button
-              onClick={() => setMobileMenuOpen(true)}
-              className="lg:hidden p-2 rounded-lg border border-slate-800 text-slate-300"
-            >
-              <Menu className="w-4 h-4" />
-            </button>
-            <div className="lg:hidden">
-              <BrandLogo size="sm" />
-            </div>
-            <div className="hidden sm:flex items-center gap-2 text-xs text-slate-400">
-              <span>{user.pod_name || 'Cohort 1'}</span>
-              <span>·</span>
-              <span className="text-emerald-400 font-semibold">
-                Reciprocity: {user.reciprocity_balance > 0 ? `+${user.reciprocity_balance}` : user.reciprocity_balance}
-              </span>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-2">
-            {/* Quick Demo Role Switcher so reviewers can test all 4 roles effortlessly */}
-            <select
-              value={user.is_demo ? user.email : ''}
-              onChange={(e) => e.target.value && handleQuickRoleSwitch(e.target.value)}
-              className="px-2.5 py-1.5 rounded-xl bg-slate-900 border border-slate-800 text-xs font-semibold text-slate-200 max-w-[175px] sm:max-w-none"
-              title="Switch Demo Role Instantly"
-            >
-              {!user.is_demo && <option value="">Signed in: {user.display_name}</option>}
-              <option value="creator@genv.africa">Switch: Demo Creator (247 Subs)</option>
-              <option value="podleader@genv.africa">Switch: Demo Pod Leader</option>
-              <option value="moderator@genv.africa">Switch: Demo Moderator</option>
-              <option value="admin@genv.africa">Switch: Demo Admin (Full Control)</option>
-              <option value="paused@genv.africa">Switch: Paused Member State</option>
-            </select>
-
-            {/* Notifications Bell */}
-            <button
-              onClick={() => {
-                setProfileSubTab('notifications');
-                setActiveTab('profile');
-              }}
-              className="relative p-2 rounded-xl border border-slate-800 hover:border-slate-700 text-slate-300"
-              title="Notifications"
-            >
-              <Bell className="w-4 h-4" />
-              {(user.unread_notifications || 0) > 0 && (
-                <span className="absolute -top-1 -right-1 w-4 h-4 rounded-full bg-rose-600 text-white keep-white text-[10px] font-black flex items-center justify-center">
-                  {user.unread_notifications}
-                </span>
-              )}
-            </button>
-
-            {/* Theme Toggle */}
-            <button
-              onClick={toggleTheme}
-              className="p-2 rounded-xl border border-slate-800 hover:border-slate-700 text-slate-300"
-              title="Toggle Dark / Light Studio Theme"
-            >
-              {theme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
-            </button>
-          </div>
-        </header>
-
-        {/* Active View Container */}
-        <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-6">
+        {/* Main Workspace Content */}
+        <main className="flex-1 min-w-0 p-4 sm:p-6 lg:p-8">
           {activeTab === 'dashboard' && (
             <CreatorDashboard
-              data={dashboardData}
-              user={user}
+              dashboard={dashboard}
               onNavigate={(t) => setActiveTab(t)}
-              onRefresh={refreshAllUserContext}
+              onRefresh={refreshDashboard}
             />
           )}
 
           {activeTab === 'actions' && (
-            <DailyActionsView
-              dashboardData={dashboardData}
-              onRefresh={refreshAllUserContext}
-            />
+            <DailyActionsView dashboard={dashboard} onRefresh={refreshDashboard} />
           )}
 
-          {activeTab === 'growth' && <MyGrowthView currentUserId={user.id} />}
+          {activeTab === 'growth' && <MyGrowthView userId={user.id} />}
 
           {activeTab === 'pod' && (
             <PodAndDiscoveryView
+              mode="pod"
               niches={publicOverview?.niches || []}
               currentUserId={user.id}
             />
           )}
 
-          {activeTab === 'academy' && (
-            <AcademyAndCommunityView niches={publicOverview?.niches || []} />
+          {activeTab === 'discovery' && (
+            <PodAndDiscoveryView
+              mode="discovery"
+              niches={publicOverview?.niches || []}
+              currentUserId={user.id}
+            />
           )}
+
+          {activeTab === 'academy' && <AcademyAndCommunityView section="academy" />}
+
+          {activeTab === 'events' && <AcademyAndCommunityView section="events" />}
 
           {activeTab === 'pod-leader' && isPodLeader && <PodLeaderStudioView />}
 
           {activeTab === 'admin' && isAdminOrMod && (
             <AdminDashboardView
-              user={user}
+              currentUser={user}
               niches={publicOverview?.niches || []}
-              onReloadPublicMeta={loadPublicOverview}
+              onRefreshPublic={loadPublicOverview}
             />
           )}
 
           {activeTab === 'profile' && (
             <ProfileAndRulesView
               user={user}
-              initialSubTab={profileSubTab}
-              onUpdatedUser={setUser}
+              onUpdatedUser={(u) => setUser(u)}
               onLoggedOut={handleLogout}
             />
           )}
         </main>
       </div>
 
-      {/* Mobile Slide-Out Drawer */}
-      {mobileMenuOpen && (
-        <div className="fixed inset-0 z-50 lg:hidden bg-black/75 backdrop-blur-sm flex">
-          <div className="w-72 max-w-[85vw] bg-[#11131C] h-full p-5 flex flex-col justify-between border-r border-slate-800 studio-surface">
-            <div>
-              <div className="flex items-center justify-between mb-6">
-                <BrandLogo size="sm" />
-                <button onClick={() => setMobileMenuOpen(false)}>
-                  <X className="w-5 h-5 text-slate-400" />
-                </button>
+      {/* Global Rules Slide-Over Drawer (Accessible from Any Page) */}
+      {rulesDrawerOpen && (
+        <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex justify-end">
+          <div className="w-full max-w-lg bg-[#11131C] border-l border-slate-800 h-full flex flex-col studio-surface">
+            <div className="p-5 border-b border-slate-800 flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <BookOpen className="w-4 h-4 text-rose-400" />
+                <h2 className="text-base font-semibold">GEN V Community Rules</h2>
               </div>
-              <div className="space-y-1">
-                {navItems.map((item) => (
-                  <button
-                    key={item.id}
-                    onClick={() => {
-                      setActiveTab(item.id);
-                      setMobileMenuOpen(false);
-                    }}
-                    className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-bold ${
-                      activeTab === item.id
-                        ? 'bg-rose-600 text-white keep-white'
-                        : 'text-slate-300 hover:bg-slate-800/60'
-                    }`}
-                  >
-                    <item.icon className="w-4 h-4" />
-                    <span>{item.label}</span>
-                  </button>
-                ))}
-              </div>
+              <button
+                onClick={() => setRulesDrawerOpen(false)}
+                className="p-1.5 rounded-lg text-slate-400 hover:text-white"
+              >
+                <X className="w-4 h-4" />
+              </button>
             </div>
 
-            <div className="space-y-2 pt-4 border-t border-slate-800">
-              <button
-                onClick={() => {
-                  setMobileMenuOpen(false);
-                  setShowPublicLanding(true);
-                }}
-                className="w-full py-2 rounded-xl border border-slate-800 text-xs font-semibold text-slate-300"
-              >
-                Public Landing Page
-              </button>
-              <button
-                onClick={handleLogout}
-                className="w-full py-2 rounded-xl bg-rose-500/15 text-rose-400 text-xs font-bold"
-              >
-                Sign Out
-              </button>
+            <div className="flex-1 overflow-y-auto p-5 space-y-3">
+              {rulesData.acceptance && (
+                <div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-xs text-emerald-300 flex items-center gap-2">
+                  <CheckCircle2 className="w-4 h-4 shrink-0" />
+                  <span>
+                    Accepted {rulesData.acceptance.rule_version} as{' '}
+                    <strong>{rulesData.acceptance.accepted_username}</strong> on{' '}
+                    {new Date(rulesData.acceptance.accepted_at).toLocaleDateString()}
+                  </span>
+                </div>
+              )}
+
+              {rulesData.rules.map((r: any) => (
+                <div
+                  key={r.id}
+                  className="p-4 rounded-xl bg-slate-950/70 border border-slate-800 studio-surface-muted"
+                >
+                  <div className="text-[11px] font-mono text-rose-400">{r.section_code}</div>
+                  <h3 className="text-sm font-semibold mt-0.5">{r.title}</h3>
+                  <p className="text-xs text-slate-300 mt-1.5 leading-relaxed">{r.body}</p>
+                </div>
+              ))}
             </div>
           </div>
-          <div className="flex-1" onClick={() => setMobileMenuOpen(false)} />
         </div>
       )}
 
-      {/* Deliberate Mobile Bottom Navigation Bar (MVP.pdf §7 & §23) */}
-      <nav className="lg:hidden fixed bottom-0 inset-x-0 z-30 h-16 border-t border-slate-800 bg-[#0D0F17]/95 backdrop-blur-xl grid grid-cols-5 px-1 studio-surface">
-        {[
-          { id: 'dashboard', label: 'Home', icon: LayoutDashboard },
-          { id: 'actions', label: '3 Actions', icon: CheckSquare },
-          { id: 'growth', label: '0→1,000', icon: TrendingUp },
-          { id: 'pod', label: 'Pod', icon: Users },
-          { id: 'academy', label: 'Academy', icon: GraduationCap },
-        ].map((item) => {
-          const active = activeTab === item.id;
-          return (
-            <button
-              key={item.id}
-              onClick={() => setActiveTab(item.id)}
-              className={`flex flex-col items-center justify-center gap-0.5 text-[10px] font-bold ${
-                active ? 'text-rose-500' : 'text-slate-400'
-              }`}
-            >
-              <item.icon className="w-4 h-4" />
-              <span>{item.label}</span>
-            </button>
-          );
-        })}
-      </nav>
+      {/* Global Notifications Slide-Over Drawer (Accessible from Any Page) */}
+      {notifsDrawerOpen && (
+        <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex justify-end">
+          <div className="w-full max-w-md bg-[#11131C] border-l border-slate-800 h-full flex flex-col studio-surface">
+            <div className="p-5 border-b border-slate-800 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Bell className="w-4 h-4 text-emerald-400" />
+                <h2 className="text-base font-semibold">Notifications</h2>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  onClick={handleMarkAllNotificationsRead}
+                  className="text-xs font-medium text-emerald-400 hover:underline"
+                >
+                  Mark all read
+                </button>
+                <button
+                  onClick={() => setNotifsDrawerOpen(false)}
+                  className="p-1.5 rounded-lg text-slate-400 hover:text-white"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-5 space-y-2.5">
+              {notificationsList.length === 0 ? (
+                <div className="text-center text-xs text-slate-500 py-10">
+                  No notifications yet.
+                </div>
+              ) : (
+                notificationsList.map((n: any) => (
+                  <div
+                    key={n.id}
+                    onClick={() => {
+                      if (n.action_tab) {
+                        setActiveTab(n.action_tab);
+                        setNotifsDrawerOpen(false);
+                      }
+                    }}
+                    className={`p-3.5 rounded-xl border text-xs cursor-pointer transition ${
+                      n.is_read
+                        ? 'border-slate-800 bg-slate-950/50 text-slate-400 studio-surface-muted'
+                        : 'border-rose-500/35 bg-rose-500/10 text-slate-100'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between mb-1">
+                      <span className="font-medium text-rose-400">{n.notif_type}</span>
+                      <span className="text-[10px] text-slate-500">
+                        {new Date(n.created_at).toLocaleString()}
+                      </span>
+                    </div>
+                    <div className="font-semibold text-sm">{n.title}</div>
+                    <div className="text-xs mt-0.5 leading-relaxed">{n.body}</div>
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

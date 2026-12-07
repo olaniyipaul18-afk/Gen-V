@@ -4,11 +4,14 @@ import { decryptAtRest } from '../lib/crypto.js';
 import { requireAuth, requireRole } from '../middleware/auth.js';
 import {
   computeEndOfDayForTimezone,
+  ensureAutonomousEngineTick,
   finalizeVerifiedAssignment,
+  getAutomationControllerState,
   logActivity,
   recalculateLeaderboards,
   runAccountabilityStatusEngine,
   runDailyAssignmentCycleForAll,
+  updateAutomationControllerState,
 } from '../services/engine.js';
 import { getYouTubeIntegrationStatus } from '../services/youtube.js';
 
@@ -39,11 +42,12 @@ async function recordAdminAction(
   await logActivity(adminId, 'ADMIN_ACTION', { actionType, targetUserId, targetEntity, reason });
 }
 
-// 1. Admin Dashboard Overview & System Health (MVP.pdf §15)
+// 1. Admin Dashboard Overview, Autonomous Engine State & Live Activity Logs
 adminRouter.get('/admin/overview', async (_req, res) => {
+  await ensureAutonomousEngineTick(false);
   const todayStr = new Date().toISOString().slice(0, 10);
 
-  const [dailyStatsRes, cohortStatsRes, rankDistRes, logsRes, adminActionsRes] = await Promise.all([
+  const [dailyStatsRes, cohortStatsRes, rankDistRes, logsRes, adminActionsRes, autoCtrl] = await Promise.all([
     query<any>(
       `SELECT
          COUNT(*)::int AS total_today,
@@ -68,7 +72,7 @@ adminRouter.get('/admin/overview', async (_req, res) => {
          (SELECT COALESCE(SUM(subscribers_gained_total), 0)::int FROM analytics) AS subscribers_gained_cohort,
          (SELECT COUNT(*)::int FROM reports WHERE status IN ('OPEN', 'UNDER_REVIEW')) AS open_reports,
          (SELECT COUNT(*)::int FROM appeals WHERE status IN ('OPEN', 'UNDER_REVIEW')) AS open_appeals,
-         (SELECT COUNT(*)::int FROM verification_records WHERE status = 'PENDING_REVIEW') AS pending_proof_reviews`
+         0 AS pending_proof_reviews`
     ),
     query<any>(
       `SELECT current_rank, COUNT(*)::int AS count
@@ -77,19 +81,21 @@ adminRouter.get('/admin/overview', async (_req, res) => {
        GROUP BY current_rank`
     ),
     query<any>(
-      `SELECT al.id, al.event_type, al.metadata, al.created_at, p.display_name
+      `SELECT al.id, al.event_type, al.metadata, al.created_at, p.display_name, u.email
        FROM activity_logs al
+       LEFT JOIN users u ON u.id = al.user_id
        LEFT JOIN profiles p ON p.user_id = al.user_id
        ORDER BY al.created_at DESC
-       LIMIT 15`
+       LIMIT 60`
     ),
     query<any>(
       `SELECT aa.id, aa.action_type, aa.target_entity, aa.reason, aa.created_at, p.display_name AS admin_name
        FROM admin_actions aa
        LEFT JOIN profiles p ON p.user_id = aa.admin_user_id
        ORDER BY aa.created_at DESC
-       LIMIT 10`
+       LIMIT 25`
     ),
+    getAutomationControllerState(),
   ]);
 
   const daily = dailyStatsRes.rows[0];
@@ -102,17 +108,96 @@ adminRouter.get('/admin/overview', async (_req, res) => {
     dailyActivity: { ...daily, completionRate },
     cohort: cohortStatsRes.rows[0],
     rankDistribution: rankDistRes.rows,
+    automationController: autoCtrl,
     systemHealth: {
       databaseEngine: getDbEngineName(),
       rlsEnabled: true,
       encryptionAtRest: 'AES-256-GCM Active',
-      automationStatus: 'ACTIVE — Scheduled & On-Demand Ready',
+      automationStatus: autoCtrl.pausedByAdmin
+        ? 'PAUSED BY SUPERVISOR OVERRIDE'
+        : 'AUTONOMOUS — Running on Schedule',
       ...getYouTubeIntegrationStatus(),
     },
     recentActivityLogs: logsRes.rows,
     recentAdminActions: adminActionsRes.rows,
   });
 });
+
+// Live System Activity Log stream (read-only automatic system records)
+adminRouter.get('/admin/activity-logs', async (req, res) => {
+  const { eventType, search } = req.query;
+  const params: any[] = [];
+  const clauses: string[] = ['1=1'];
+
+  if (eventType && eventType !== 'ALL') {
+    params.push(String(eventType));
+    clauses.push(`al.event_type = $${params.length}`);
+  }
+  if (search && String(search).trim()) {
+    params.push(`%${String(search).trim()}%`);
+    clauses.push(
+      `(al.event_type ILIKE $${params.length} OR COALESCE(p.display_name, '') ILIKE $${params.length} OR al.metadata::text ILIKE $${params.length})`
+    );
+  }
+
+  const logsRes = await query<any>(
+    `SELECT al.id, al.event_type, al.metadata, al.created_at, p.display_name, u.email
+     FROM activity_logs al
+     LEFT JOIN users u ON u.id = al.user_id
+     LEFT JOIN profiles p ON p.user_id = al.user_id
+     WHERE ${clauses.join(' AND ')}
+     ORDER BY al.created_at DESC
+     LIMIT 100`,
+    params
+  );
+
+  res.json({ logs: logsRes.rows });
+});
+
+// Supervisor Controller for Autonomous Engine (monitor, configure sub-engines, pause/interrupt, or resume)
+adminRouter.put(
+  '/admin/automation/controller',
+  requireRole('community_admin', 'founder'),
+  async (req, res) => {
+    const {
+      pausedByAdmin,
+      overrideReason,
+      dailyDistributionEnabled,
+      accountabilityEnforcementEnabled,
+      leaderboardSyncEnabled,
+      quarterlyAuditAlertsEnabled,
+    } = req.body || {};
+
+    const patch: Record<string, any> = {};
+    if (typeof pausedByAdmin === 'boolean') patch.pausedByAdmin = pausedByAdmin;
+    if (overrideReason !== undefined) patch.overrideReason = String(overrideReason).trim();
+    if (typeof dailyDistributionEnabled === 'boolean') patch.dailyDistributionEnabled = dailyDistributionEnabled;
+    if (typeof accountabilityEnforcementEnabled === 'boolean') {
+      patch.accountabilityEnforcementEnabled = accountabilityEnforcementEnabled;
+    }
+    if (typeof leaderboardSyncEnabled === 'boolean') patch.leaderboardSyncEnabled = leaderboardSyncEnabled;
+    if (typeof quarterlyAuditAlertsEnabled === 'boolean') {
+      patch.quarterlyAuditAlertsEnabled = quarterlyAuditAlertsEnabled;
+    }
+
+    const updated = await updateAutomationControllerState(patch, req.user!.id);
+    await recordAdminAction(
+      req.user!.id,
+      updated.pausedByAdmin ? 'AUTOMATION_PAUSED_OVERRIDE' : 'AUTOMATION_SUPERVISOR_UPDATED',
+      null,
+      'automation_controller',
+      updated.overrideReason || (updated.pausedByAdmin ? 'Supervisor paused autonomous engine' : 'Supervisor updated automation config'),
+      patch
+    );
+
+    res.json({
+      automationController: updated,
+      message: updated.pausedByAdmin
+        ? 'Autonomous engine paused by supervisor override.'
+        : 'Autonomous engine configuration updated and active.',
+    });
+  }
+);
 
 // 2. Member Management (Search, Filter, Status, Freeze/Unfreeze, Role, Pod, Balance)
 adminRouter.get('/admin/members', async (req, res) => {
@@ -197,9 +282,25 @@ adminRouter.post('/admin/members/:userId/status', async (req, res) => {
     return;
   }
 
-  // Per MVP.pdf §10: ONLY Community Admin can EVICT!
-  if (newStatus === 'EVICTED' && !req.user!.roles.includes('community_admin')) {
-    res.status(403).json({ error: 'Only a Community Admin can permanently EVICT a member.' });
+  // Prevent ordinary Admins from altering Founder accounts
+  const targetRolesCheck = await query<{ slug: string }>(
+    `SELECT r.slug FROM user_roles ur JOIN roles r ON r.id = ur.role_id WHERE ur.user_id = $1`,
+    [targetUserId]
+  );
+  if (
+    targetRolesCheck.rows.some((r) => r.slug === 'founder') &&
+    !req.user!.roles.includes('founder')
+  ) {
+    res.status(403).json({ error: 'Founder accounts cannot be modified by ordinary Administrators.' });
+    return;
+  }
+
+  if (
+    newStatus === 'EVICTED' &&
+    !req.user!.roles.includes('community_admin') &&
+    !req.user!.roles.includes('founder')
+  ) {
+    res.status(403).json({ error: 'Only a Community Admin or Founder can permanently remove a member.' });
     return;
   }
 
@@ -247,13 +348,39 @@ adminRouter.post('/admin/members/:userId/status', async (req, res) => {
 
 adminRouter.post(
   '/admin/members/:userId/roles',
-  requireRole('community_admin'),
+  requireRole('community_admin', 'founder'),
   async (req, res) => {
     const targetUserId = String(req.params.userId);
     const { roles } = req.body || {};
     if (!Array.isArray(roles) || roles.length === 0) {
       res.status(400).json({ error: 'At least one role is required.' });
       return;
+    }
+
+    const isFounderCaller = req.user!.roles.includes('founder');
+    const existingRolesRes = await query<{ slug: string; permission_tier: string }>(
+      `SELECT r.slug, r.permission_tier
+       FROM user_roles ur
+       JOIN roles r ON r.id = ur.role_id
+       WHERE ur.user_id = $1`,
+      [targetUserId]
+    );
+    const existingSlugs = existingRolesRes.rows.map((r) => r.slug);
+
+    if (!isFounderCaller) {
+      if (existingSlugs.includes('founder')) {
+        res.status(403).json({ error: 'Only Founders can modify Founder accounts.' });
+        return;
+      }
+      // Appointing or removing Admins is reserved for Founders
+      const hadAdmin = existingSlugs.includes('community_admin');
+      const wantsAdmin = roles.includes('community_admin');
+      if (hadAdmin !== wantsAdmin || roles.includes('founder')) {
+        res.status(403).json({
+          error: 'Appointing or removing Community Admins and Founders requires Founders authority.',
+        });
+        return;
+      }
     }
 
     await query(`DELETE FROM user_roles WHERE user_id = $1`, [targetUserId]);
@@ -274,7 +401,7 @@ adminRouter.post(
       'user_roles',
       `Assigned roles: ${roles.join(', ')}`
     );
-    res.json({ message: 'Member roles updated!' });
+    res.json({ message: 'Member roles updated.' });
   }
 );
 

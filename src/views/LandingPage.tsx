@@ -1,26 +1,14 @@
 import React, { useState } from 'react';
 import {
   ArrowRight,
-  Play,
-  Users,
-  TrendingUp,
-  ShieldCheck,
-  Award,
-  GraduationCap,
-  Calendar,
-  Flame,
-  CheckCircle2,
-  Sparkles,
   Sun,
   Moon,
   Lock,
   Mail,
   UserPlus,
-  Handshake,
-  MessageSquare,
-  Zap,
+  Play,
 } from 'lucide-react';
-import { BrandLogo, DemoBadge, RankBadge } from '../components/BrandLogo';
+import { BrandLogo, DemoBadge } from '../components/BrandLogo';
 import { apiFetch, setStoredToken } from '../lib/api';
 
 interface LandingProps {
@@ -43,13 +31,8 @@ export function LandingPage({ overview, onAuthenticated, theme, onToggleTheme }:
   const [authError, setAuthError] = useState<string | null>(null);
   const [authNotice, setAuthNotice] = useState<string | null>(null);
 
-  // Interactive 360-day calculator state
-  const [calcStartSubs, setCalcStartSubs] = useState(45);
-  const [calcUploadsPerMonth, setCalcUploadsPerMonth] = useState(5);
-
-  const projectedPeerSubs = 3 * 360; // 1,080 peer subs across 360 days (buffered for 1,000+)
-  const projectedOrganicBonus = Math.round(calcUploadsPerMonth * 12 * 3.5);
-  const projectedTotal = calcStartSubs + 1000 + projectedOrganicBonus;
+  const demoAccounts = overview?.demoAccounts || [];
+  const monthlyFeeNgn = Number(overview?.monthlyFeeNgn || 1000);
 
   async function handleDemoSwitch(demoEmail: string) {
     setDemoLoadingEmail(demoEmail);
@@ -70,21 +53,37 @@ export function LandingPage({ overview, onAuthenticated, theme, onToggleTheme }:
 
   async function handleAuthSubmit(e: React.FormEvent) {
     e.preventDefault();
-    setAuthLoading(true);
     setAuthError(null);
     setAuthNotice(null);
+
+    if (authMode === 'register') {
+      if (!fullName.trim() || fullName.trim().length < 2) {
+        setAuthError('Full name is required.');
+        return;
+      }
+      if (!email.trim() || !email.includes('@')) {
+        setAuthError('Please enter a valid email address.');
+        return;
+      }
+      if (!password || password.length < 8) {
+        setAuthError('Password must be at least 8 characters long.');
+        return;
+      }
+    }
+
+    setAuthLoading(true);
     try {
       if (authMode === 'register') {
         const res = await apiFetch('/auth/register', {
           method: 'POST',
-          body: JSON.stringify({ email, password, fullName }),
+          body: JSON.stringify({ email: email.trim(), password, fullName: fullName.trim() }),
         });
         setStoredToken(res.token);
         onAuthenticated(res.user);
       } else if (authMode === 'login') {
         const res = await apiFetch('/auth/login', {
           method: 'POST',
-          body: JSON.stringify({ email, password }),
+          body: JSON.stringify({ email: email.trim(), password }),
         });
         setStoredToken(res.token);
         onAuthenticated(res.user);
@@ -92,7 +91,7 @@ export function LandingPage({ overview, onAuthenticated, theme, onToggleTheme }:
         if (!resetCode) {
           const res = await apiFetch('/auth/forgot-password', {
             method: 'POST',
-            body: JSON.stringify({ email }),
+            body: JSON.stringify({ email: email.trim() }),
           });
           setAuthNotice(res.message);
           if (res.sandboxResetCode) {
@@ -131,467 +130,243 @@ export function LandingPage({ overview, onAuthenticated, theme, onToggleTheme }:
     }
   }
 
-  const demoAccounts = overview?.demoAccounts || [];
-
   return (
-    <div className="min-h-screen studio-bg bg-[#090A0F] text-slate-100">
-      {/* Top Navbar */}
-      <header className="sticky top-0 z-40 border-b border-slate-800/80 bg-[#090A0F]/85 backdrop-blur-xl studio-surface">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
-          <BrandLogo size="md" showTagline />
+    <div className="min-h-screen studio-bg bg-[#090A0F] text-slate-100 flex flex-col">
+      {/* Minimal Header */}
+      <header className="sticky top-0 z-40 border-b border-slate-800/70 bg-[#090A0F]/90 backdrop-blur-md studio-surface">
+        <div className="max-w-5xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
+          <BrandLogo size="md" />
 
-          <nav className="hidden md:flex items-center gap-6 text-sm font-medium text-slate-300">
-            <a href="#reality" className="hover:text-rose-400 transition">The Reality</a>
-            <a href="#system" className="hover:text-rose-400 transition">Growth OS</a>
-            <a href="#beyond" className="hover:text-rose-400 transition">Academy & Events</a>
-            <a href="#blueprint" className="hover:text-rose-400 transition">30-Pod Structure</a>
+          <nav className="hidden md:flex items-center gap-6 text-xs text-slate-400">
+            <a href="#how-it-works" className="hover:text-slate-100 transition">How it works</a>
+            <a href="#membership" className="hover:text-slate-100 transition">Membership</a>
+            <a href="#demo" className="hover:text-slate-100 transition">Live preview</a>
           </nav>
 
-          <div className="flex items-center gap-2.5">
+          <div className="flex items-center gap-2">
             <button
               onClick={onToggleTheme}
-              title="Switch Studio Theme"
-              className="p-2 rounded-lg border border-slate-800 hover:border-slate-700 text-slate-300 hover:text-white transition"
+              title="Toggle theme"
+              className="p-2 rounded-lg border border-slate-800/80 text-slate-400 hover:text-slate-100 transition"
             >
               {theme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
             </button>
             <button
               onClick={() => {
                 setAuthMode('login');
+                setAuthError(null);
                 setAuthModalOpen(true);
               }}
-              className="px-3.5 py-2 rounded-lg text-sm font-semibold text-slate-200 hover:bg-slate-800/60 transition"
+              className="px-3 py-1.5 rounded-lg text-xs font-medium text-slate-300 hover:text-white hover:bg-slate-800/50 transition"
             >
-              Sign In
+              Sign in
             </button>
             <button
               onClick={() => {
                 setAuthMode('register');
+                setAuthError(null);
                 setAuthModalOpen(true);
               }}
-              className="px-4 py-2 rounded-lg text-sm font-bold bg-gradient-to-r from-rose-600 to-red-500 text-white keep-white shadow-lg shadow-rose-600/25 hover:brightness-110 transition flex items-center gap-1.5"
+              className="px-3.5 py-1.5 rounded-lg text-xs font-medium bg-rose-600 hover:bg-rose-500 text-white keep-white transition"
             >
-              Join the Movement <ArrowRight className="w-4 h-4" />
+              Create an account
             </button>
           </div>
         </div>
       </header>
 
-      {/* Hero Section (Exact GEN V Promise) */}
-      <section className="relative overflow-hidden pt-14 pb-16 sm:pt-20 sm:pb-20">
-        <div className="absolute inset-0 pointer-events-none opacity-35">
-          <div className="absolute -top-24 left-1/2 -translate-x-1/2 w-[760px] h-[360px] bg-rose-600/25 blur-[130px] rounded-full" />
-          <div className="absolute top-48 right-12 w-[360px] h-[260px] bg-emerald-500/15 blur-[120px] rounded-full" />
-        </div>
+      <main className="flex-1">
+        {/* Focused, Restrained Hero */}
+        <section className="py-16 sm:py-24">
+          <div className="max-w-3xl mx-auto px-4 sm:px-6 text-center">
+            <p className="text-xs tracking-wide text-slate-400 mb-4">
+              GEN V is a structured creator community and growth operating system for YouTube creators.
+            </p>
 
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 relative">
-          <div className="max-w-4xl mx-auto text-center">
-            <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-rose-500/10 border border-rose-500/30 text-rose-400 text-xs font-bold tracking-wide uppercase mb-6">
-              <Flame className="w-3.5 h-3.5" /> Structured YouTube Creator-Growth Operating System
-            </div>
-
-            <h1 className="text-4xl sm:text-6xl font-black tracking-tight leading-[1.08] mb-6">
-              Three New YouTube Subscribers Every Day.{' '}
-              <span className="bg-gradient-to-r from-rose-500 via-amber-400 to-emerald-400 bg-clip-text text-transparent">
-                1,000 in 360 Days.
-              </span>
+            <h1 className="text-2xl sm:text-4xl font-semibold tracking-tight leading-snug mb-5">
+              Three verified peer subscribers daily. 1,000 subscribers in 360 days.
             </h1>
 
-            <p className="text-lg sm:text-xl text-slate-300 font-medium mb-3">
-              And we’re just getting started…
-            </p>
-            <p className="text-base sm:text-lg text-slate-400 max-w-3xl mx-auto leading-relaxed mb-8">
-              <strong className="text-slate-200">GEN V</strong> equips over 1,000 creators across 30 accountable Pods with the structures, systems, training, conferences, and reciprocal peer discovery to lock in consistent content creation and reach YouTube monetization together.
+            <p className="text-sm sm:text-base text-slate-400 max-w-xl mx-auto leading-relaxed mb-8">
+              Join an accountable 40-creator Pod, complete three daily channel subscriptions before 11:59 PM, and publish at least four videos each month.
             </p>
 
-            <div className="flex flex-wrap items-center justify-center gap-3.5 mb-12">
+            <div className="flex flex-wrap items-center justify-center gap-3">
               <button
                 onClick={() => {
                   setAuthMode('register');
+                  setAuthError(null);
                   setAuthModalOpen(true);
                 }}
-                className="px-7 py-3.5 rounded-xl font-bold text-base bg-gradient-to-r from-rose-600 to-red-500 text-white keep-white shadow-xl shadow-rose-600/30 hover:scale-[1.01] transition flex items-center gap-2"
+                className="px-5 py-2.5 rounded-xl text-sm font-medium bg-rose-600 hover:bg-rose-500 text-white keep-white transition inline-flex items-center gap-2"
               >
-                Join the Movement <ArrowRight className="w-5 h-5" />
+                Create an account <ArrowRight className="w-4 h-4" />
               </button>
               <button
-                onClick={() => handleDemoSwitch('creator@genv.africa')}
-                disabled={Boolean(demoLoadingEmail)}
-                className="px-6 py-3.5 rounded-xl font-bold text-base border border-slate-700 bg-slate-900/80 hover:border-emerald-500/60 text-slate-100 transition flex items-center gap-2 studio-surface"
+                onClick={() => {
+                  setAuthMode('login');
+                  setAuthError(null);
+                  setAuthModalOpen(true);
+                }}
+                className="px-5 py-2.5 rounded-xl text-sm font-medium border border-slate-800 bg-[#11131C] hover:border-slate-700 text-slate-200 transition studio-surface"
               >
-                <Play className="w-4 h-4 text-emerald-400 fill-emerald-400" />
-                {demoLoadingEmail === 'creator@genv.africa' ? 'Opening Studio…' : 'Launch Live Creator Demo'}
+                Sign in
               </button>
             </div>
           </div>
+        </section>
 
-          {/* Live Interactive Role Switcher Strip (MVP.pdf §23 Demo Mode) */}
-          <div className="max-w-6xl mx-auto rounded-2xl border border-slate-800/90 bg-[#11131C]/90 p-5 sm:p-6 shadow-2xl studio-surface">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-4">
-              <div className="flex items-center gap-2">
-                <DemoBadge />
-                <span className="text-sm font-bold text-slate-200">
-                  Instant Interactive Workspace Preview — Test Any Role Live
-                </span>
-              </div>
-              <span className="text-xs text-slate-400">
-                Real PostgreSQL database · Live Reciprocity Ledger · Role-scoped permissions
-              </span>
-            </div>
-
-            {authError && (
-              <div className="mb-4 p-3 rounded-lg bg-rose-500/15 border border-rose-500/40 text-rose-300 text-sm">
-                {authError}
-              </div>
-            )}
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
-              {demoAccounts.map((acc: any) => (
-                <button
-                  key={acc.email}
-                  onClick={() => handleDemoSwitch(acc.email)}
-                  disabled={Boolean(demoLoadingEmail)}
-                  className="text-left p-3.5 rounded-xl border border-slate-800 hover:border-rose-500/60 bg-slate-950/70 hover:bg-slate-900/90 transition group flex flex-col justify-between studio-surface-muted"
+        {/* Key Program Facts */}
+        <section className="pb-16">
+          <div className="max-w-4xl mx-auto px-4 sm:px-6">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+              {[
+                { value: '3 / day', label: 'Daily channel actions' },
+                { value: '40 creators', label: 'Per accountable Pod' },
+                { value: '360 days', label: 'Structured cycle to 1,000' },
+                { value: `₦${monthlyFeeNgn.toLocaleString()} / mo`, label: 'Monthly subscription' },
+              ].map((stat) => (
+                <div
+                  key={stat.label}
+                  className="p-4 rounded-xl border border-slate-800/80 bg-[#11131C] text-center studio-surface"
                 >
-                  <div>
-                    <div className="flex items-center justify-between gap-1 mb-1">
-                      <span className="text-xs font-extrabold uppercase tracking-wider text-rose-400 group-hover:text-rose-300">
-                        {acc.label}
-                      </span>
-                      <ArrowRight className="w-3.5 h-3.5 text-slate-500 group-hover:text-rose-400 group-hover:translate-x-0.5 transition" />
-                    </div>
-                    <div className="font-bold text-sm text-slate-100 truncate">{acc.name}</div>
-                    <div className="text-[11px] font-medium text-emerald-400 mt-0.5">{acc.roleBadge}</div>
-                  </div>
-                  <div className="text-[11px] text-slate-400 mt-2 pt-2 border-t border-slate-800/70 line-clamp-2">
-                    {demoLoadingEmail === acc.email ? 'Signing in…' : acc.highlight}
-                  </div>
-                </button>
+                  <div className="text-lg sm:text-xl font-semibold text-slate-100">{stat.value}</div>
+                  <div className="text-xs text-slate-400 mt-1">{stat.label}</div>
+                </div>
               ))}
             </div>
           </div>
-        </div>
-      </section>
+        </section>
 
-      {/* Section 1: The Creator Reality (MVP.pdf Page 1) */}
-      <section id="reality" className="py-16 border-t border-slate-900">
-        <div className="max-w-6xl mx-auto px-4 sm:px-6 grid lg:grid-cols-12 gap-8 items-center">
-          <div className="lg:col-span-6 space-y-4">
-            <div className="text-xs font-bold uppercase tracking-widest text-amber-400">
-              The Creator Reality
-            </div>
-            <h2 className="text-3xl sm:text-4xl font-black tracking-tight">
-              Talent isn’t why most creators quit before 1,000 subscribers. Isolation is.
-            </h2>
-            <div className="p-5 rounded-2xl border border-slate-800 bg-[#11131C] space-y-3 text-slate-300 text-sm leading-relaxed studio-surface">
-              <p>
-                You spend <strong>4 days</strong> brainstorming the concept. <strong>4 hours</strong> shooting it under pressure.{' '}
-                <strong className="text-amber-400">₦40,000 on fuel</strong> just to keep the lights on — let’s not even count what you paid the camera guy. Then another <strong>4 hours</strong> editing it down into a tight 4-minute clip.
-              </p>
-              <p className="text-base font-bold text-rose-400">
-                You hit publish. And what do you get? 40 views and 4 subscribers.
-              </p>
-              <p className="text-slate-400">
-                Without accountability, peers, or a proven operating system, solo burnout is almost inevitable. <strong className="text-slate-200">GEN V</strong> turns YouTube growth from a lonely gamble into a structured, collective 360-day achievement.
+        {/* Straight-to-the-Point How It Works */}
+        <section id="how-it-works" className="py-14 border-t border-slate-900">
+          <div className="max-w-4xl mx-auto px-4 sm:px-6">
+            <div className="mb-8">
+              <h2 className="text-lg sm:text-xl font-semibold tracking-tight">How it works</h2>
+              <p className="text-xs sm:text-sm text-slate-400 mt-1">
+                Three clear steps to steady, accountable channel growth.
               </p>
             </div>
-            <div className="p-4 rounded-xl bg-emerald-500/10 border border-emerald-500/25 text-xs text-emerald-300 leading-relaxed">
-              <strong>Let’s be clear:</strong> GEN V is not a get-rich-quick scheme, a bot trap, or an overnight viral gimmick. Every daily subscription is paired with niche-aware peer discovery, watch-and-comment engagement, and a 4+ video/month publishing standard.
+
+            <div className="grid sm:grid-cols-3 gap-4">
+              {[
+                {
+                  step: '01',
+                  title: 'Connect your channel',
+                  body: 'Create your profile, link your YouTube channel, select your content niche, and get placed into a 40-creator Pod.',
+                },
+                {
+                  step: '02',
+                  title: 'Complete 3 daily actions',
+                  body: 'Receive three peer channels each day and complete your subscriptions before 11:59 PM in your local timezone.',
+                },
+                {
+                  step: '03',
+                  title: 'Publish & grow consistently',
+                  body: 'Publish at least four videos every month while tracking verified progress toward 1,000 subscribers.',
+                },
+              ].map((item) => (
+                <div
+                  key={item.step}
+                  className="p-5 rounded-xl border border-slate-800/80 bg-[#11131C] studio-surface"
+                >
+                  <div className="text-xs font-mono text-rose-400 mb-2">{item.step}</div>
+                  <h3 className="text-sm font-medium text-slate-100 mb-1.5">{item.title}</h3>
+                  <p className="text-xs text-slate-400 leading-relaxed">{item.body}</p>
+                </div>
+              ))}
             </div>
           </div>
+        </section>
 
-          {/* Interactive 360-Day Compounding Simulator */}
-          <div className="lg:col-span-6 rounded-2xl border border-slate-800 bg-[#11131C] p-6 shadow-xl studio-surface">
-            <div className="flex items-center justify-between mb-4">
-              <div>
-                <div className="text-xs font-bold uppercase tracking-wider text-emerald-400">
-                  Math-Backed Roadmap
-                </div>
-                <h3 className="text-xl font-bold">Your 360-Day GEN V Trajectory</h3>
-              </div>
-              <RankBadge rank="Icon" size="md" />
-            </div>
-
-            <div className="space-y-5">
-              <div>
-                <div className="flex justify-between text-xs font-semibold mb-1.5">
-                  <span className="text-slate-400">Your Current Subscribers Today</span>
-                  <span className="text-slate-100 font-bold">{calcStartSubs} subs</span>
-                </div>
-                <input
-                  type="range"
-                  min={0}
-                  max={500}
-                  step={5}
-                  value={calcStartSubs}
-                  onChange={(e) => setCalcStartSubs(Number(e.target.value))}
-                  className="w-full accent-rose-500"
-                />
-              </div>
-
-              <div>
-                <div className="flex justify-between text-xs font-semibold mb-1.5">
-                  <span className="text-slate-400">Monthly Original Videos Published (Min 4)</span>
-                  <span className="text-slate-100 font-bold">{calcUploadsPerMonth} videos / mo</span>
-                </div>
-                <input
-                  type="range"
-                  min={4}
-                  max={16}
-                  step={1}
-                  value={calcUploadsPerMonth}
-                  onChange={(e) => setCalcUploadsPerMonth(Number(e.target.value))}
-                  className="w-full accent-emerald-500"
-                />
-              </div>
-
-              <div className="grid grid-cols-3 gap-3 pt-2">
-                <div className="p-3.5 rounded-xl bg-slate-950/80 border border-slate-800 studio-surface-muted">
-                  <div className="text-[11px] text-slate-400">Daily Benchmark</div>
-                  <div className="text-xl font-black text-rose-400">+3 / day</div>
-                  <div className="text-[10px] text-slate-500">{projectedPeerSubs} annual capacity</div>
-                </div>
-                <div className="p-3.5 rounded-xl bg-slate-950/80 border border-slate-800 studio-surface-muted">
-                  <div className="text-[11px] text-slate-400">12-Mo Uploads</div>
-                  <div className="text-xl font-black text-amber-400">{calcUploadsPerMonth * 12} vids</div>
-                  <div className="text-[10px] text-slate-500">+{projectedOrganicBonus} organic est.</div>
-                </div>
-                <div className="p-3.5 rounded-xl bg-emerald-500/10 border border-emerald-500/30">
-                  <div className="text-[11px] text-emerald-300">Day 360 Target</div>
-                  <div className="text-xl font-black text-emerald-400">{projectedTotal.toLocaleString()}+</div>
-                  <div className="text-[10px] text-emerald-300/80">YPP Monetization Ready</div>
-                </div>
-              </div>
-
-              <div className="pt-2">
-                <div className="text-xs text-slate-400 mb-2 font-medium">
-                  GEN V Rank Progression Milestones:
-                </div>
-                <div className="flex flex-wrap gap-2">
-                  {[
-                    { sub: 100, r: 'Spark' },
-                    { sub: 250, r: 'Riser' },
-                    { sub: 500, r: 'Builder' },
-                    { sub: 750, r: 'Trailblazer' },
-                    { sub: 1000, r: 'Icon' },
-                  ].map((m) => (
-                    <div
-                      key={m.sub}
-                      className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-950/70 border border-slate-800 text-xs studio-surface-muted"
-                    >
-                      <span className="font-bold text-slate-300">{m.sub}:</span>
-                      <RankBadge rank={m.r} />
-                    </div>
-                  ))}
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      {/* Section 2: The GEN V Growth Operating System */}
-      <section id="system" className="py-16 border-t border-slate-900 bg-[#0C0E16] studio-bg">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6">
-          <div className="text-center max-w-3xl mx-auto mb-12">
-            <div className="text-xs font-bold uppercase tracking-widest text-rose-400 mb-2">
-              CREATE · CONNECT · CONTRIBUTE · IMPROVE · PUBLISH · MEASURE · GROW
-            </div>
-            <h2 className="text-3xl sm:text-4xl font-black tracking-tight mb-3">
-              The GEN V Growth Operating System
-            </h2>
-            <p className="text-slate-400 text-sm sm:text-base">
-              Engineered around accountability, fair reciprocity, and measurable daily execution.
-            </p>
-          </div>
-
-          <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-5">
-            {[
-              {
-                icon: Zap,
-                color: 'text-rose-400',
-                title: '3 Daily Peer Assignments',
-                desc: 'Niche-matched & fair-rotation engine assigns 3 active creators every 24h with a 30-day cooldown and 11:59 PM local deadline.',
-              },
-              {
-                icon: ShieldCheck,
-                color: 'text-emerald-400',
-                title: 'Reciprocity Credit Ledger',
-                desc: 'Every verified outbound action earns +1 credit; inbound slots spend -1 credit. Contribution always precedes reward.',
-              },
-              {
-                icon: Users,
-                color: 'text-cyan-400',
-                title: '40-Creator Niche Pods',
-                desc: '30 coordinated Pods led by dedicated Pod Leaders with weekly check-ins, proof review, and WhatsApp sync.',
-              },
-              {
-                icon: TrendingUp,
-                color: 'text-amber-400',
-                title: 'Consistency Leaderboards',
-                desc: 'Ranked by streaks, completion rate, and publishing discipline — so brand-new channels compete on equal footing.',
-              },
-            ].map((item, idx) => (
-              <div
-                key={idx}
-                className="p-5 rounded-2xl border border-slate-800 bg-[#11131C] hover:border-slate-700 transition studio-surface"
-              >
-                <item.icon className={`w-7 h-7 ${item.color} mb-3`} />
-                <h3 className="font-bold text-base mb-1.5">{item.title}</h3>
-                <p className="text-xs text-slate-400 leading-relaxed">{item.desc}</p>
-              </div>
-            ))}
-          </div>
-        </div>
-      </section>
-
-      {/* Section 3: Beyond Subscriber Growth (From Project Brief!) */}
-      <section id="beyond" className="py-16 border-t border-slate-900">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6">
-          <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 mb-10">
-            <div>
-              <div className="text-xs font-bold uppercase tracking-widest text-violet-400 mb-2">
-                Beyond Subscriber Growth
-              </div>
-              <h2 className="text-3xl sm:text-4xl font-black tracking-tight">
-                A Complete Creator-Development & Networking Ecosystem
-              </h2>
-            </div>
-            <p className="text-sm text-slate-400 max-w-md">
-              Subscribers open the door; craft, relationships, and skill keep viewers watching. Every member gets full access to GEN V’s development hub.
-            </p>
-          </div>
-
-          <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-5">
-            {[
-              {
-                icon: GraduationCap,
-                badge: 'Training & Capacity',
-                title: 'Creator Academy & Curriculum',
-                desc: 'Practical modules on 30-second retention hooks, budget lighting & audio, CTR thumbnail psychology, and monetization beyond AdSense.',
-              },
-              {
-                icon: Calendar,
-                badge: 'Live & Physical Gatherings',
-                title: 'Conferences, Workshops & Masterclasses',
-                desc: 'Hybrid physical summits in Lagos & Ibadan, virtual pan-African conferences, and live pre-publish thumbnail/hook critique labs.',
-              },
-              {
-                icon: Handshake,
-                badge: 'Peer Ecosystem',
-                title: 'Mentorship, Crew Swaps & Collaborations',
-                desc: 'Match with Builder, Trailblazer, and Icon creators for script clinics, dual-channel collab episodes, and local weekend filming swaps.',
-              },
-              {
-                icon: Award,
-                badge: 'Skill Sharpening',
-                title: 'Creative Competitions & Challenges',
-                desc: 'High-energy storytelling sprints and thumbnail makeover showdowns with community voting and spotlight rewards.',
-              },
-              {
-                icon: MessageSquare,
-                badge: 'Knowledge Sharing',
-                title: 'Community Discussions & Town Halls',
-                desc: 'Active discussion boards across gear, solar studio power, retention wins, and transparent monthly accountability Town Halls.',
-              },
-              {
-                icon: Sparkles,
-                badge: '46 Creator Niches',
-                title: 'Cross-Niche Creator Discovery',
-                desc: 'Explore verified creators across Tech, Finance, Nollywood, Food, Agriculture, Music, Education, Faith, Sports, and 37+ more niches.',
-              },
-            ].map((card, i) => (
-              <div
-                key={i}
-                className="p-6 rounded-2xl border border-slate-800 bg-[#11131C] flex flex-col justify-between studio-surface"
-              >
-                <div>
-                  <div className="inline-flex items-center gap-2 text-[11px] font-bold uppercase tracking-wider text-violet-400 mb-3">
-                    <card.icon className="w-4 h-4" /> {card.badge}
-                  </div>
-                  <h3 className="text-lg font-bold mb-2">{card.title}</h3>
-                  <p className="text-xs text-slate-400 leading-relaxed">{card.desc}</p>
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
-      </section>
-
-      {/* Section 4: Organization & Structure Blueprint (MVP.pdf §2) */}
-      <section id="blueprint" className="py-16 border-t border-slate-900 bg-[#0C0E16] studio-bg">
-        <div className="max-w-6xl mx-auto px-4 sm:px-6">
-          <div className="rounded-3xl border border-slate-800 bg-[#11131C] p-6 sm:p-10 studio-surface">
-            <div className="grid md:grid-cols-2 gap-8 items-center">
-              <div>
-                <div className="text-xs font-bold uppercase tracking-widest text-emerald-400 mb-2">
-                  Operational Architecture
-                </div>
-                <h2 className="text-2xl sm:text-3xl font-black mb-3">
-                  Built as a Transparent Social Enterprise
+        {/* Clear Membership & Action Block */}
+        <section id="membership" className="py-14 border-t border-slate-900">
+          <div className="max-w-4xl mx-auto px-4 sm:px-6">
+            <div className="p-6 sm:p-8 rounded-2xl border border-slate-800/80 bg-[#11131C] flex flex-col sm:flex-row sm:items-center justify-between gap-6 studio-surface">
+              <div className="space-y-1.5 max-w-lg">
+                <div className="text-xs text-slate-400">Membership</div>
+                <h2 className="text-lg sm:text-xl font-semibold">
+                  ₦{monthlyFeeNgn.toLocaleString()} per month
                 </h2>
-                <p className="text-sm text-slate-400 leading-relaxed mb-6">
-                  GEN V (Generation Value) combines an engineered web platform with human Pod Leadership so 1,000+ creators move forward in lockstep for 360 days.
+                <p className="text-xs sm:text-sm text-slate-400 leading-relaxed">
+                  Includes Pod placement, daily peer assignments, automated verification, consistency tracking, and creator directory access.
                 </p>
-                <div className="space-y-2.5 text-sm">
-                  <div className="flex items-center gap-2 text-slate-300">
-                    <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
-                    <span><strong>Founders:</strong> Korede Fagbola (Founder) & Paul Olaniyi (Co-Founder)</span>
-                  </div>
-                  <div className="flex items-center gap-2 text-slate-300">
-                    <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
-                    <span><strong>Tribe Scale:</strong> 25 Target Pods (1,000–1,023 Creators) · 30 Enrolled Pods (1,200 w/ buffer)</span>
-                  </div>
-                  <div className="flex items-center gap-2 text-slate-300">
-                    <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
-                    <span><strong>Pod Unit:</strong> 40 Creators across ~5 diverse niches + Dedicated Pod Leader</span>
-                  </div>
-                  <div className="flex items-center gap-2 text-slate-300">
-                    <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
-                    <span><strong>Accessible Entry:</strong> ₦500 Monthly Social Enterprise Subscription</span>
-                  </div>
-                </div>
               </div>
-
-              <div className="grid grid-cols-2 gap-3.5">
-                <div className="p-4 rounded-2xl bg-slate-950/80 border border-slate-800 studio-surface-muted">
-                  <div className="text-2xl sm:text-3xl font-black text-rose-500">1,000</div>
-                  <div className="text-xs font-semibold text-slate-300 mt-1">Subscriber Target</div>
-                  <div className="text-[11px] text-slate-500 mt-0.5">Within one 360-day cycle</div>
-                </div>
-                <div className="p-4 rounded-2xl bg-slate-950/80 border border-slate-800 studio-surface-muted">
-                  <div className="text-2xl sm:text-3xl font-black text-emerald-400">30 × 40</div>
-                  <div className="text-xs font-semibold text-slate-300 mt-1">Pods × Members</div>
-                  <div className="text-[11px] text-slate-500 mt-0.5">1,200 enrolled capacity</div>
-                </div>
-                <div className="p-4 rounded-2xl bg-slate-950/80 border border-slate-800 studio-surface-muted">
-                  <div className="text-2xl sm:text-3xl font-black text-amber-400">₦500</div>
-                  <div className="text-xs font-semibold text-slate-300 mt-1">Monthly Commitment</div>
-                  <div className="text-[11px] text-slate-500 mt-0.5">Sustains tools & operations</div>
-                </div>
-                <div className="p-4 rounded-2xl bg-slate-950/80 border border-slate-800 studio-surface-muted">
-                  <div className="text-2xl sm:text-3xl font-black text-violet-400">46+</div>
-                  <div className="text-xs font-semibold text-slate-300 mt-1">Creator Niches</div>
-                  <div className="text-[11px] text-slate-500 mt-0.5">Unlimited admin categories</div>
-                </div>
+              <div className="shrink-0">
+                <button
+                  onClick={() => {
+                    setAuthMode('register');
+                    setAuthError(null);
+                    setAuthModalOpen(true);
+                  }}
+                  className="w-full sm:w-auto px-5 py-2.5 rounded-xl text-sm font-medium bg-rose-600 hover:bg-rose-500 text-white keep-white transition inline-flex items-center justify-center gap-2"
+                >
+                  Get started <ArrowRight className="w-4 h-4" />
+                </button>
               </div>
             </div>
           </div>
-        </div>
-      </section>
+        </section>
 
-      {/* Footer */}
-      <footer className="py-10 border-t border-slate-900 text-center text-xs text-slate-500">
-        <div className="max-w-7xl mx-auto px-4 flex flex-col sm:flex-row items-center justify-between gap-4">
+        {/* Quiet Interactive Demo Preview */}
+        {demoAccounts.length > 0 && (
+          <section id="demo" className="py-12 border-t border-slate-900">
+            <div className="max-w-4xl mx-auto px-4 sm:px-6">
+              <div className="flex items-center justify-between gap-2 mb-4">
+                <div className="flex items-center gap-2">
+                  <DemoBadge />
+                  <span className="text-xs font-medium text-slate-300">
+                    Preview workspace roles
+                  </span>
+                </div>
+                <button
+                  onClick={() => handleDemoSwitch('creator@genv.africa')}
+                  disabled={Boolean(demoLoadingEmail)}
+                  className="text-xs text-slate-400 hover:text-slate-200 inline-flex items-center gap-1 transition"
+                >
+                  <Play className="w-3 h-3 text-emerald-400" /> Open Creator preview
+                </button>
+              </div>
+
+              {authError && !authModalOpen && (
+                <div className="mb-3 p-3 rounded-lg bg-rose-500/12 border border-rose-500/30 text-rose-300 text-xs">
+                  {authError}
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
+                {demoAccounts.map((acc: any) => (
+                  <button
+                    key={acc.email}
+                    onClick={() => handleDemoSwitch(acc.email)}
+                    disabled={Boolean(demoLoadingEmail)}
+                    className="text-left p-3 rounded-xl border border-slate-800/80 hover:border-slate-700 bg-[#11131C] transition studio-surface"
+                  >
+                    <div className="text-[11px] text-rose-400 font-medium">{acc.label}</div>
+                    <div className="text-xs font-medium text-slate-100 truncate mt-0.5">{acc.name}</div>
+                    <div className="text-[11px] text-slate-400 truncate mt-0.5">
+                      {demoLoadingEmail === acc.email ? 'Opening…' : acc.roleBadge}
+                    </div>
+                  </button>
+                ))}
+              </div>
+            </div>
+          </section>
+        )}
+      </main>
+
+      {/* Clean Footer */}
+      <footer className="py-8 border-t border-slate-900 text-xs text-slate-500">
+        <div className="max-w-5xl mx-auto px-4 sm:px-6 flex flex-col sm:flex-row items-center justify-between gap-3">
           <BrandLogo size="sm" />
-          <div>
-            GEN V (Generation Value) · Making YouTube growth a collective achievement rather than an individual struggle.
-          </div>
-          <div>NDPA Compliant · 18+ Creator Community</div>
+          <p className="text-center">
+            GEN V is a structured creator community and growth operating system for YouTube creators.
+          </p>
+          <div>18+ Community · NDPA Compliant</div>
         </div>
       </footer>
 
-      {/* Auth Modal (Register / Login / Password Reset / Google OAuth) */}
+      {/* Auth Modal */}
       {authModalOpen && (
         <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
           <div className="w-full max-w-md rounded-2xl border border-slate-800 bg-[#11131C] p-6 shadow-2xl studio-surface">
@@ -599,13 +374,13 @@ export function LandingPage({ overview, onAuthenticated, theme, onToggleTheme }:
               <BrandLogo size="sm" />
               <button
                 onClick={() => setAuthModalOpen(false)}
-                className="text-xs font-semibold text-slate-400 hover:text-white px-2 py-1 rounded"
+                className="text-xs text-slate-400 hover:text-white px-2 py-1 rounded"
               >
                 Close ✕
               </button>
             </div>
 
-            <div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-slate-950 border border-slate-800 mb-5 text-[11px] sm:text-xs font-bold studio-surface-muted">
+            <div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-slate-950 border border-slate-800 mb-5 text-xs font-medium studio-surface-muted">
               <button
                 type="button"
                 onClick={() => {
@@ -613,7 +388,7 @@ export function LandingPage({ overview, onAuthenticated, theme, onToggleTheme }:
                   setAuthError(null);
                   setAuthNotice(null);
                 }}
-                className={`py-2 px-1.5 rounded-lg transition leading-tight ${
+                className={`py-2 px-1.5 rounded-lg transition ${
                   authMode === 'register' ? 'bg-rose-600 text-white keep-white' : 'text-slate-400'
                 }`}
               >
@@ -626,11 +401,11 @@ export function LandingPage({ overview, onAuthenticated, theme, onToggleTheme }:
                   setAuthError(null);
                   setAuthNotice(null);
                 }}
-                className={`py-2 px-1.5 rounded-lg transition leading-tight ${
+                className={`py-2 px-1.5 rounded-lg transition ${
                   authMode === 'login' ? 'bg-rose-600 text-white keep-white' : 'text-slate-400'
                 }`}
               >
-                Sign In
+                Sign in
               </button>
               <button
                 type="button"
@@ -639,32 +414,32 @@ export function LandingPage({ overview, onAuthenticated, theme, onToggleTheme }:
                   setAuthError(null);
                   setAuthNotice(null);
                 }}
-                className={`py-2 px-1.5 rounded-lg transition leading-tight ${
+                className={`py-2 px-1.5 rounded-lg transition ${
                   authMode === 'reset' ? 'bg-rose-600 text-white keep-white' : 'text-slate-400'
                 }`}
               >
-                Reset Pass
+                Reset password
               </button>
             </div>
 
             {authError && (
-              <div className="mb-4 p-3 rounded-xl bg-rose-500/15 border border-rose-500/40 text-xs text-rose-300">
+              <div className="mb-4 p-3 rounded-xl bg-rose-500/12 border border-rose-500/30 text-xs text-rose-300">
                 {authError}
               </div>
             )}
             {authNotice && (
-              <div className="mb-4 p-3 rounded-xl bg-emerald-500/15 border border-emerald-500/40 text-xs text-emerald-300">
+              <div className="mb-4 p-3 rounded-xl bg-emerald-500/12 border border-emerald-500/30 text-xs text-emerald-300">
                 {authNotice}
                 {sandboxResetHint && (
-                  <div className="mt-1 font-mono text-[11px]">Reset Code pre-filled: {sandboxResetHint}</div>
+                  <div className="mt-1 font-mono text-[11px]">Reset code pre-filled: {sandboxResetHint}</div>
                 )}
               </div>
             )}
 
-            <form onSubmit={handleAuthSubmit} className="space-y-3.5">
+            <form onSubmit={handleAuthSubmit} className="space-y-3.5" noValidate>
               {authMode === 'register' && (
                 <div>
-                  <label className="block text-xs font-semibold text-slate-300 mb-1">Full Name</label>
+                  <label className="block text-xs font-medium text-slate-300 mb-1">Full Name *</label>
                   <div className="relative">
                     <UserPlus className="w-4 h-4 text-slate-500 absolute left-3 top-2.5" />
                     <input
@@ -672,7 +447,7 @@ export function LandingPage({ overview, onAuthenticated, theme, onToggleTheme }:
                       required
                       value={fullName}
                       onChange={(e) => setFullName(e.target.value)}
-                      placeholder="e.g. Tolu Ogunyemi"
+                      placeholder="Enter your full name"
                       className="w-full pl-9 pr-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-sm focus:outline-none focus:border-rose-500"
                     />
                   </div>
@@ -680,7 +455,7 @@ export function LandingPage({ overview, onAuthenticated, theme, onToggleTheme }:
               )}
 
               <div>
-                <label className="block text-xs font-semibold text-slate-300 mb-1">Email Address</label>
+                <label className="block text-xs font-medium text-slate-300 mb-1">Email Address *</label>
                 <div className="relative">
                   <Mail className="w-4 h-4 text-slate-500 absolute left-3 top-2.5" />
                   <input
@@ -688,7 +463,7 @@ export function LandingPage({ overview, onAuthenticated, theme, onToggleTheme }:
                     required
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
-                    placeholder="you@creator.com"
+                    placeholder="you@example.com"
                     className="w-full pl-9 pr-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-sm focus:outline-none focus:border-rose-500"
                   />
                 </div>
@@ -696,7 +471,7 @@ export function LandingPage({ overview, onAuthenticated, theme, onToggleTheme }:
 
               {authMode === 'reset' && sandboxResetHint && (
                 <div>
-                  <label className="block text-xs font-semibold text-slate-300 mb-1">Reset Code</label>
+                  <label className="block text-xs font-medium text-slate-300 mb-1">Reset Code *</label>
                   <input
                     type="text"
                     required
@@ -709,8 +484,8 @@ export function LandingPage({ overview, onAuthenticated, theme, onToggleTheme }:
 
               {(authMode !== 'reset' || Boolean(resetCode)) && (
                 <div>
-                  <label className="block text-xs font-semibold text-slate-300 mb-1">
-                    {authMode === 'reset' ? 'New Password (min 8 chars)' : 'Password'}
+                  <label className="block text-xs font-medium text-slate-300 mb-1">
+                    {authMode === 'reset' ? 'New Password (min 8 characters) *' : 'Password *'}
                   </label>
                   <div className="relative">
                     <Lock className="w-4 h-4 text-slate-500 absolute left-3 top-2.5" />
@@ -720,7 +495,7 @@ export function LandingPage({ overview, onAuthenticated, theme, onToggleTheme }:
                       minLength={8}
                       value={password}
                       onChange={(e) => setPassword(e.target.value)}
-                      placeholder="••••••••"
+                      placeholder="Minimum 8 characters"
                       className="w-full pl-9 pr-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-sm focus:outline-none focus:border-rose-500"
                     />
                   </div>
@@ -730,31 +505,31 @@ export function LandingPage({ overview, onAuthenticated, theme, onToggleTheme }:
               <button
                 type="submit"
                 disabled={authLoading}
-                className="w-full py-2.5 rounded-xl font-bold text-sm bg-gradient-to-r from-rose-600 to-red-500 text-white keep-white shadow-lg shadow-rose-600/25 hover:brightness-110 transition"
+                className="w-full py-2.5 rounded-xl font-medium text-sm bg-rose-600 hover:bg-rose-500 text-white keep-white transition"
               >
                 {authLoading
                   ? 'Please wait…'
                   : authMode === 'register'
-                  ? 'Create GEN V Account & Start Onboarding'
-                  : authMode === 'login'
-                  ? 'Sign In to Workspace'
-                  : resetCode
-                  ? 'Confirm New Password'
-                  : 'Generate Password Reset Code'}
+                    ? 'Create account & continue'
+                    : authMode === 'login'
+                      ? 'Sign in'
+                      : resetCode
+                        ? 'Save new password'
+                        : 'Send reset code'}
               </button>
             </form>
 
             {authMode !== 'reset' && (
-              <div className="mt-4 pt-4 border-t border-slate-800 space-y-2.5">
+              <div className="mt-4 pt-4 border-t border-slate-800 space-y-2">
                 <button
                   type="button"
                   onClick={handleGoogleAuth}
-                  className="w-full py-2.5 rounded-xl border border-slate-700 hover:border-slate-600 text-xs font-semibold flex items-center justify-center gap-2 transition"
+                  className="w-full py-2 rounded-xl border border-slate-800 hover:border-slate-700 text-xs font-medium flex items-center justify-center gap-2 transition"
                 >
-                  <span>G</span> Continue with Google (OAuth 2.0)
+                  <span>G</span> Continue with Google
                 </button>
                 <div className="text-[11px] text-slate-500 text-center">
-                  Demo password for all seeded demo accounts: <code className="text-slate-300">GenV2026!</code>
+                  Demo account password: <code className="text-slate-300">GenV2026!</code>
                 </div>
               </div>
             )}

@@ -2,10 +2,12 @@ import { Router } from 'express';
 import crypto from 'node:crypto';
 import bcrypt from 'bcryptjs';
 import { query } from '../db/client.js';
+import { decryptAtRest } from '../lib/crypto.js';
 import { requireAuth } from '../middleware/auth.js';
-import { logActivity } from '../services/engine.js';
+import { getSystemConfig, logActivity } from '../services/engine.js';
 import { issueFreshSessionToken } from '../services/sessionSnapshot.js';
 import { buildGoogleOAuthUrl, getYouTubeIntegrationStatus } from '../services/youtube.js';
+import { SUPPORTED_TIMEZONES, validateEmail } from '../lib/validation.js';
 
 export const authRouter = Router();
 
@@ -24,6 +26,8 @@ async function buildSessionPayload(userId: string) {
        p.city,
        p.timezone,
        p.bio,
+       p.phone_encrypted,
+       p.alt_phone_encrypted,
        p.adult_confirmed,
        p.ndpa_consent,
        p.terms_accepted,
@@ -78,7 +82,17 @@ async function buildSessionPayload(userId: string) {
      WHERE u.id = $1`,
     [userId]
   );
-  return userRes.rows[0] || null;
+  const row = userRes.rows[0];
+  if (!row) return null;
+  const whatsapp_phone = decryptAtRest(row.phone_encrypted) || '';
+  const alt_phone = decryptAtRest(row.alt_phone_encrypted) || '';
+  delete row.phone_encrypted;
+  delete row.alt_phone_encrypted;
+  return {
+    ...row,
+    whatsapp_phone,
+    alt_phone,
+  };
 }
 
 // Public landing & metadata endpoint
@@ -133,7 +147,12 @@ authRouter.get('/public/overview', async (_req, res) => {
     `),
   ]);
 
+  const cfg = await getSystemConfig();
+
   res.json({
+    brandDescription: 'GEN V is a structured creator community and growth operating system for YouTube creators.',
+    monthlyFeeNgn: cfg.monthlyFeeNgn,
+    timezones: SUPPORTED_TIMEZONES,
     stats: statsRes.rows[0],
     niches: nichesRes.rows,
     tracks: tracksRes.rows,
@@ -153,45 +172,54 @@ authRouter.get('/public/overview', async (_req, res) => {
         email: 'podleader@genv.africa',
         name: 'Chidinma Okafor',
         roleBadge: 'Pod 01 Leader · 542 Subs (Builder)',
-        highlight: '2 pod proofs queued · Weekly commitments & audit',
+        highlight: 'Pod 01 oversight · Weekly commitments & quarterly audit',
       },
       {
         label: 'Demo Moderator',
         email: 'moderator@genv.africa',
         name: 'Ibrahim Musa',
         roleBadge: 'Moderator · 780 Subs (Trailblazer)',
-        highlight: '72h SLA reports, appeals & freeze controls',
+        highlight: '72h report queue & member status appeals',
       },
       {
         label: 'Demo Admin',
         email: 'admin@genv.africa',
         name: 'Korede Fagbola',
         roleBadge: 'Community Admin · 1,045 Subs (Icon)',
-        highlight: 'Full OS control, 30 Pods, Niches, Automation & API',
+        highlight: 'Automation supervisor, 30 Pods, Niches & activity logs',
       },
       {
         label: 'Paused State Preview',
         email: 'paused@genv.africa',
         name: 'Damilola Bakare',
         roleBadge: 'Paused Creator · Recovery Flow',
-        highlight: 'Test 48h freeze banner, recovery & appeal UX',
+        highlight: 'System pause notice, recovery tasks & appeal flow',
       },
     ],
   });
 });
 
-// Register new creator -> sends directly into 5-Step Creator Onboarding (MVP.pdf §4 & §5)
+// Register new creator -> sends directly into 5-Step Creator Registration & Onboarding
 authRouter.post('/auth/register', async (req, res) => {
   const { email, password, fullName } = req.body || {};
-  if (!email || typeof email !== 'string' || !email.includes('@')) {
-    res.status(400).json({ error: 'Please provide a valid email address.' });
+  const nameTrimmed = typeof fullName === 'string' ? fullName.trim() : '';
+  if (!nameTrimmed || nameTrimmed.length < 2) {
+    res.status(400).json({ error: 'Full name is required (at least 2 characters).' });
     return;
   }
+
+  const emailCheck = validateEmail(email);
+  if (!emailCheck.valid) {
+    res.status(400).json({ error: emailCheck.error || 'Please enter a valid email address.' });
+    return;
+  }
+
   if (!password || typeof password !== 'string' || password.length < 8) {
-    res.status(400).json({ error: 'Password must be at least 8 characters long.' });
+    res.status(400).json({ error: 'Password is required and must be at least 8 characters long.' });
     return;
   }
-  const cleanEmail = email.trim().toLowerCase();
+
+  const cleanEmail = emailCheck.normalized;
   const exists = await query('SELECT id FROM users WHERE email = $1', [cleanEmail]);
   if (exists.rows.length > 0) {
     res.status(409).json({ error: 'An account with this email already exists. Please sign in instead.' });
@@ -200,7 +228,6 @@ authRouter.post('/auth/register', async (req, res) => {
 
   const hash = await bcrypt.hash(password, 10);
   const verifyToken = crypto.randomBytes(20).toString('hex');
-  const nameTrimmed = (fullName || cleanEmail.split('@')[0]).trim();
 
   const uRes = await query<{ id: string }>(
     `INSERT INTO users (email, password_hash, email_verified, verification_token, is_demo, last_login_at)
@@ -235,7 +262,7 @@ authRouter.post('/auth/register', async (req, res) => {
     [userId]
   );
 
-  await logActivity(userId, 'LOGIN', { method: 'register' });
+  await logActivity(userId, 'USER_REGISTERED', { email: cleanEmail });
 
   const token = await issueFreshSessionToken(res, userId);
   const user = await buildSessionPayload(userId);
@@ -243,18 +270,19 @@ authRouter.post('/auth/register', async (req, res) => {
     token,
     user,
     verificationPreviewToken: verifyToken,
-    message: 'Account created! Let us set up your creator profile and YouTube channel.',
+    message: 'Account created. Complete your profile and channel setup to get started.',
   });
 });
 
-// Email/password login
+// Email/password login (isolated from Founders Portal accounts)
 authRouter.post('/auth/login', async (req, res) => {
   const { email, password } = req.body || {};
-  if (!email || !password) {
-    res.status(400).json({ error: 'Please enter both your email and password.' });
+  const emailCheck = validateEmail(email);
+  if (!emailCheck.valid || !password) {
+    res.status(400).json({ error: 'Please enter a valid email address and password.' });
     return;
   }
-  const cleanEmail = String(email).trim().toLowerCase();
+  const cleanEmail = emailCheck.normalized;
   const uRes = await query<{ id: string; email: string; password_hash: string }>(
     `SELECT id, email, password_hash FROM users WHERE email = $1`,
     [cleanEmail]
@@ -270,14 +298,20 @@ authRouter.post('/auth/login', async (req, res) => {
     return;
   }
 
-  await query(`UPDATE users SET last_login_at = NOW() WHERE id = $1`, [u.id]);
   const sessionUser = await buildSessionPayload(u.id);
+  if (Array.isArray(sessionUser?.roles) && sessionUser.roles.includes('founder')) {
+    res.status(403).json({
+      error: 'Founder accounts use the isolated Founders login portal.',
+    });
+    return;
+  }
   if (sessionUser?.member_status === 'EVICTED') {
-    res.status(403).json({ error: 'This account has been evicted from GEN V.' });
+    res.status(403).json({ error: 'This account has been removed from GEN V.' });
     return;
   }
 
-  await logActivity(u.id, 'LOGIN', { method: 'password' });
+  await query(`UPDATE users SET last_login_at = NOW() WHERE id = $1`, [u.id]);
+  await logActivity(u.id, 'USER_LOGIN', { method: 'password' });
   const token = await issueFreshSessionToken(res, u.id);
 
   res.json({ token, user: sessionUser });

@@ -1,15 +1,12 @@
 import React, { useEffect, useState } from 'react';
 import {
-  ShieldCheck,
-  CheckCircle2,
-  XCircle,
-  Flag,
-  MessageCircle,
-  ExternalLink,
   ClipboardCheck,
-  Phone,
+  ExternalLink,
+  Flame,
+  MessageCircle,
+  ShieldCheck,
 } from 'lucide-react';
-import { DemoBadge, RankBadge, StatusPill } from '../components/BrandLogo';
+import { RankBadge, StatusBadge } from '../components/BrandLogo';
 import { apiFetch } from '../lib/api';
 
 export function PodLeaderStudioView() {
@@ -17,47 +14,24 @@ export function PodLeaderStudioView() {
   const [loading, setLoading] = useState(true);
   const [whatsappInput, setWhatsappInput] = useState('');
   const [auditNotes, setAuditNotes] = useState('');
-  const [auditFlagUser, setAuditFlagUser] = useState('');
-  const [auditViolationDesc, setAuditViolationDesc] = useState('');
-  const [toast, setToast] = useState<string | null>(null);
+  const [auditTargetId, setAuditTargetId] = useState('');
+  const [auditViolation, setAuditViolation] = useState('');
+  const [feedback, setFeedback] = useState<string | null>(null);
 
-  async function loadOverview() {
+  async function loadStudio() {
     setLoading(true);
     try {
       const res = await apiFetch('/pod-leader/overview');
       setData(res);
-      setWhatsappInput(res?.pod?.whatsapp_link || '');
+      setWhatsappInput(res.pod?.whatsapp_link || '');
     } finally {
       setLoading(false);
     }
   }
 
   useEffect(() => {
-    loadOverview();
+    loadStudio();
   }, []);
-
-  async function handleReviewProof(verificationId: string, decision: 'APPROVE' | 'REJECT') {
-    const reason =
-      decision === 'REJECT' ? 'Screenshot unclear — please re-upload showing subscribed state.' : '';
-    const res = await apiFetch(`/pod-leader/verifications/${verificationId}/review`, {
-      method: 'POST',
-      body: JSON.stringify({ decision, rejectionReason: reason }),
-    });
-    setToast(res.message);
-    await loadOverview();
-  }
-
-  async function handleToggleFlag(userId: string, currentlyFlagged: boolean) {
-    const res = await apiFetch(`/pod-leader/members/${userId}/flag`, {
-      method: 'POST',
-      body: JSON.stringify({
-        flagged: !currentlyFlagged,
-        note: !currentlyFlagged ? 'Flagged for missed weekly commitment check-in' : '',
-      }),
-    });
-    setToast(res.message);
-    await loadOverview();
-  }
 
   async function handleSaveWhatsapp(e: React.FormEvent) {
     e.preventDefault();
@@ -65,207 +39,165 @@ export function PodLeaderStudioView() {
       method: 'PUT',
       body: JSON.stringify({ podId: data?.pod?.id, whatsappLink: whatsappInput }),
     });
-    setToast(res.message);
-    await loadOverview();
+    setFeedback(res.message);
+    await loadStudio();
   }
 
-  async function handleSubmitBiMonthlyAudit(e: React.FormEvent) {
+  async function handleQuarterlyAudit(e: React.FormEvent) {
     e.preventDefault();
     const res = await apiFetch('/pod-leader/audit', {
       method: 'POST',
       body: JSON.stringify({
         podId: data?.pod?.id,
         auditNotes,
-        flaggedTargetUserId: auditFlagUser || undefined,
-        violationDescription: auditViolationDesc || undefined,
+        flaggedTargetUserId: auditTargetId || undefined,
+        violationDescription: auditViolation || undefined,
       }),
     });
-    setToast(res.message);
+    setFeedback(res.message);
     setAuditNotes('');
-    setAuditFlagUser('');
-    setAuditViolationDesc('');
-    await loadOverview();
+    setAuditTargetId('');
+    setAuditViolation('');
+    await loadStudio();
   }
 
   if (loading) {
+    return <div className="p-10 text-center text-sm text-slate-400">Loading Pod Leader Studio…</div>;
+  }
+
+  const pod = data?.pod;
+  const members: any[] = data?.members || [];
+
+  if (!pod) {
     return (
-      <div className="p-10 rounded-2xl border border-slate-800 bg-[#11131C] text-center text-xs text-slate-400 studio-surface">
-        Loading Pod Leader Studio…
+      <div className="p-8 rounded-2xl border border-slate-800 bg-[#11131C] text-center text-sm text-slate-400 studio-surface">
+        No managed Pod assigned to your account yet.
       </div>
     );
   }
 
-  if (!data?.pod) {
-    return (
-      <div className="p-10 rounded-2xl border border-slate-800 bg-[#11131C] text-center text-xs text-slate-400 studio-surface">
-        No assigned Pod found for your Pod Leader role yet.
-      </div>
-    );
-  }
-
-  const pod = data.pod;
-  const members: any[] = data.members || [];
-  const pendingVerifications: any[] = data.pendingVerifications || [];
+  const pausedCount = members.filter((m) => m.member_status === 'PAUSED').length;
+  const activeCount = members.filter((m) => m.member_status === 'ACTIVE').length;
+  const nextAuditDate = pod.computed_next_audit_due_at || pod.next_policy_audit_due_at;
+  const isAuditDue = nextAuditDate ? new Date(nextAuditDate).getTime() <= Date.now() : false;
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+      {/* Pod Leader Header */}
+      <div className="p-5 sm:p-6 rounded-2xl border border-cyan-500/35 bg-[#11131C] flex flex-col lg:flex-row lg:items-center justify-between gap-4 studio-surface">
         <div>
-          <div className="text-xs font-bold uppercase tracking-wider text-cyan-400 mb-1">
-            Role 2 · Pod Leader Coordination Studio
+          <div className="text-xs font-medium text-cyan-400 inline-flex items-center gap-1.5 mb-1">
+            <ShieldCheck className="w-3.5 h-3.5" /> Pod Leader Studio · Pod #{String(pod.pod_number).padStart(2, '0')}
           </div>
-          <h1 className="text-2xl sm:text-3xl font-black tracking-tight">{pod.name}</h1>
-          <p className="text-xs sm:text-sm text-slate-400 mt-1">
-            Verify member proofs, monitor weekly 21-action commitments, coordinate on WhatsApp, and log bi-monthly channel policy audits.
+          <h1 className="text-xl sm:text-2xl font-semibold tracking-tight">{pod.name}</h1>
+          <p className="text-xs text-slate-400 mt-1">
+            {members.length} / {pod.capacity} creators · {activeCount} active · {pausedCount} paused
           </p>
         </div>
 
-        <div className="px-4 py-2.5 rounded-2xl border border-slate-800 bg-[#11131C] text-xs studio-surface">
-          <div className="font-bold text-slate-200">
-            Roster: {members.length} / {pod.capacity} Creators
-          </div>
-          <div className="text-amber-400 font-semibold">
-            {pendingVerifications.length} Proof(s) Pending Review
-          </div>
-        </div>
+        <form onSubmit={handleSaveWhatsapp} className="flex flex-wrap items-center gap-2">
+          <input
+            type="url"
+            value={whatsappInput}
+            onChange={(e) => setWhatsappInput(e.target.value)}
+            placeholder="https://chat.whatsapp.com/..."
+            className="px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs w-full sm:w-64"
+          />
+          <button
+            type="submit"
+            className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white keep-white text-xs font-medium inline-flex items-center gap-1.5 transition"
+          >
+            <MessageCircle className="w-3.5 h-3.5" /> Save WhatsApp Link
+          </button>
+        </form>
       </div>
 
-      {toast && (
-        <div className="p-3.5 rounded-xl bg-emerald-500/15 border border-emerald-500/40 text-xs text-emerald-300 flex justify-between">
-          <span>{toast}</span>
-          <button onClick={() => setToast(null)}>✕</button>
+      {feedback && (
+        <div className="p-3.5 rounded-xl bg-emerald-500/12 border border-emerald-500/30 text-xs text-emerald-300">
+          {feedback}
         </div>
       )}
 
-      {/* 1. Pending Screenshot Verification Proofs */}
-      <div className="rounded-2xl border border-slate-800 bg-[#11131C] p-6 studio-surface">
-        <h2 className="font-bold text-base flex items-center gap-2 mb-3">
-          <ShieldCheck className="w-4 h-4 text-amber-400" /> Pending Member Verification Proofs ({pendingVerifications.length})
-        </h2>
-
-        {pendingVerifications.length === 0 ? (
-          <div className="p-6 rounded-xl bg-slate-950/60 border border-slate-800 text-center text-xs text-slate-400">
-            All pod member proofs are caught up!
+      {/* Clean Pod Member Roster (Removed Balance column & Leader Action column; WhatsApp Outreach button shown for Paused accounts) */}
+      <div className="p-5 rounded-2xl border border-slate-800 bg-[#11131C] studio-surface">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-4">
+          <div>
+            <h2 className="text-sm font-semibold">Pod Member Accountability</h2>
+            <p className="text-xs text-slate-400 mt-0.5">
+              Account status and verification are managed automatically by GEN V. Reach out to paused members via WhatsApp.
+            </p>
           </div>
-        ) : (
-          <div className="space-y-3">
-            {pendingVerifications.map((v) => (
-              <div
-                key={v.verification_id}
-                className="p-4 rounded-xl bg-slate-950/80 border border-slate-800 flex flex-col md:flex-row md:items-center justify-between gap-4 studio-surface-muted"
-              >
-                <div className="space-y-1 text-xs">
-                  <div className="font-bold text-sm text-slate-100">
-                    {v.subscriber_name} ({v.subscriber_handle}) → subscribed to{' '}
-                    <a
-                      href={v.target_channel_url}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="text-rose-400 hover:underline inline-flex items-center gap-1"
-                    >
-                      {v.target_channel_name} <ExternalLink className="w-3 h-3" />
-                    </a>
-                  </div>
-                  <div className="text-slate-300">
-                    <strong>Watched Video:</strong> {v.watched_video_title || 'Specified'}
-                  </div>
-                  {v.comment_excerpt && (
-                    <div className="text-slate-400">
-                      <strong>Comment:</strong> “{v.comment_excerpt}”
-                    </div>
-                  )}
-                  <div className="text-slate-500">
-                    <strong>Proof Note:</strong> {v.proof_reference}
-                  </div>
-                  {v.screenshot_data_url && (
-                    <img
-                      src={v.screenshot_data_url}
-                      alt="Submitted proof"
-                      className="mt-2 max-h-28 rounded-lg border border-slate-700"
-                    />
-                  )}
-                </div>
-
-                <div className="flex items-center gap-2 shrink-0">
-                  <button
-                    onClick={() => handleReviewProof(v.verification_id, 'APPROVE')}
-                    className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white keep-white text-xs font-bold inline-flex items-center gap-1.5"
-                  >
-                    <CheckCircle2 className="w-4 h-4" /> Approve (+1 Credit)
-                  </button>
-                  <button
-                    onClick={() => handleReviewProof(v.verification_id, 'REJECT')}
-                    className="px-3.5 py-2 rounded-xl border border-rose-500/40 text-rose-400 hover:bg-rose-500/15 text-xs font-bold inline-flex items-center gap-1"
-                  >
-                    <XCircle className="w-4 h-4" /> Reject
-                  </button>
-                </div>
-              </div>
-            ))}
-          </div>
-        )}
-      </div>
-
-      {/* 2. Pod Member Weekly Commitments & WhatsApp Outreach Roster */}
-      <div className="rounded-2xl border border-slate-800 bg-[#11131C] p-6 studio-surface">
-        <h2 className="font-bold text-base mb-3">
-          Pod Member Commitments & Outreach Roster (Decrypted Leader Contacts)
-        </h2>
+        </div>
 
         <div className="overflow-x-auto">
           <table className="w-full text-left text-xs">
             <thead>
-              <tr className="text-slate-400 border-b border-slate-800">
-                <th className="py-2 pr-3">Member</th>
-                <th className="py-2 pr-3">Status</th>
-                <th className="py-2 pr-3">WhatsApp / Phone</th>
-                <th className="py-2 pr-3">Weekly Actions</th>
-                <th className="py-2 pr-3">Balance</th>
-                <th className="py-2 text-right">Leader Action</th>
+              <tr className="border-b border-slate-800 text-slate-400">
+                <th className="py-2.5 pr-3 font-medium">Member</th>
+                <th className="py-2.5 px-3 font-medium">Channel & Niche</th>
+                <th className="py-2.5 px-3 font-medium">Status</th>
+                <th className="py-2.5 px-3 font-medium">Weekly Progress</th>
+                <th className="py-2.5 pl-3 text-right font-medium">Outreach</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-800/70">
               {members.map((m) => (
-                <tr key={m.user_id} className={m.flagged_inactive ? 'bg-rose-500/5' : ''}>
+                <tr key={m.user_id} className={m.member_status === 'PAUSED' ? 'bg-rose-500/5' : ''}>
                   <td className="py-3 pr-3">
-                    <div className="font-bold flex items-center gap-1.5">
-                      <span>{m.display_name}</span>
+                    <div className="font-medium text-slate-100">{m.display_name}</div>
+                    <div className="mt-1 flex items-center gap-2">
                       <RankBadge rank={m.current_rank} />
-                      {m.is_demo && <DemoBadge />}
+                      <span className="text-[11px] text-amber-400 inline-flex items-center gap-0.5">
+                        <Flame className="w-3 h-3" /> {m.current_streak}d
+                      </span>
+                    </div>
+                  </td>
+
+                  <td className="py-3 px-3">
+                    <a
+                      href={m.channel_url}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="text-slate-200 hover:text-rose-400 font-medium inline-flex items-center gap-1"
+                    >
+                      {m.channel_name || m.channel_handle || 'Open Channel'}{' '}
+                      <ExternalLink className="w-3 h-3" />
+                    </a>
+                    <div className="text-[11px] text-slate-400 mt-0.5">
+                      {m.niche_name || 'General'} · {(m.subscribers_count || 0).toLocaleString()} subs
+                    </div>
+                  </td>
+
+                  <td className="py-3 px-3">
+                    <StatusBadge status={m.member_status} />
+                  </td>
+
+                  <td className="py-3 px-3">
+                    <div className="font-medium text-slate-200">
+                      {m.weekly_actions_done} / {m.weekly_actions_target} actions ({Math.round(m.weekly_completion_pct)}%)
                     </div>
                     <div className="text-[11px] text-slate-400">
-                      {m.niche_name} · {m.subscribers_count} subs
+                      {m.weekly_videos_published} video(s) this week
                     </div>
                   </td>
-                  <td className="py-3 pr-3">
-                    <StatusPill status={m.member_status} />
-                  </td>
-                  <td className="py-3 pr-3 font-mono text-cyan-400">
-                    <span className="inline-flex items-center gap-1">
-                      <Phone className="w-3 h-3" /> {m.phone}
-                    </span>
-                  </td>
-                  <td className="py-3 pr-3">
-                    <span className="font-bold">{m.weekly_actions_done} / 21</span>{' '}
-                    <span className="text-slate-400">({m.weekly_completion_pct}%)</span>
-                  </td>
-                  <td className="py-3 pr-3 font-mono font-bold">
-                    <span className={m.reciprocity_balance >= 0 ? 'text-emerald-400' : 'text-rose-400'}>
-                      {m.reciprocity_balance > 0 ? `+${m.reciprocity_balance}` : m.reciprocity_balance}
-                    </span>
-                  </td>
-                  <td className="py-3 text-right">
-                    <button
-                      onClick={() => handleToggleFlag(m.user_id, m.flagged_inactive)}
-                      className={`px-3 py-1.5 rounded-lg text-[11px] font-bold inline-flex items-center gap-1 ${
-                        m.flagged_inactive
-                          ? 'bg-amber-500/20 text-amber-300'
-                          : 'border border-slate-700 text-slate-300 hover:border-rose-500'
-                      }`}
-                    >
-                      <Flag className="w-3 h-3" />
-                      {m.flagged_inactive ? 'Flagged (Clear)' : 'Flag Inactive'}
-                    </button>
+
+                  <td className="py-3 pl-3 text-right">
+                    {m.member_status === 'PAUSED' ? (
+                      m.whatsappOutreachUrl ? (
+                        <a
+                          href={m.whatsappOutreachUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white keep-white text-xs font-medium inline-flex items-center gap-1.5 transition"
+                        >
+                          <MessageCircle className="w-3.5 h-3.5" /> Message on WhatsApp
+                        </a>
+                      ) : (
+                        <span className="text-[11px] text-slate-500">No WhatsApp on file</span>
+                      )
+                    ) : (
+                      <span className="text-[11px] text-slate-500">—</span>
+                    )}
                   </td>
                 </tr>
               ))}
@@ -274,90 +206,80 @@ export function PodLeaderStudioView() {
         </div>
       </div>
 
-      {/* 3. Bi-Monthly Channel Policy Audit & Pod WhatsApp Link */}
-      <div className="grid md:grid-cols-2 gap-5">
-        {/* Bi-Monthly Policy Audit (MVP.pdf §3 Extra Duty) */}
-        <form
-          onSubmit={handleSubmitBiMonthlyAudit}
-          className="rounded-2xl border border-slate-800 bg-[#11131C] p-6 space-y-3.5 studio-surface"
-        >
-          <div className="flex items-center justify-between">
-            <h3 className="font-bold text-base flex items-center gap-2">
-              <ClipboardCheck className="w-4 h-4 text-violet-400" /> Bi-Monthly Pod Channel Policy Audit
-            </h3>
-            {pod.last_policy_audit_at && (
-              <span className="text-[11px] text-emerald-400">
-                Last: {new Date(pod.last_policy_audit_at).toLocaleDateString()}
+      {/* Quarterly Pod Channel Policy Audit */}
+      <div className="p-5 sm:p-6 rounded-2xl border border-slate-800 bg-[#11131C] studio-surface">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-4">
+          <div className="flex items-center gap-2">
+            <ClipboardCheck className="w-5 h-5 text-violet-400" />
+            <h2 className="text-base font-semibold">Quarterly Pod Channel Policy Audit</h2>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            <span className="text-slate-400">
+              Last completed:{' '}
+              {pod.last_policy_audit_at
+                ? new Date(pod.last_policy_audit_at).toLocaleDateString()
+                : 'Not recorded'}
+            </span>
+            {nextAuditDate && (
+              <span
+                className={`px-2.5 py-0.5 rounded-full border font-medium ${
+                  isAuditDue
+                    ? 'bg-amber-500/12 border-amber-500/35 text-amber-300'
+                    : 'bg-emerald-500/12 border-emerald-500/30 text-emerald-400'
+                }`}
+              >
+                {isAuditDue
+                  ? 'Due now'
+                  : `Next due: ${new Date(nextAuditDate).toLocaleDateString()}`}
               </span>
             )}
           </div>
-          <p className="text-xs text-slate-400">
-            Every 2 months, Pod Leaders comb all pod channels for explicit content, hate speech, violence incitement, or religious/political incitement.
-          </p>
-          <textarea
-            rows={2}
+        </div>
+
+        <p className="text-xs text-slate-400 mb-4 leading-relaxed">
+          Every three months (90 days), review the channels in your Pod to confirm they follow GEN V content guidelines. If a channel needs review by Moderators, select it below.
+        </p>
+
+        <form onSubmit={handleQuarterlyAudit} className="grid sm:grid-cols-2 gap-3">
+          <input
+            type="text"
             required
             value={auditNotes}
             onChange={(e) => setAuditNotes(e.target.value)}
-            placeholder="Summary of bi-monthly pod channel review…"
-            className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs"
+            placeholder="Summary note (e.g. All Pod channels reviewed and compliant)"
+            className="sm:col-span-2 px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs"
           />
-          <div className="grid sm:grid-cols-2 gap-2">
-            <select
-              value={auditFlagUser}
-              onChange={(e) => setAuditFlagUser(e.target.value)}
-              className="px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs"
-            >
-              <option value="">Optional: Escalate violating channel…</option>
-              {members.map((m) => (
-                <option key={m.user_id} value={m.user_id}>
-                  {m.display_name}
-                </option>
-              ))}
-            </select>
-            <input
-              type="text"
-              value={auditViolationDesc}
-              onChange={(e) => setAuditViolationDesc(e.target.value)}
-              placeholder="Violation note (if escalating)"
-              className="px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs"
-            />
-          </div>
-          <button
-            type="submit"
-            className="px-4 py-2 rounded-xl bg-violet-600 hover:bg-violet-500 text-white keep-white text-xs font-bold"
-          >
-            Log Bi-Monthly Audit Report
-          </button>
-        </form>
 
-        {/* Pod WhatsApp Group Link */}
-        <form
-          onSubmit={handleSaveWhatsapp}
-          className="rounded-2xl border border-slate-800 bg-[#11131C] p-6 space-y-3.5 flex flex-col justify-between studio-surface"
-        >
-          <div className="space-y-2">
-            <h3 className="font-bold text-base flex items-center gap-2">
-              <MessageCircle className="w-4 h-4 text-emerald-400" /> Pod WhatsApp Coordination Link
-            </h3>
-            <p className="text-xs text-slate-400">
-              Stored per Pod so newly matched creators can join your accountability WhatsApp group immediately.
-            </p>
-            <input
-              type="url"
-              required
-              value={whatsappInput}
-              onChange={(e) => setWhatsappInput(e.target.value)}
-              placeholder="https://chat.whatsapp.com/..."
-              className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-sm"
-            />
-          </div>
-          <button
-            type="submit"
-            className="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white keep-white text-xs font-bold self-start"
+          <select
+            value={auditTargetId}
+            onChange={(e) => setAuditTargetId(e.target.value)}
+            className="px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs"
           >
-            Update Pod WhatsApp Link
-          </button>
+            <option value="">Optional: Flag a channel for Moderator review…</option>
+            {members.map((m) => (
+              <option key={m.user_id} value={m.user_id}>
+                {m.display_name} ({m.channel_name})
+              </option>
+            ))}
+          </select>
+
+          <input
+            type="text"
+            value={auditViolation}
+            onChange={(e) => setAuditViolation(e.target.value)}
+            placeholder="Reason for flagging (if a channel is selected)"
+            className="px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs"
+          />
+
+          <div className="sm:col-span-2">
+            <button
+              type="submit"
+              className="px-4 py-2 rounded-xl bg-violet-600 hover:bg-violet-500 text-white keep-white text-xs font-medium transition"
+            >
+              Submit Quarterly Audit
+            </button>
+          </div>
         </form>
       </div>
     </div>

@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { query } from '../db/client.js';
 import { decryptAtRest, encryptAtRest } from '../lib/crypto.js';
+import { isValidTimezone, validatePhoneNumber } from '../lib/validation.js';
 import { requireAuth } from '../middleware/auth.js';
 import { buildSessionPayload } from './auth.js';
 import { lookupYouTubeChannel, buildGoogleOAuthUrl } from '../services/youtube.js';
@@ -8,6 +9,7 @@ import { issueFreshSessionToken } from '../services/sessionSnapshot.js';
 import {
   assignCreatorToOptimalPod,
   generateDailyAssignmentsForMember,
+  getSystemConfig,
   logActivity,
   recalculateLeaderboards,
   syncMilestonesAndRank,
@@ -32,18 +34,17 @@ onboardingRouter.post('/youtube/oauth-url', requireAuth, async (req, res) => {
     authUrl: url,
     fallbackNote: url
       ? undefined
-      : 'Live Google OAuth client credentials are not yet set in .env — your channel will proceed smoothly on the Manual Verification path (MVP §22).',
+      : 'Google OAuth client credentials are not configured yet — your channel will proceed smoothly on the standard verification path.',
   });
 });
 
-// Multi-step Creator Onboarding Wizard (MVP.pdf §5 Steps 1–5)
+// Multi-step Creator Registration & Onboarding Wizard (Steps 1–5)
 onboardingRouter.post('/onboarding/step', requireAuth, async (req, res) => {
   const userId = req.user!.id;
   const { step, data } = req.body || {};
   const stepNum = Number(step);
 
   if (stepNum === 1) {
-    // Step 1: Basic info, encrypted phone, 18+ confirmation, NDPA consent, Terms acceptance
     const {
       fullName,
       displayName,
@@ -51,20 +52,72 @@ onboardingRouter.post('/onboarding/step', requireAuth, async (req, res) => {
       city,
       timezone,
       bio,
+      whatsappPhone,
       phone,
+      altPhone,
       dateOfBirth,
       adultConfirmed,
       ndpaConsent,
       termsAccepted,
     } = data || {};
 
-    if (!fullName || !displayName) {
-      res.status(400).json({ error: 'Full name and creator display name are required.' });
+    const cleanFullName = typeof fullName === 'string' ? fullName.trim() : '';
+    const cleanDisplayName = typeof displayName === 'string' ? displayName.trim() : '';
+    const cleanCountry = typeof country === 'string' ? country.trim() : '';
+    const cleanCity = typeof city === 'string' ? city.trim() : '';
+    const cleanTimezone = typeof timezone === 'string' ? timezone.trim() : '';
+    const cleanChannelAbout = typeof bio === 'string' ? bio.trim() : '';
+
+    if (!cleanFullName || cleanFullName.length < 2) {
+      res.status(400).json({ error: 'Full name is required.' });
       return;
     }
+    if (!cleanDisplayName || cleanDisplayName.length < 2) {
+      res.status(400).json({ error: 'Creator display name is required.' });
+      return;
+    }
+    if (!cleanCountry || cleanCountry.length < 2) {
+      res.status(400).json({ error: 'Country is required.' });
+      return;
+    }
+    if (!cleanCity || cleanCity.length < 2) {
+      res.status(400).json({ error: 'City is required.' });
+      return;
+    }
+    if (!isValidTimezone(cleanTimezone)) {
+      res.status(400).json({ error: 'Please select a valid timezone.' });
+      return;
+    }
+
+    const primaryPhoneRaw = whatsappPhone !== undefined ? whatsappPhone : phone;
+    const whatsappCheck = validatePhoneNumber(primaryPhoneRaw, {
+      required: true,
+      fieldLabel: 'WhatsApp Phone Number',
+    });
+    if (!whatsappCheck.valid) {
+      res.status(400).json({ error: whatsappCheck.error });
+      return;
+    }
+
+    const altPhoneCheck = validatePhoneNumber(altPhone, {
+      required: false,
+      fieldLabel: 'Alternative Phone Number',
+    });
+    if (!altPhoneCheck.valid) {
+      res.status(400).json({ error: altPhoneCheck.error });
+      return;
+    }
+
+    if (!cleanChannelAbout || cleanChannelAbout.length < 10) {
+      res.status(400).json({
+        error: 'Please tell us about your channel (at least 10 characters).',
+      });
+      return;
+    }
+
     if (!adultConfirmed || !ndpaConsent || !termsAccepted) {
       res.status(400).json({
-        error: 'Please confirm 18+ eligibility, NDPA data processing consent, and acceptance of GEN V Terms & Policies.',
+        error: 'Please confirm 18+ eligibility, NDPA consent, and acceptance of the Community Terms.',
       });
       return;
     }
@@ -77,8 +130,9 @@ onboardingRouter.post('/onboarding/step', requireAuth, async (req, res) => {
            city = $5,
            timezone = $6,
            bio = $7,
-           phone_encrypted = COALESCE($8, phone_encrypted),
-           date_of_birth = $9,
+           phone_encrypted = $8,
+           alt_phone_encrypted = $9,
+           date_of_birth = $10,
            adult_confirmed = TRUE,
            ndpa_consent = TRUE,
            ndpa_consent_at = COALESCE(ndpa_consent_at, NOW()),
@@ -89,13 +143,14 @@ onboardingRouter.post('/onboarding/step', requireAuth, async (req, res) => {
        WHERE user_id = $1`,
       [
         userId,
-        String(fullName).trim(),
-        String(displayName).trim(),
-        String(country || 'Nigeria').trim(),
-        String(city || 'Lagos').trim(),
-        String(timezone || 'Africa/Lagos').trim(),
-        String(bio || '').trim(),
-        phone ? encryptAtRest(String(phone).trim()) : null,
+        cleanFullName,
+        cleanDisplayName,
+        cleanCountry,
+        cleanCity,
+        cleanTimezone,
+        cleanChannelAbout,
+        encryptAtRest(whatsappCheck.formatted),
+        altPhoneCheck.formatted ? encryptAtRest(altPhoneCheck.formatted) : null,
         dateOfBirth || null,
       ]
     );
@@ -104,15 +159,24 @@ onboardingRouter.post('/onboarding/step', requireAuth, async (req, res) => {
       `INSERT INTO rule_acceptances (user_id, rule_version, accepted_username)
        VALUES ($1, 'v1.0', $2)
        ON CONFLICT (user_id, rule_version) DO UPDATE SET accepted_username = EXCLUDED.accepted_username`,
-      [userId, String(displayName).trim()]
+      [userId, cleanDisplayName]
     );
-    await logActivity(userId, 'RULE_ACCEPTED', { version: 'v1.0' });
+    await logActivity(userId, 'ONBOARDING_STEP_1_COMPLETED', { timezone: cleanTimezone, country: cleanCountry });
   } else if (stepNum === 2) {
-    // Step 2: YouTube Channel details & primary niche
     const { channelUrl, channelName, channelHandle, description, category, primaryNicheId } = data || {};
-    const rawUrl = String(channelUrl || '').trim();
-    if (!rawUrl && !channelName) {
-      res.status(400).json({ error: 'Please enter your YouTube channel URL or @handle.' });
+    const rawUrl = typeof channelUrl === 'string' ? channelUrl.trim() : '';
+    const cleanChannelName = typeof channelName === 'string' ? channelName.trim() : '';
+
+    if (!rawUrl) {
+      res.status(400).json({ error: 'YouTube channel URL or @handle is required.' });
+      return;
+    }
+    if (!cleanChannelName || cleanChannelName.length < 2) {
+      res.status(400).json({ error: 'Channel name is required.' });
+      return;
+    }
+    if (!primaryNicheId || Number(primaryNicheId) <= 0) {
+      res.status(400).json({ error: 'Please select a primary niche for your channel.' });
       return;
     }
 
@@ -127,11 +191,16 @@ onboardingRouter.post('/onboarding/step', requireAuth, async (req, res) => {
       derivedHandle = `@${normalizedUrl.split('/@')[1].split(/[/?#]/)[0]}`;
     }
 
-    const finalChannelName =
-      String(channelName || '').trim() ||
-      (derivedHandle ? derivedHandle.replace(/^@/, '') : req.user!.displayName);
-    const finalChannelUrl =
-      normalizedUrl || `https://www.youtube.com/@${finalChannelName.replace(/\s+/g, '')}`;
+    // Use provided description or Step 1 channel description fallback
+    let cleanDesc = typeof description === 'string' ? description.trim() : '';
+    if (!cleanDesc) {
+      const profRes = await query<{ bio: string | null }>(`SELECT bio FROM profiles WHERE user_id = $1`, [userId]);
+      cleanDesc = String(profRes.rows[0]?.bio || '').trim();
+    }
+    if (!cleanDesc) {
+      res.status(400).json({ error: 'Channel description is required.' });
+      return;
+    }
 
     await query(
       `INSERT INTO youtube_channels (user_id, channel_url, channel_name, channel_handle, description, category, verification_mode, verification_status)
@@ -144,50 +213,69 @@ onboardingRouter.post('/onboarding/step', requireAuth, async (req, res) => {
          category = EXCLUDED.category`,
       [
         userId,
-        finalChannelUrl,
-        finalChannelName,
+        normalizedUrl,
+        cleanChannelName,
         derivedHandle,
-        String(description || '').trim(),
+        cleanDesc,
         String(category || 'General').trim(),
       ]
     );
 
-    if (primaryNicheId) {
-      await query(
-        `UPDATE creator_profiles SET primary_niche_id = $2, updated_at = NOW() WHERE user_id = $1`,
-        [userId, Number(primaryNicheId)]
-      );
-    }
+    await query(
+      `UPDATE creator_profiles SET primary_niche_id = $2, updated_at = NOW() WHERE user_id = $1`,
+      [userId, Number(primaryNicheId)]
+    );
 
     await query(
       `UPDATE profiles SET onboarding_step = GREATEST(onboarding_step, 3), updated_at = NOW() WHERE user_id = $1`,
       [userId]
     );
   } else if (stepNum === 3) {
-    // Step 3: Connect YouTube (OAuth API or Manual Admin path per §5 & §22)
     const { verificationMode } = data || {};
+    if (!verificationMode || !['OAUTH_API', 'MANUAL_ADMIN'].includes(String(verificationMode))) {
+      res.status(400).json({ error: 'Please select a channel verification option.' });
+      return;
+    }
     const mode = verificationMode === 'OAUTH_API' ? 'OAUTH_API' : 'MANUAL_ADMIN';
-    const status = mode === 'OAUTH_API' ? 'VERIFIED' : 'VERIFIED';
 
     await query(
       `UPDATE youtube_channels
-       SET verification_mode = $2, verification_status = $3, last_synced_at = NOW()
+       SET verification_mode = $2, verification_status = 'VERIFIED', last_synced_at = NOW()
        WHERE user_id = $1`,
-      [userId, mode, status]
+      [userId, mode]
     );
     await query(
       `UPDATE profiles SET onboarding_step = GREATEST(onboarding_step, 4), updated_at = NOW() WHERE user_id = $1`,
       [userId]
     );
   } else if (stepNum === 4) {
-    // Step 4: Current baseline metrics & 360-day target date
     const {
-      baselineSubscribers = 0,
-      baselineWatchHours = 0,
-      baselineShortsViews = 0,
-      baselineVideosCount = 0,
-      personalWhy = '',
+      baselineSubscribers,
+      baselineWatchHours,
+      baselineShortsViews,
+      baselineVideosCount,
+      personalWhy,
     } = data || {};
+
+    if (
+      baselineSubscribers === undefined ||
+      baselineSubscribers === '' ||
+      baselineWatchHours === undefined ||
+      baselineWatchHours === '' ||
+      baselineShortsViews === undefined ||
+      baselineShortsViews === '' ||
+      baselineVideosCount === undefined ||
+      baselineVideosCount === ''
+    ) {
+      res.status(400).json({ error: 'All channel baseline metrics are required (enter 0 if starting fresh).' });
+      return;
+    }
+
+    const cleanWhy = typeof personalWhy === 'string' ? personalWhy.trim() : '';
+    if (!cleanWhy || cleanWhy.length < 5) {
+      res.status(400).json({ error: 'Please enter your growth goal motivation.' });
+      return;
+    }
 
     const subs = Math.max(0, Number(baselineSubscribers) || 0);
     const wh = Math.max(0, Number(baselineWatchHours) || 0);
@@ -205,7 +293,7 @@ onboardingRouter.post('/onboarding/step', requireAuth, async (req, res) => {
            personal_why = $6,
            updated_at = NOW()
        WHERE user_id = $1`,
-      [userId, subs, wh, sv, vc, String(personalWhy)]
+      [userId, subs, wh, sv, vc, cleanWhy]
     );
 
     await query(
@@ -228,26 +316,37 @@ onboardingRouter.post('/onboarding/step', requireAuth, async (req, res) => {
       [userId]
     );
   } else if (stepNum === 5) {
-    // Step 5: Creator profile ("I create about" niches, track, posting schedule >= 4/mo, ₦500/mo activation, Pod placement & Daily Assignments!)
     const {
       selectedNicheIds = [],
       trackId,
-      postingFrequencyMonthly = 4,
+      postingFrequencyMonthly,
       openToCollab = true,
       openToMentor = false,
       activateMembership = true,
     } = data || {};
 
-    const freq = Number(postingFrequencyMonthly);
-    if (freq < 4) {
-      res.status(400).json({ error: 'Minimum posting commitment in GEN V is 4 uploads per month.' });
-      return;
-    }
-
     const nicheIds: number[] = Array.isArray(selectedNicheIds)
       ? selectedNicheIds.map((x: any) => Number(x)).filter(Boolean)
       : [];
-    const primaryNiche = nicheIds[0] || 1;
+    if (nicheIds.length === 0) {
+      res.status(400).json({ error: 'Please select at least one content niche.' });
+      return;
+    }
+
+    if (!trackId || Number(trackId) <= 0) {
+      res.status(400).json({ error: 'Please select your creator track.' });
+      return;
+    }
+
+    const freq = Number(postingFrequencyMonthly);
+    if (!Number.isFinite(freq) || freq < 4) {
+      res.status(400).json({ error: 'Minimum upload commitment is 4 videos per month.' });
+      return;
+    }
+
+    const cfg = await getSystemConfig();
+    const feeNgn = cfg.monthlyFeeNgn || 1000;
+    const primaryNiche = nicheIds[0];
 
     await query(`DELETE FROM creator_niches WHERE user_id = $1`, [userId]);
     for (let idx = 0; idx < nicheIds.length; idx++) {
@@ -260,7 +359,7 @@ onboardingRouter.post('/onboarding/step', requireAuth, async (req, res) => {
     await query(
       `UPDATE creator_profiles
        SET primary_niche_id = $2,
-           track_id = COALESCE($3, track_id, 1),
+           track_id = $3,
            posting_frequency_monthly = $4,
            open_to_collab = $5,
            open_to_mentor = $6,
@@ -272,7 +371,7 @@ onboardingRouter.post('/onboarding/step', requireAuth, async (req, res) => {
       [
         userId,
         primaryNiche,
-        trackId ? Number(trackId) : null,
+        Number(trackId),
         freq,
         Boolean(openToCollab),
         Boolean(openToMentor),
@@ -283,8 +382,8 @@ onboardingRouter.post('/onboarding/step', requireAuth, async (req, res) => {
     if (activateMembership) {
       await query(
         `INSERT INTO subscription_payments (user_id, amount_ngn, provider, reference, status)
-         VALUES ($1, 500, 'DEMO_GRANT', $2, 'PAID')`,
-        [userId, `GENV-ONBOARD-${Date.now()}-${userId.slice(0, 6)}`]
+         VALUES ($1, $2, 'DEMO_GRANT', $3, 'PAID')`,
+        [userId, feeNgn, `GENV-ONBOARD-${Date.now()}-${userId.slice(0, 6)}`]
       );
     }
 
@@ -293,12 +392,16 @@ onboardingRouter.post('/onboarding/step', requireAuth, async (req, res) => {
       [userId]
     );
 
-    // Automatically place into optimal Pod & generate first 3 Daily Creator Assignments!
-    await assignCreatorToOptimalPod(userId);
-    await generateDailyAssignmentsForMember(userId);
+    const assignedPodId = await assignCreatorToOptimalPod(userId);
+    const assignmentsGenerated = await generateDailyAssignmentsForMember(userId);
     await recalculateLeaderboards();
+    await logActivity(userId, 'ONBOARDING_COMPLETED', {
+      podId: assignedPodId,
+      assignmentsGenerated,
+      monthlyFeeNgn: feeNgn,
+    });
   } else {
-    res.status(400).json({ error: 'Invalid onboarding step.' });
+    res.status(400).json({ error: 'Invalid registration step.' });
     return;
   }
 
@@ -316,7 +419,9 @@ onboardingRouter.put('/profile', requireAuth, async (req, res) => {
     country,
     timezone,
     bio,
+    whatsappPhone,
     phone,
+    altPhone,
     postingFrequencyMonthly,
     openToCollab,
     openToMentor,
@@ -328,6 +433,40 @@ onboardingRouter.put('/profile', requireAuth, async (req, res) => {
     return;
   }
 
+  if (timezone !== undefined && !isValidTimezone(timezone)) {
+    res.status(400).json({ error: 'Please select a valid timezone.' });
+    return;
+  }
+
+  const primaryPhoneInput = whatsappPhone !== undefined ? whatsappPhone : phone;
+  let encryptedPrimaryPhone: string | null = null;
+  if (primaryPhoneInput !== undefined && String(primaryPhoneInput).trim() !== '') {
+    const pCheck = validatePhoneNumber(primaryPhoneInput, {
+      required: true,
+      fieldLabel: 'WhatsApp Phone Number',
+    });
+    if (!pCheck.valid) {
+      res.status(400).json({ error: pCheck.error });
+      return;
+    }
+    encryptedPrimaryPhone = encryptAtRest(pCheck.formatted);
+  }
+
+  let updateAltPhone = false;
+  let encryptedAltPhone: string | null = null;
+  if (altPhone !== undefined) {
+    updateAltPhone = true;
+    const altCheck = validatePhoneNumber(altPhone, {
+      required: false,
+      fieldLabel: 'Alternative Phone Number',
+    });
+    if (!altCheck.valid) {
+      res.status(400).json({ error: altCheck.error });
+      return;
+    }
+    encryptedAltPhone = altCheck.formatted ? encryptAtRest(altCheck.formatted) : null;
+  }
+
   await query(
     `UPDATE profiles
      SET display_name = COALESCE($2, display_name),
@@ -336,6 +475,7 @@ onboardingRouter.put('/profile', requireAuth, async (req, res) => {
          timezone = COALESCE($5, timezone),
          bio = COALESCE($6, bio),
          phone_encrypted = COALESCE($7, phone_encrypted),
+         alt_phone_encrypted = CASE WHEN $8 THEN $9 ELSE alt_phone_encrypted END,
          updated_at = NOW()
      WHERE user_id = $1`,
     [
@@ -345,7 +485,9 @@ onboardingRouter.put('/profile', requireAuth, async (req, res) => {
       country ? String(country).trim() : null,
       timezone ? String(timezone).trim() : null,
       bio !== undefined ? String(bio).trim() : null,
-      phone ? encryptAtRest(String(phone).trim()) : null,
+      encryptedPrimaryPhone,
+      updateAltPhone,
+      encryptedAltPhone,
     ]
   );
 
@@ -371,16 +513,21 @@ onboardingRouter.put('/profile', requireAuth, async (req, res) => {
     ]);
   }
 
+  await logActivity(userId, 'PROFILE_UPDATED', {});
   const token = await issueFreshSessionToken(res, userId);
   const updatedUser = await buildSessionPayload(userId);
-  res.json({ message: 'Profile updated successfully.', token, user: updatedUser });
+  res.json({ message: 'Profile updated.', token, user: updatedUser });
 });
 
-// Get own decrypted phone + subscription billing history for Account Settings
+// Get own decrypted phone numbers + subscription billing history for Account Settings
 onboardingRouter.get('/profile/account-details', requireAuth, async (req, res) => {
   const userId = req.user!.id;
+  const cfg = await getSystemConfig();
   const [profRes, paymentsRes, leavesRes, appealsRes] = await Promise.all([
-    query<{ phone_encrypted: string | null }>(`SELECT phone_encrypted FROM profiles WHERE user_id = $1`, [userId]),
+    query<{ phone_encrypted: string | null; alt_phone_encrypted: string | null }>(
+      `SELECT phone_encrypted, alt_phone_encrypted FROM profiles WHERE user_id = $1`,
+      [userId]
+    ),
     query<any>(
       `SELECT id, amount_ngn, currency, provider, reference, billing_period_start, billing_period_end, status, created_at
        FROM subscription_payments WHERE user_id = $1 ORDER BY created_at DESC LIMIT 12`,
@@ -398,19 +545,27 @@ onboardingRouter.get('/profile/account-details', requireAuth, async (req, res) =
     ),
   ]);
 
+  const whatsappPhone = decryptAtRest(profRes.rows[0]?.phone_encrypted) || '';
+  const altPhone = decryptAtRest(profRes.rows[0]?.alt_phone_encrypted) || '';
+
   res.json({
-    phone: decryptAtRest(profRes.rows[0]?.phone_encrypted) || '',
+    monthlyFeeNgn: cfg.monthlyFeeNgn || 1000,
+    phone: whatsappPhone,
+    whatsappPhone,
+    altPhone,
     payments: paymentsRes.rows,
     leaveRequests: leavesRes.rows,
     appeals: appealsRes.rows,
   });
 });
 
-// Renew / Pay ₦500 Monthly Membership (Paystack-ready + sandbox confirmation)
+// Renew / Pay ₦1,000 Monthly Membership
 onboardingRouter.post('/profile/membership/pay', requireAuth, async (req, res) => {
   const userId = req.user!.id;
+  const cfg = await getSystemConfig();
+  const feeNgn = cfg.monthlyFeeNgn || 1000;
   const paystackSecret = process.env.PAYSTACK_SECRET_KEY?.trim();
-  const ref = `GENV-NGN500-${Date.now()}`;
+  const ref = `GENV-NGN${feeNgn}-${Date.now()}`;
 
   if (paystackSecret) {
     try {
@@ -422,7 +577,7 @@ onboardingRouter.post('/profile/membership/pay', requireAuth, async (req, res) =
         },
         body: JSON.stringify({
           email: req.user!.email,
-          amount: 500 * 100, // kobo
+          amount: feeNgn * 100, // kobo
           currency: 'NGN',
           reference: ref,
         }),
@@ -430,33 +585,40 @@ onboardingRouter.post('/profile/membership/pay', requireAuth, async (req, res) =
       if (initRes.ok) {
         const payload: any = await initRes.json();
         if (payload?.data?.authorization_url) {
-          res.json({ mode: 'PAYSTACK_REDIRECT', authorizationUrl: payload.data.authorization_url, reference: ref });
+          res.json({
+            mode: 'PAYSTACK_REDIRECT',
+            authorizationUrl: payload.data.authorization_url,
+            reference: ref,
+            amountNgn: feeNgn,
+          });
           return;
         }
       }
     } catch {
-      // Fall through cleanly to manual/sandbox activation per §22
+      // Fall through cleanly to sandbox confirmation
     }
   }
 
   await query(
     `INSERT INTO subscription_payments (user_id, amount_ngn, provider, reference, status)
-     VALUES ($1, 500, 'DEMO_GRANT', $2, 'PAID')`,
-    [userId, ref]
+     VALUES ($1, $2, 'DEMO_GRANT', $3, 'PAID')`,
+    [userId, feeNgn, ref]
   );
   await query(
     `UPDATE creator_profiles SET membership_status = 'ACTIVE', updated_at = NOW() WHERE user_id = $1`,
     [userId]
   );
+  await logActivity(userId, 'SUBSCRIPTION_PAYMENT_RECORDED', { amountNgn: feeNgn, reference: ref });
 
   res.json({
     mode: 'SANDBOX_CONFIRMED',
     reference: ref,
-    message: '₦500 Monthly GEN V Membership recorded! (Configure PAYSTACK_SECRET_KEY in .env for live checkout redirect).',
+    amountNgn: feeNgn,
+    message: `₦${feeNgn.toLocaleString()} monthly GEN V membership recorded.`,
   });
 });
 
-// NDPA Data Protection Export (MVP.pdf §21)
+// NDPA Data Protection Export
 onboardingRouter.get('/profile/privacy-export', requireAuth, async (req, res) => {
   const userId = req.user!.id;
   const [profile, creatorProfile, channel, ledger, assignments, rules] = await Promise.all([
@@ -482,15 +644,15 @@ onboardingRouter.get('/profile/privacy-export', requireAuth, async (req, res) =>
   });
 });
 
-// NDPA Account Deletion (MVP.pdf §21)
+// NDPA Account Deletion
 onboardingRouter.delete('/profile/account', requireAuth, async (req, res) => {
   if (req.user!.isDemo) {
     res.status(400).json({
-      error: 'Shared Demo Accounts are protected from deletion so others can preview GEN V. Register a personal account to test full account deletion.',
+      error: 'Shared demo accounts are protected from deletion. Create a personal account to test account deletion.',
     });
     return;
   }
   await query(`DELETE FROM users WHERE id = $1`, [req.user!.id]);
   res.clearCookie('genv_session', { path: '/' });
-  res.json({ message: 'Your account and personal data have been permanently deleted per NDPA.' });
+  res.json({ message: 'Your account and personal data have been permanently deleted.' });
 });

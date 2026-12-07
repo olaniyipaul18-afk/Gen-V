@@ -11,7 +11,7 @@ export interface QueryResult<T = Record<string, any>> {
 }
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const DEFAULT_LOCAL_DIR = path.resolve(__dirname, '../../data/pgdata');
+const DEFAULT_LOCAL_DIR = path.resolve(__dirname, '../../data/pgdata_live');
 const DATA_DIR = process.env.PGLITE_DATA_DIR
   ? path.resolve(process.env.PGLITE_DATA_DIR)
   : process.env.VERCEL
@@ -155,6 +155,22 @@ export async function withRlsContext<T>(
   });
 }
 
+const SAFE_MIGRATIONS_SQL = `
+ALTER TABLE roles DROP CONSTRAINT IF EXISTS roles_slug_check;
+ALTER TABLE roles ADD COLUMN IF NOT EXISTS permission_tier TEXT NOT NULL DEFAULT 'creator';
+ALTER TABLE roles ADD COLUMN IF NOT EXISTS is_system_role BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE roles ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ NOT NULL DEFAULT NOW();
+ALTER TABLE profiles ADD COLUMN IF NOT EXISTS alt_phone_encrypted TEXT;
+ALTER TABLE pods ADD COLUMN IF NOT EXISTS next_policy_audit_due_at TIMESTAMPTZ DEFAULT (NOW() + INTERVAL '90 days');
+ALTER TABLE subscription_payments ALTER COLUMN amount_ngn SET DEFAULT 1000;
+ALTER TABLE verification_records DROP CONSTRAINT IF EXISTS verification_records_method_check;
+ALTER TABLE verification_records ADD CONSTRAINT verification_records_method_check
+  CHECK (method IN ('YOUTUBE_OAUTH_API', 'YOUTUBE_PUBLIC_API', 'CENTRAL_SYSTEM_VERIFIED', 'SCREENSHOT_PROOF', 'ADMIN_OVERRIDE'));
+ALTER TABLE member_status_history DROP CONSTRAINT IF EXISTS member_status_history_triggered_by_check;
+ALTER TABLE member_status_history ADD CONSTRAINT member_status_history_triggered_by_check
+  CHECK (triggered_by IN ('AUTOMATION_ENGINE', 'ADMIN', 'MODERATOR', 'FOUNDER', 'POD_LEADER_FLAG', 'LEAVE_OF_ABSENCE', 'AUTO_RECOVERY'));
+`;
+
 export async function initializeDatabase(): Promise<void> {
   if (initPromise) return initPromise;
   initPromise = (async () => {
@@ -166,6 +182,7 @@ export async function initializeDatabase(): Promise<void> {
       ? fs.readFileSync(RLS_SQL_PATH, 'utf8')
       : RLS_SQL;
     await execMultiSql(schemaSql);
+    await execMultiSql(SAFE_MIGRATIONS_SQL);
     await execMultiSql(rlsSql);
   })();
   return initPromise;

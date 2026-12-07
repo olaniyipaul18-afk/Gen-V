@@ -2,14 +2,16 @@ import 'dotenv/config';
 import express, { type Express, type Request, type Response, type NextFunction } from 'express';
 import cookieParser from 'cookie-parser';
 import { initializeDatabase } from './db/client.js';
-import { seedDatabaseIfEmpty } from './db/seed.js';
+import { ensureUpgradesAndFounderAccounts, seedDatabaseIfEmpty } from './db/seed.js';
 import { attachUserIfPresent } from './middleware/auth.js';
+import { ensureAutonomousEngineTick } from './services/engine.js';
 import { authRouter } from './routes/auth.js';
 import { onboardingRouter } from './routes/onboarding.js';
 import { creatorRouter } from './routes/creator.js';
 import { communityRouter } from './routes/community.js';
 import { podLeaderRouter } from './routes/podLeader.js';
 import { adminRouter } from './routes/admin.js';
+import { foundersRouter } from './routes/founders.js';
 
 let bootPromise: Promise<void> | null = null;
 
@@ -18,6 +20,8 @@ export async function ensureBackendReady(): Promise<void> {
     bootPromise = (async () => {
       await initializeDatabase();
       await seedDatabaseIfEmpty();
+      await ensureUpgradesAndFounderAccounts();
+      await ensureAutonomousEngineTick(false);
     })();
   }
   return bootPromise;
@@ -31,9 +35,10 @@ export function createApiExpressApp(): Express {
   app.use(attachUserIfPresent);
 
   app.get('/api/health', (_req, res) => {
-    res.json({ ok: true, service: 'GEN V Operating System', timestamp: new Date().toISOString() });
+    res.json({ ok: true, service: 'GEN V', timestamp: new Date().toISOString() });
   });
 
+  app.use('/api', foundersRouter);
   app.use('/api', authRouter);
   app.use('/api', onboardingRouter);
   app.use('/api', creatorRouter);
