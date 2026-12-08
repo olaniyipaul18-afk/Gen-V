@@ -3383,7 +3383,7 @@ authRouter.get("/public/overview", async (_req, res) => {
   ]);
   const cfg = await getSystemConfig();
   res.json({
-    brandDescription: "GEN V is a structured creator community and growth operating system for YouTube creators.",
+    brandDescription: "Gen V gives creators the systems and tools to stay consistent, grow against all odds, and land 3 new YouTube subscribers every day for 360 days.",
     monthlyFeeNgn: cfg.monthlyFeeNgn,
     timezones: SUPPORTED_TIMEZONES,
     stats: statsRes.rows[0],
