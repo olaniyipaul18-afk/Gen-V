@@ -90,3 +90,54 @@
 ::-webkit-scrollbar-thumb:hover {
   background: rgba(148, 163, 184, 0.45);
 }
+
+/* Floating Hero YouTube Badges */
+@keyframes genv-float-a {
+  0%, 100% {
+    transform: translateY(0px) rotate(var(--tw-rotate, -5deg));
+  }
+  50% {
+    transform: translateY(-11px) rotate(calc(var(--tw-rotate, -5deg) + 2deg));
+  }
+}
+
+@keyframes genv-float-b {
+  0%, 100% {
+    transform: translateY(0px) rotate(var(--tw-rotate, 5deg));
+  }
+  50% {
+    transform: translateY(10px) rotate(calc(var(--tw-rotate, 5deg) - 2deg));
+  }
+}
+
+@keyframes genv-float-c {
+  0%, 100% {
+    transform: translateY(0px) translateX(0px);
+  }
+  50% {
+    transform: translateY(-8px) translateX(4px);
+  }
+}
+
+.hero-float-a {
+  animation: genv-float-a 5.6s ease-in-out infinite;
+  will-change: transform;
+}
+
+.hero-float-b {
+  animation: genv-float-b 6.4s ease-in-out infinite;
+  will-change: transform;
+}
+
+.hero-float-c {
+  animation: genv-float-c 4.8s ease-in-out infinite;
+  will-change: transform;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hero-float-a,
+  .hero-float-b,
+  .hero-float-c {
+    animation: none;
+  }
+}
