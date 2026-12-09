@@ -21,6 +21,7 @@ import {
   LogIn,
 } from 'lucide-react';
 import { BrandLogo, DemoBadge, RankBadge } from '../components/BrandLogo';
+import { HeroLiveReactions } from '../components/HeroLiveReactions';
 import { apiFetch, setStoredToken } from '../lib/api';
 
 interface LandingProps {
@@ -239,13 +240,16 @@ export function LandingPage({ overview, onAuthenticated, theme, onToggleTheme }:
             </div>
           </div>
 
-          {/* Exact Untouched 5-Creator Studio Image */}
+          {/* Exact Untouched 5-Creator Studio Image + Live-Stream Floating Reaction Icons Emerging From Behind Each Creator */}
           <div className="max-w-[76rem] mx-auto -mt-6 sm:-mt-12 md:-mt-16 lg:-mt-20 xl:-mt-24 relative z-10 pointer-events-none">
-            <img
-              src="/images/hero-creators-exact.webp"
-              alt="Five diverse African YouTube creators across sports, healthcare, lifestyle, culinary, and business niches"
-              className="w-[126%] max-w-none -ml-[13%] sm:w-[108%] sm:-ml-[4%] md:w-full md:mx-auto block select-none"
-            />
+            <div className="relative w-[126%] max-w-none -ml-[13%] sm:w-[108%] sm:-ml-[4%] md:w-full md:mx-auto">
+              <img
+                src="/images/hero-creators-exact.webp"
+                alt="Five diverse African YouTube creators across sports, healthcare, lifestyle, culinary, and business niches"
+                className="w-full h-auto block select-none"
+              />
+              <HeroLiveReactions />
+            </div>
           </div>
         </div>
       </section>

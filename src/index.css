@@ -134,10 +134,60 @@
   will-change: transform;
 }
 
+@keyframes heroStreamCarrierRise {
+  0% {
+    transform: translate3d(0px, 0%, 0);
+    opacity: 0.92;
+  }
+  20% {
+    transform: translate3d(var(--sway-a, 5px), -22%, 0);
+    opacity: 1;
+  }
+  54% {
+    transform: translate3d(var(--sway-b, -6px), -58%, 0);
+    opacity: 0.96;
+  }
+  82% {
+    transform: translate3d(var(--sway-a, 4px), -85%, 0);
+    opacity: 0.42;
+  }
+  100% {
+    transform: translate3d(0px, -100%, 0);
+    opacity: 0;
+  }
+}
+
+@keyframes heroStreamBadgePop {
+  0% {
+    transform: translate(-50%, 50%) scale(0.65);
+  }
+  24% {
+    transform: translate(-50%, 50%) scale(1.04);
+  }
+  62% {
+    transform: translate(-50%, 50%) scale(0.98);
+  }
+  100% {
+    transform: translate(-50%, 50%) scale(0.84);
+  }
+}
+
+.hero-stream-carrier {
+  animation: heroStreamCarrierRise var(--rise-ms, 3600ms) cubic-bezier(0.22, 0.55, 0.36, 1) forwards;
+  will-change: transform, opacity;
+}
+
+.hero-stream-badge {
+  animation: heroStreamBadgePop var(--rise-ms, 3600ms) ease-out forwards;
+  will-change: transform;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .hero-float-a,
   .hero-float-b,
-  .hero-float-c {
+  .hero-float-c,
+  .hero-stream-carrier,
+  .hero-stream-badge {
     animation: none;
   }
 }
