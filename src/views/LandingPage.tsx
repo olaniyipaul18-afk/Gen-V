@@ -247,7 +247,7 @@ export function LandingPage({ overview, onAuthenticated, theme, onToggleTheme }:
           {/* Flush-Bottom Compact 5-Creator Group with Translucent Studio Softbox & Light Ray */}
           <div className="max-w-[76rem] mx-auto -mt-6 sm:-mt-12 md:-mt-16 lg:-mt-24 xl:-mt-28 relative z-10 pointer-events-none">
             <img
-              src="/images/hero-creators-cutout.webp?v=5c"
+              src="/images/hero-creators-cutout.webp?v=5d"
               alt="Five diverse African YouTube creators across sports, healthcare, lifestyle, culinary, and business niches"
               className="w-[126%] max-w-none -ml-[13%] sm:w-[108%] sm:-ml-[4%] md:w-full md:mx-auto block select-none"
             />
