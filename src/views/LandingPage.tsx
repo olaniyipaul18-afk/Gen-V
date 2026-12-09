@@ -19,11 +19,6 @@ import {
   Zap,
   AtSign,
   LogIn,
-  ThumbsUp,
-  Share2,
-  Eye,
-  BadgeDollarSign,
-  Bell,
 } from 'lucide-react';
 import { BrandLogo, DemoBadge, RankBadge } from '../components/BrandLogo';
 import { apiFetch, setStoredToken } from '../lib/api';
@@ -204,150 +199,36 @@ export function LandingPage({ overview, onAuthenticated, theme, onToggleTheme }:
         </div>
       </header>
 
-      {/* Hero Section */}
-      <section className="relative overflow-hidden pt-10 pb-16 sm:pt-18 sm:pb-20">
+      {/* Hero Section (Sociro-inspired layout with flush bottom creator group & translucent studio softbox/ray) */}
+      <section className="relative overflow-hidden pt-12 sm:pt-18 pb-0 border-b border-slate-900">
         <div className="absolute inset-0 pointer-events-none opacity-35">
-          <div className="absolute -top-24 left-1/2 -translate-x-1/2 w-[760px] h-[360px] bg-rose-600/25 blur-[130px] rounded-full" />
-          <div className="absolute top-48 right-12 w-[360px] h-[260px] bg-emerald-500/15 blur-[120px] rounded-full" />
+          <div className="absolute -top-24 left-1/2 -translate-x-1/2 w-[760px] h-[360px] bg-rose-600/20 blur-[140px] rounded-full" />
+          <div className="absolute top-44 right-12 w-[360px] h-[260px] bg-emerald-500/12 blur-[130px] rounded-full" />
         </div>
 
         <div className="max-w-7xl mx-auto px-4 sm:px-6 relative">
-          {/* Wide Desktop Floating YouTube Icons & Buttons Orbiting the Hero */}
-          <div aria-hidden="true" className="hidden xl:block pointer-events-none select-none">
-            {/* Top-Left: Iconic Red Subscribe Button */}
-            <div
-              style={{ ['--tw-rotate' as any]: '-6deg' }}
-              className="hero-float-a absolute top-0 left-4 2xl:left-8 z-10 inline-flex items-center gap-2 px-3.5 py-2 rounded-full bg-gradient-to-r from-red-600 to-rose-600 text-white keep-white text-xs font-extrabold shadow-xl shadow-rose-600/35 border border-rose-400/40"
-            >
-              <svg viewBox="0 0 24 24" className="w-4 h-4 fill-current shrink-0">
-                <path d="M23.5 6.2a3 3 0 0 0-2.1-2.1C19.5 3.5 12 3.5 12 3.5s-7.5 0-9.4.6A3 3 0 0 0 .5 6.2 31.4 31.4 0 0 0 0 12a31.4 31.4 0 0 0 .5 5.8 3 3 0 0 0 2.1 2.1c1.9.6 9.4.6 9.4.6s7.5 0 9.4-.6a3 3 0 0 0 2.1-2.1A31.4 31.4 0 0 0 24 12a31.4 31.4 0 0 0-.5-5.8ZM9.6 15.6V8.4l6.3 3.6-6.3 3.6Z" />
-              </svg>
-              <span>Subscribe</span>
-              <Bell className="w-3.5 h-3.5 opacity-90" />
-            </div>
-
-            {/* Mid-Left: Like Button */}
-            <div
-              style={{ ['--tw-rotate' as any]: '4deg', animationDelay: '0.8s' }}
-              className="hero-float-b absolute top-28 left-0 2xl:left-2 z-10 inline-flex items-center gap-2 px-3.5 py-2 rounded-full bg-[#121521]/90 backdrop-blur-md border border-slate-700/80 text-slate-100 text-xs font-bold shadow-xl studio-surface"
-            >
-              <span className="w-6 h-6 rounded-full bg-sky-500/15 border border-sky-500/30 flex items-center justify-center">
-                <ThumbsUp className="w-3.5 h-3.5 text-sky-400" />
-              </span>
-              <span>Like</span>
-            </div>
-
-            {/* Lower-Left: Comment Button */}
-            <div
-              style={{ ['--tw-rotate' as any]: '-4deg', animationDelay: '1.6s' }}
-              className="hero-float-a absolute top-56 left-6 2xl:left-12 z-10 inline-flex items-center gap-2 px-3.5 py-2 rounded-full bg-[#121521]/90 backdrop-blur-md border border-slate-700/80 text-slate-100 text-xs font-bold shadow-xl studio-surface"
-            >
-              <span className="w-6 h-6 rounded-full bg-amber-500/15 border border-amber-500/30 flex items-center justify-center">
-                <MessageSquare className="w-3.5 h-3.5 text-amber-400" />
-              </span>
-              <span>Comment</span>
-            </div>
-
-            {/* Top-Right: Monetized YouTube Partner Badge */}
-            <div
-              style={{ ['--tw-rotate' as any]: '6deg', animationDelay: '0.4s' }}
-              className="hero-float-b absolute top-0 right-4 2xl:right-8 z-10 inline-flex items-center gap-2 px-3.5 py-2 rounded-full bg-emerald-500/15 backdrop-blur-md border border-emerald-500/40 text-emerald-300 text-xs font-extrabold shadow-xl shadow-emerald-500/15"
-            >
-              <BadgeDollarSign className="w-4 h-4 text-emerald-400" />
-              <span>Monetized</span>
-            </div>
-
-            {/* Mid-Right: Watch / Views Icon */}
-            <div
-              style={{ ['--tw-rotate' as any]: '-5deg', animationDelay: '1.2s' }}
-              className="hero-float-a absolute top-28 right-0 2xl:right-2 z-10 inline-flex items-center gap-2 px-3.5 py-2 rounded-full bg-[#121521]/90 backdrop-blur-md border border-slate-700/80 text-slate-100 text-xs font-bold shadow-xl studio-surface"
-            >
-              <span className="w-6 h-6 rounded-full bg-rose-500/15 border border-rose-500/30 flex items-center justify-center">
-                <Eye className="w-3.5 h-3.5 text-rose-400" />
-              </span>
-              <span>Views & Watch</span>
-            </div>
-
-            {/* Lower-Right: Share Button */}
-            <div
-              style={{ ['--tw-rotate' as any]: '5deg', animationDelay: '2s' }}
-              className="hero-float-b absolute top-56 right-6 2xl:right-12 z-10 inline-flex items-center gap-2 px-3.5 py-2 rounded-full bg-[#121521]/90 backdrop-blur-md border border-slate-700/80 text-slate-100 text-xs font-bold shadow-xl studio-surface"
-            >
-              <span className="w-6 h-6 rounded-full bg-violet-500/15 border border-violet-500/30 flex items-center justify-center">
-                <Share2 className="w-3.5 h-3.5 text-violet-400" />
-              </span>
-              <span>Share</span>
-            </div>
-          </div>
-
-          <div className="max-w-3xl mx-auto text-center relative z-20">
-            {/* Mobile & Tablet Floating YouTube Pills Row */}
-            <div
-              aria-hidden="true"
-              className="xl:hidden flex flex-wrap items-center justify-center gap-2 mb-6 pointer-events-none select-none"
-            >
-              <span className="hero-float-c inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-gradient-to-r from-red-600 to-rose-600 text-white keep-white text-[11px] font-extrabold shadow-md">
-                <svg viewBox="0 0 24 24" className="w-3.5 h-3.5 fill-current">
-                  <path d="M23.5 6.2a3 3 0 0 0-2.1-2.1C19.5 3.5 12 3.5 12 3.5s-7.5 0-9.4.6A3 3 0 0 0 .5 6.2 31.4 31.4 0 0 0 0 12a31.4 31.4 0 0 0 .5 5.8 3 3 0 0 0 2.1 2.1c1.9.6 9.4.6 9.4.6s7.5 0 9.4-.6a3 3 0 0 0 2.1-2.1A31.4 31.4 0 0 0 24 12a31.4 31.4 0 0 0-.5-5.8ZM9.6 15.6V8.4l6.3 3.6-6.3 3.6Z" />
-                </svg>
-                Subscribe
-              </span>
-              <span
-                style={{ animationDelay: '0.5s' }}
-                className="hero-float-c inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#121521]/90 border border-slate-700/80 text-slate-200 text-[11px] font-bold studio-surface"
-              >
-                <ThumbsUp className="w-3 h-3 text-sky-400" /> Like
-              </span>
-              <span
-                style={{ animationDelay: '1s' }}
-                className="hero-float-c inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#121521]/90 border border-slate-700/80 text-slate-200 text-[11px] font-bold studio-surface"
-              >
-                <MessageSquare className="w-3 h-3 text-amber-400" /> Comment
-              </span>
-              <span
-                style={{ animationDelay: '1.4s' }}
-                className="hero-float-c inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#121521]/90 border border-slate-700/80 text-slate-200 text-[11px] font-bold studio-surface"
-              >
-                <Share2 className="w-3 h-3 text-violet-400" /> Share
-              </span>
-              <span
-                style={{ animationDelay: '1.8s' }}
-                className="hero-float-c inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#121521]/90 border border-slate-700/80 text-slate-200 text-[11px] font-bold studio-surface"
-              >
-                <Eye className="w-3 h-3 text-rose-400" /> Views
-              </span>
-              <span
-                style={{ animationDelay: '2.2s' }}
-                className="hero-float-c inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-emerald-500/15 border border-emerald-500/40 text-emerald-300 text-[11px] font-extrabold"
-              >
-                <BadgeDollarSign className="w-3.5 h-3.5 text-emerald-400" /> Monetized
-              </span>
-            </div>
-
-            <h1 className="text-3xl sm:text-5xl md:text-6xl font-black tracking-tight leading-[1.1] mb-6">
+          <div className="max-w-4xl mx-auto text-center relative z-10">
+            <h1 className="text-3xl sm:text-5xl md:text-6xl font-black tracking-tight leading-[1.09] mb-4 sm:mb-5">
               <span className="block">3 New YouTube Subscribers Every Day.</span>
               <span className="block mt-1.5 sm:mt-2 bg-gradient-to-r from-rose-500 via-amber-400 to-emerald-400 bg-clip-text text-transparent">
                 1,000 in 360 Days.
               </span>
             </h1>
 
-            <p className="text-lg sm:text-xl text-slate-300 font-medium mb-3">
+            <p className="text-base sm:text-xl text-slate-300 font-medium mb-7 sm:mb-8">
               And we’re just getting started…
             </p>
-            <p className="text-base sm:text-lg text-slate-400 max-w-2xl mx-auto leading-relaxed mb-8">
-              <strong className="text-slate-100">Gen V</strong> gives creators the systems and tools to stay consistent, grow against all odds, and land 3 new YouTube subscribers every day for 360 days.
-            </p>
 
-            <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-center gap-3.5 max-w-md sm:max-w-none mx-auto mb-12">
+            <div className="flex flex-wrap items-center justify-center gap-3 sm:gap-4">
               <button
                 onClick={() => {
                   setAuthMode('register');
                   setAuthError(null);
                   setAuthModalOpen(true);
                 }}
-                className="px-7 py-3.5 rounded-xl font-bold text-base bg-gradient-to-r from-rose-600 to-red-500 text-white keep-white shadow-xl shadow-rose-600/30 hover:scale-[1.01] transition flex items-center justify-center gap-2"
+                className="px-7 py-3 sm:py-3.5 rounded-full font-bold text-sm sm:text-base bg-gradient-to-r from-rose-600 to-red-500 text-white keep-white shadow-xl shadow-rose-600/30 hover:scale-[1.02] transition inline-flex items-center gap-2"
               >
-                Create an account <ArrowRight className="w-5 h-5" />
+                Create an account <ArrowRight className="w-4 h-4 sm:w-5 sm:h-5" />
               </button>
               <button
                 onClick={() => {
@@ -355,7 +236,7 @@ export function LandingPage({ overview, onAuthenticated, theme, onToggleTheme }:
                   setAuthError(null);
                   setAuthModalOpen(true);
                 }}
-                className="px-7 py-3.5 rounded-xl font-bold text-base border border-slate-700 bg-slate-900/80 hover:border-rose-500/60 text-slate-100 transition flex items-center justify-center gap-2 studio-surface"
+                className="px-7 py-3 sm:py-3.5 rounded-full font-bold text-sm sm:text-base border border-slate-700 bg-slate-900/80 hover:border-rose-500/60 text-slate-100 transition inline-flex items-center gap-2 studio-surface"
               >
                 <LogIn className="w-4 h-4 text-emerald-400" />
                 Sign in
@@ -363,41 +244,22 @@ export function LandingPage({ overview, onAuthenticated, theme, onToggleTheme }:
             </div>
           </div>
 
-          {/* Hero Visual Showcase — African Creators in Studio */}
-          <div className="max-w-6xl mx-auto mb-12">
-            <div className="relative rounded-2xl sm:rounded-3xl overflow-hidden border border-slate-800/90 bg-[#11131C] shadow-2xl">
-              <img
-                src="/images/hero-african-creators.jpg"
-                alt="African YouTube creators filming an episode together in a modern creator studio"
-                className="w-full h-[250px] sm:h-[380px] lg:h-[460px] object-cover object-center"
-              />
-              <div className="absolute inset-0 bg-gradient-to-t from-[#090A0F] via-[#090A0F]/25 to-transparent" />
-              <div className="absolute bottom-0 inset-x-0 p-4 sm:p-6 flex flex-col sm:flex-row sm:items-end justify-between gap-3">
-                <div>
-                  <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-rose-600/90 text-white keep-white text-[11px] font-bold uppercase tracking-wider mb-2">
-                    Built for African Creators
-                  </span>
-                  <h2 className="text-lg sm:text-2xl font-black text-white keep-white leading-snug">
-                    Real Creators. Real Accountability. 30 Active Pods.
-                  </h2>
-                </div>
-                <div className="flex flex-wrap gap-2">
-                  <div className="px-3.5 py-2 rounded-xl bg-slate-950/85 backdrop-blur-md border border-slate-800 text-xs">
-                    <span className="text-emerald-400 font-black">+3 / day</span>{' '}
-                    <span className="text-slate-300">verified subscribers</span>
-                  </div>
-                  <div className="px-3.5 py-2 rounded-xl bg-slate-950/85 backdrop-blur-md border border-slate-800 text-xs">
-                    <span className="text-amber-400 font-black">₦{monthlyFee.toLocaleString()}</span>{' '}
-                    <span className="text-slate-300">/ month</span>
-                  </div>
-                </div>
-              </div>
-            </div>
+          {/* Flush-Bottom Diverse Creators Group with Translucent Studio Softbox & Light Ray */}
+          <div className="max-w-5xl mx-auto mt-4 sm:mt-2 lg:mt-0 relative z-0">
+            <img
+              src="/images/hero-creators-cutout.webp"
+              alt="Six diverse African YouTube creators across sports, healthcare, fashion, fitness, food, and business niches"
+              className="w-[114%] max-w-none -ml-[7%] sm:w-full sm:max-w-5xl sm:mx-auto block select-none pointer-events-none"
+            />
           </div>
+        </div>
+      </section>
 
-          {/* Live Interactive Role Switcher Strip */}
-          {demoAccounts.length > 0 && (
-            <div className="max-w-6xl mx-auto rounded-2xl border border-slate-800/90 bg-[#11131C]/90 p-5 sm:p-6 shadow-2xl studio-surface">
+      {/* Live Interactive Role Switcher Strip */}
+      {demoAccounts.length > 0 && (
+        <section className="py-10 bg-[#0C0E16]/70 border-b border-slate-900 studio-bg">
+          <div className="max-w-6xl mx-auto px-4 sm:px-6">
+            <div className="rounded-2xl border border-slate-800/90 bg-[#11131C]/90 p-5 sm:p-6 shadow-2xl studio-surface">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-4">
                 <div className="flex items-center gap-2">
                   <DemoBadge />
@@ -441,9 +303,9 @@ export function LandingPage({ overview, onAuthenticated, theme, onToggleTheme }:
                 ))}
               </div>
             </div>
-          )}
-        </div>
-      </section>
+          </div>
+        </section>
+      )}
 
       {/* Section 1: The Creator Reality */}
       <section id="reality" className="py-16 border-t border-slate-900">
