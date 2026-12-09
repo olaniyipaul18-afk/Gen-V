@@ -20,7 +20,7 @@ import {
   AtSign,
   LogIn,
 } from 'lucide-react';
-import { BrandLogo, DemoBadge, RankBadge } from '../components/BrandLogo';
+import { BrandLogo } from '../components/BrandLogo';
 import { HeroLiveReactions } from '../components/HeroLiveReactions';
 import { apiFetch, setStoredToken } from '../lib/api';
 
@@ -41,35 +41,19 @@ export function LandingPage({ overview, onAuthenticated, theme, onToggleTheme }:
   const [resetCode, setResetCode] = useState('');
   const [sandboxResetHint, setSandboxResetHint] = useState<string | null>(null);
   const [authLoading, setAuthLoading] = useState(false);
-  const [demoLoadingEmail, setDemoLoadingEmail] = useState<string | null>(null);
   const [authError, setAuthError] = useState<string | null>(null);
   const [authNotice, setAuthNotice] = useState<string | null>(null);
 
-  // Interactive 360-day calculator state
-  const [calcStartSubs, setCalcStartSubs] = useState(45);
-  const [calcUploadsPerMonth, setCalcUploadsPerMonth] = useState(5);
+  // Interactive growth calculator state
+  // Toggle 1: Subscribers (0-1000) -> Days (3 subs/day) & Monetization % (1000 = 100%)
+  // Toggle 2: Viewers (0-104, step 2) -> Weeks (2 viewers/week)
+  const [calcSubs, setCalcSubs] = useState(150);
+  const [calcViewers, setCalcViewers] = useState(14);
 
   const monthlyFee = Number(overview?.monthlyFeeNgn || 1000);
-  const projectedPeerSubs = 3 * 360; // 1,080 peer subs across 360 days (buffered for 1,000+)
-  const projectedOrganicBonus = Math.round(calcUploadsPerMonth * 12 * 3.5);
-  const projectedTotal = calcStartSubs + 1000 + projectedOrganicBonus;
-
-  async function handleDemoSwitch(demoEmail: string) {
-    setDemoLoadingEmail(demoEmail);
-    setAuthError(null);
-    try {
-      const res = await apiFetch('/auth/demo-login', {
-        method: 'POST',
-        body: JSON.stringify({ email: demoEmail }),
-      });
-      setStoredToken(res.token);
-      onAuthenticated(res.user);
-    } catch (err: any) {
-      setAuthError(err.message);
-    } finally {
-      setDemoLoadingEmail(null);
-    }
-  }
+  const calcDays = Math.ceil(calcSubs / 3);
+  const calcWeeks = Math.round(calcViewers / 2);
+  const monetizationPct = Number(((calcSubs / 1000) * 100).toFixed(1));
 
   async function handleAuthSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -150,8 +134,6 @@ export function LandingPage({ overview, onAuthenticated, theme, onToggleTheme }:
       setAuthError(err.message);
     }
   }
-
-  const demoAccounts = overview?.demoAccounts || [];
 
   return (
     <div className="min-h-screen studio-bg bg-[#090A0F] text-slate-100">
@@ -254,181 +236,22 @@ export function LandingPage({ overview, onAuthenticated, theme, onToggleTheme }:
         </div>
       </section>
 
-      {/* Live Interactive Role Switcher Strip */}
-      {demoAccounts.length > 0 && (
-        <section className="py-10 bg-[#0C0E16]/70 border-b border-slate-900 studio-bg">
-          <div className="max-w-6xl mx-auto px-4 sm:px-6">
-            <div className="rounded-2xl border border-slate-800/90 bg-[#11131C]/90 p-5 sm:p-6 shadow-2xl studio-surface">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-4">
-                <div className="flex items-center gap-2">
-                  <DemoBadge />
-                  <span className="text-sm font-bold text-slate-200">
-                    Instant Interactive Workspace Preview — Test Any Role Live
-                  </span>
-                </div>
-                <span className="text-xs text-slate-400">
-                  Real PostgreSQL database · Live Reciprocity Ledger · Role-scoped permissions
-                </span>
-              </div>
-
-              {authError && !authModalOpen && (
-                <div className="mb-4 p-3 rounded-lg bg-rose-500/15 border border-rose-500/40 text-rose-300 text-sm">
-                  {authError}
-                </div>
-              )}
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
-                {demoAccounts.map((acc: any) => (
-                  <button
-                    key={acc.email}
-                    onClick={() => handleDemoSwitch(acc.email)}
-                    disabled={Boolean(demoLoadingEmail)}
-                    className="text-left p-3.5 rounded-xl border border-slate-800 hover:border-rose-500/60 bg-slate-950/70 hover:bg-slate-900/90 transition group flex flex-col justify-between studio-surface-muted"
-                  >
-                    <div>
-                      <div className="flex items-center justify-between gap-1 mb-1">
-                        <span className="text-xs font-extrabold uppercase tracking-wider text-rose-400 group-hover:text-rose-300">
-                          {acc.label}
-                        </span>
-                        <ArrowRight className="w-3.5 h-3.5 text-slate-500 group-hover:text-rose-400 group-hover:translate-x-0.5 transition" />
-                      </div>
-                      <div className="font-bold text-sm text-slate-100 truncate">{acc.name}</div>
-                      <div className="text-[11px] font-medium text-emerald-400 mt-0.5">{acc.roleBadge}</div>
-                    </div>
-                    <div className="text-[11px] text-slate-400 mt-2 pt-2 border-t border-slate-800/70 line-clamp-2">
-                      {demoLoadingEmail === acc.email ? 'Signing in…' : acc.highlight}
-                    </div>
-                  </button>
-                ))}
-              </div>
-            </div>
-          </div>
-        </section>
-      )}
-
-      {/* Section 1: The Creator Reality */}
+      {/* Dear Content Creator — Interactive Growth Trajectory Section */}
       <section id="reality" className="py-16 border-t border-slate-900">
-        <div className="max-w-6xl mx-auto px-4 sm:px-6 grid lg:grid-cols-12 gap-8 items-start">
-          <div className="lg:col-span-6 space-y-4">
-            <div className="text-xs font-bold uppercase tracking-widest text-amber-400">
-              The Creator Reality
-            </div>
-            <h2 className="text-3xl sm:text-4xl font-black tracking-tight">
-              Talent isn’t why most creators quit before 1,000 subscribers. Isolation is.
-            </h2>
-
-            <div className="rounded-2xl overflow-hidden border border-slate-800 bg-[#11131C] shadow-lg">
-              <img
-                src="/images/reality-creator-editing.jpg"
-                alt="African female YouTube creator editing her video timeline in a studio"
-                className="w-full h-52 sm:h-64 object-cover object-center"
-                loading="lazy"
-              />
-            </div>
-
-            <div className="p-5 rounded-2xl border border-slate-800 bg-[#11131C] space-y-3 text-slate-300 text-sm leading-relaxed studio-surface">
-              <p>
-                You spend <strong>4 days</strong> brainstorming the concept. <strong>4 hours</strong> shooting it under pressure.{' '}
-                <strong className="text-amber-400">₦40,000 on fuel</strong> just to keep the lights on — let’s not even count what you paid the camera guy. Then another <strong>4 hours</strong> editing it down into a tight 4-minute clip.
-              </p>
-              <p className="text-base font-bold text-rose-400">
-                You hit publish. And what do you get? 40 views and 4 subscribers.
-              </p>
-              <p className="text-slate-400">
-                Without accountability, peers, or a proven operating system, solo burnout is almost inevitable. <strong className="text-slate-200">GEN V</strong> turns YouTube growth from a lonely gamble into a structured, collective 360-day achievement.
-              </p>
-            </div>
-            <div className="p-4 rounded-xl bg-emerald-500/10 border border-emerald-500/25 text-xs text-emerald-300 leading-relaxed">
-              <strong>Let’s be clear:</strong> GEN V is not a get-rich-quick scheme, a bot trap, or an overnight viral gimmick. Every daily subscription is paired with niche-aware peer discovery, watch-and-comment engagement, and a 4+ video/month publishing standard.
-            </div>
-          </div>
-
-          {/* Interactive 360-Day Compounding Simulator */}
-          <div className="lg:col-span-6 rounded-2xl border border-slate-800 bg-[#11131C] p-6 shadow-xl lg:sticky lg:top-24 studio-surface">
-            <div className="flex items-center justify-between mb-4">
-              <div>
-                <div className="text-xs font-bold uppercase tracking-wider text-emerald-400">
-                  Math-Backed Roadmap
-                </div>
-                <h3 className="text-xl font-bold">Your 360-Day GEN V Trajectory</h3>
-              </div>
-              <RankBadge rank="Icon" size="md" />
-            </div>
-
-            <div className="space-y-5">
-              <div>
-                <div className="flex justify-between text-xs font-semibold mb-1.5">
-                  <span className="text-slate-400">Your Current Subscribers Today</span>
-                  <span className="text-slate-100 font-bold">{calcStartSubs} subs</span>
-                </div>
-                <input
-                  type="range"
-                  min={0}
-                  max={500}
-                  step={5}
-                  value={calcStartSubs}
-                  onChange={(e) => setCalcStartSubs(Number(e.target.value))}
-                  className="w-full accent-rose-500"
-                />
-              </div>
-
-              <div>
-                <div className="flex justify-between text-xs font-semibold mb-1.5">
-                  <span className="text-slate-400">Monthly Original Videos Published (Min 4)</span>
-                  <span className="text-slate-100 font-bold">{calcUploadsPerMonth} videos / mo</span>
-                </div>
-                <input
-                  type="range"
-                  min={4}
-                  max={16}
-                  step={1}
-                  value={calcUploadsPerMonth}
-                  onChange={(e) => setCalcUploadsPerMonth(Number(e.target.value))}
-                  className="w-full accent-emerald-500"
-                />
-              </div>
-
-              <div className="grid grid-cols-3 gap-2.5 sm:gap-3 pt-2">
-                <div className="p-3 sm:p-3.5 rounded-xl bg-slate-950/80 border border-slate-800 studio-surface-muted">
-                  <div className="text-[11px] text-slate-400">Daily Benchmark</div>
-                  <div className="text-lg sm:text-xl font-black text-rose-400">+3 / day</div>
-                  <div className="text-[10px] text-slate-500">{projectedPeerSubs} annual capacity</div>
-                </div>
-                <div className="p-3 sm:p-3.5 rounded-xl bg-slate-950/80 border border-slate-800 studio-surface-muted">
-                  <div className="text-[11px] text-slate-400">12-Mo Uploads</div>
-                  <div className="text-lg sm:text-xl font-black text-amber-400">{calcUploadsPerMonth * 12} vids</div>
-                  <div className="text-[10px] text-slate-500">+{projectedOrganicBonus} organic est.</div>
-                </div>
-                <div className="p-3 sm:p-3.5 rounded-xl bg-emerald-500/10 border border-emerald-500/30">
-                  <div className="text-[11px] text-emerald-300">Day 360 Target</div>
-                  <div className="text-lg sm:text-xl font-black text-emerald-400">{projectedTotal.toLocaleString()}+</div>
-                  <div className="text-[10px] text-emerald-300/80">YPP Monetization Ready</div>
-                </div>
-              </div>
-
-              <div className="pt-2">
-                <div className="text-xs text-slate-400 mb-2 font-medium">
-                  GEN V Rank Progression Milestones:
-                </div>
-                <div className="flex flex-wrap gap-2">
-                  {[
-                    { sub: 100, r: 'Spark' },
-                    { sub: 250, r: 'Riser' },
-                    { sub: 500, r: 'Builder' },
-                    { sub: 750, r: 'Trailblazer' },
-                    { sub: 1000, r: 'Icon' },
-                  ].map((m) => (
-                    <div
-                      key={m.sub}
-                      className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-950/70 border border-slate-800 text-xs studio-surface-muted"
-                    >
-                      <span className="font-bold text-slate-300">{m.sub}:</span>
-                      <RankBadge rank={m.r} />
-                    </div>
-                  ))}
-                </div>
-              </div>
-
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 grid lg:grid-cols-12 gap-6 items-stretch">
+          {/* Left Portrait Card: Nigerian Creator Recording at Ring Light + Bottom CTA */}
+          <div className="lg:col-span-4 xl:col-span-3 relative rounded-2xl overflow-hidden border border-slate-800 bg-[#11131C] shadow-xl min-h-[440px] sm:min-h-[500px] lg:min-h-full flex flex-col justify-end studio-surface">
+            <img
+              src="/images/nigerian-creator-ringlight.jpg"
+              alt="Nigerian female YouTube content creator sitting in front of a ring light recording"
+              className="absolute inset-0 w-full h-full object-cover object-[50%_38%]"
+              loading="lazy"
+            />
+            <div
+              aria-hidden="true"
+              className="absolute inset-x-0 bottom-0 h-32 bg-gradient-to-t from-black/85 via-black/35 to-transparent pointer-events-none"
+            />
+            <div className="relative z-10 p-4 sm:p-5">
               <button
                 onClick={() => {
                   setAuthMode('register');
@@ -439,6 +262,102 @@ export function LandingPage({ overview, onAuthenticated, theme, onToggleTheme }:
               >
                 Create an account <ArrowRight className="w-4 h-4" />
               </button>
+            </div>
+          </div>
+
+          {/* Right Interactive Growth Studio Card */}
+          <div className="lg:col-span-8 xl:col-span-9 rounded-2xl border border-slate-800 bg-[#11131C] p-6 sm:p-8 shadow-xl flex flex-col justify-between gap-6 studio-surface">
+            <div>
+              <div className="text-lg sm:text-xl md:text-2xl font-extrabold tracking-tight bg-gradient-to-r from-rose-500 via-amber-400 to-emerald-400 bg-clip-text text-transparent inline-block">
+                Dear Content Creator,
+              </div>
+              <h2 className="text-3xl sm:text-4xl md:text-5xl font-black tracking-tight text-slate-100 mt-1">
+                This is how you grow...
+              </h2>
+            </div>
+
+            <div className="space-y-5">
+              {/* Toggle 1: Subscriber (0 - 1000) */}
+              <div>
+                <div className="flex justify-between items-center gap-3 text-xs sm:text-sm font-semibold mb-2">
+                  <span className="text-slate-400">Drag to see what the next 365 Days look like</span>
+                  <span className="text-slate-100 font-bold whitespace-nowrap">
+                    {calcSubs.toLocaleString()} Subs
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={0}
+                  max={1000}
+                  step={1}
+                  value={calcSubs}
+                  onChange={(e) => setCalcSubs(Number(e.target.value))}
+                  className="w-full accent-rose-500 cursor-pointer"
+                />
+              </div>
+
+              {/* Toggle 2: Viewers (0 - 104, step 2) */}
+              <div>
+                <div className="flex justify-between items-center gap-3 text-xs sm:text-sm font-semibold mb-2">
+                  <span className="text-slate-400">Drag to see what the next 365 Days look like</span>
+                  <span className="text-slate-100 font-bold whitespace-nowrap">
+                    {calcViewers} Viewers
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={0}
+                  max={104}
+                  step={2}
+                  value={calcViewers}
+                  onChange={(e) => setCalcViewers(Number(e.target.value))}
+                  className="w-full accent-emerald-500 cursor-pointer"
+                />
+              </div>
+            </div>
+
+            {/* Three Metric Boxes: Calendar - Days | Calendar - Weeks | YouTube - Monetization Subscriber Count */}
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5 sm:gap-4">
+              <div className="p-4 sm:p-5 rounded-xl bg-slate-950/80 border border-slate-800 flex flex-col items-center justify-center text-center studio-surface-muted">
+                <Calendar className="w-6 h-6 text-rose-400 mb-2" />
+                <div className="text-2xl sm:text-3xl font-black text-rose-400">{calcDays}</div>
+                <div className="text-sm font-bold text-slate-100 mt-1">Days</div>
+                <div className="text-[11px] text-slate-400 mt-0.5">3 subscribers / day</div>
+              </div>
+
+              <div className="p-4 sm:p-5 rounded-xl bg-slate-950/80 border border-slate-800 flex flex-col items-center justify-center text-center studio-surface-muted">
+                <Calendar className="w-6 h-6 text-amber-400 mb-2" />
+                <div className="text-2xl sm:text-3xl font-black text-amber-400">{calcWeeks}</div>
+                <div className="text-sm font-bold text-slate-100 mt-1">Weeks</div>
+                <div className="text-[11px] text-slate-400 mt-0.5">2 viewers / week</div>
+              </div>
+
+              <div className="p-4 sm:p-5 rounded-xl bg-emerald-500/10 border border-emerald-500/30 flex flex-col items-center justify-center text-center">
+                <svg
+                  viewBox="0 0 28 20"
+                  aria-hidden="true"
+                  className="w-7 h-5 mb-2 shrink-0"
+                >
+                  <rect width="28" height="20" rx="5" fill="#EF4444" />
+                  <path d="M11.2 5.7L18.8 10L11.2 14.3V5.7Z" fill="#FFFFFF" />
+                </svg>
+                <div className="text-2xl sm:text-3xl font-black text-emerald-400">
+                  {monetizationPct}%
+                </div>
+                <div className="text-xs sm:text-sm font-bold text-emerald-300 mt-1 leading-snug">
+                  Monetization Subscriber Count
+                </div>
+                <div className="text-[11px] text-emerald-300/80 mt-0.5">
+                  {calcSubs >= 1000
+                    ? '1,000 / 1,000 · Monetized!'
+                    : `${(1000 - calcSubs).toLocaleString()} subs away from 1,000`}
+                </div>
+              </div>
+            </div>
+
+            {/* Bottom GEN V Description Box */}
+            <div className="p-4 sm:p-5 rounded-xl bg-slate-950/80 border border-slate-800 text-slate-300 text-sm sm:text-base leading-relaxed studio-surface-muted">
+              Gen V gives creators the systems and tools to stay consistent, grow against all odds, and land 3 new YouTube subscribers every day for 360 days.
             </div>
           </div>
         </div>
