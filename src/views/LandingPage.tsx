@@ -237,13 +237,13 @@ export function LandingPage({ overview, onAuthenticated, theme, onToggleTheme }:
       </section>
 
       {/* Dear Content Creator — Interactive Growth Trajectory Section */}
-      <section id="reality" className="py-16 border-t border-slate-900">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 grid lg:grid-cols-12 gap-6 items-stretch">
-          {/* Left Portrait Card: Nigerian Creator Recording at Ring Light + Bottom CTA */}
-          <div className="lg:col-span-4 xl:col-span-3 relative rounded-2xl overflow-hidden border border-slate-800 bg-[#11131C] shadow-xl min-h-[440px] sm:min-h-[500px] lg:min-h-full flex flex-col justify-end studio-surface">
+      <section id="reality" className="py-12 lg:py-16 border-t border-slate-900">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 grid lg:grid-cols-12 gap-5 lg:gap-6 items-stretch">
+          {/* Portrait Card: Left on Desktop (lg:order-1), Below Toggles Panel on Mobile (order-2) */}
+          <div className="order-2 lg:order-1 lg:col-span-4 xl:col-span-3 relative rounded-2xl overflow-hidden border border-slate-800 bg-[#11131C] shadow-xl min-h-[430px] sm:min-h-[490px] lg:min-h-full flex flex-col justify-end studio-surface">
             <img
-              src="/images/nigerian-creator-ringlight.jpg"
-              alt="Nigerian female YouTube content creator sitting in front of a ring light recording"
+              src="/images/nigerian-creator-ringlight.jpg?v=2"
+              alt="Nigerian female YouTube content creator sitting behind a ring light recording"
               className="absolute inset-0 w-full h-full object-cover object-[50%_38%]"
               loading="lazy"
             />
@@ -265,21 +265,21 @@ export function LandingPage({ overview, onAuthenticated, theme, onToggleTheme }:
             </div>
           </div>
 
-          {/* Right Interactive Growth Studio Card */}
-          <div className="lg:col-span-8 xl:col-span-9 rounded-2xl border border-slate-800 bg-[#11131C] p-6 sm:p-8 shadow-xl flex flex-col justify-between gap-6 studio-surface">
+          {/* Interactive Growth Studio Card: Compact Horizontal Layout on Mobile (order-1), Locked Right Panel on Desktop (lg:order-2) */}
+          <div className="order-1 lg:order-2 lg:col-span-8 xl:col-span-9 rounded-2xl border border-slate-800 bg-[#11131C] p-4 sm:p-6 lg:p-8 shadow-xl flex flex-col justify-between gap-3.5 sm:gap-5 lg:gap-6 studio-surface">
             <div>
-              <div className="text-lg sm:text-xl md:text-2xl font-extrabold tracking-tight bg-gradient-to-r from-rose-500 via-amber-400 to-emerald-400 bg-clip-text text-transparent inline-block">
+              <div className="text-sm sm:text-xl lg:text-2xl font-extrabold tracking-tight bg-gradient-to-r from-rose-500 via-amber-400 to-emerald-400 bg-clip-text text-transparent inline-block">
                 Dear Content Creator,
               </div>
-              <h2 className="text-3xl sm:text-4xl md:text-5xl font-black tracking-tight text-slate-100 mt-1">
+              <h2 className="text-2xl sm:text-4xl lg:text-5xl font-black tracking-tight text-slate-100 mt-0.5 lg:mt-1">
                 This is how you grow...
               </h2>
             </div>
 
-            <div className="space-y-5">
+            <div className="space-y-3 sm:space-y-4 lg:space-y-5">
               {/* Toggle 1: Subscriber (0 - 1000) */}
               <div>
-                <div className="flex justify-between items-center gap-3 text-xs sm:text-sm font-semibold mb-2">
+                <div className="flex justify-between items-center gap-2 lg:gap-3 text-[11px] sm:text-xs lg:text-sm font-semibold mb-1 lg:mb-2">
                   <span className="text-slate-400">Drag to see what the next 365 Days look like</span>
                   <span className="text-slate-100 font-bold whitespace-nowrap">
                     {calcSubs.toLocaleString()} Subs
@@ -298,7 +298,7 @@ export function LandingPage({ overview, onAuthenticated, theme, onToggleTheme }:
 
               {/* Toggle 2: Viewers (0 - 104, step 2) */}
               <div>
-                <div className="flex justify-between items-center gap-3 text-xs sm:text-sm font-semibold mb-2">
+                <div className="flex justify-between items-center gap-2 lg:gap-3 text-[11px] sm:text-xs lg:text-sm font-semibold mb-1 lg:mb-2">
                   <span className="text-slate-400">Drag to see what the next 365 Days look like</span>
                   <span className="text-slate-100 font-bold whitespace-nowrap">
                     {calcViewers} Viewers
@@ -316,38 +316,50 @@ export function LandingPage({ overview, onAuthenticated, theme, onToggleTheme }:
               </div>
             </div>
 
-            {/* Three Metric Boxes: Calendar - Days | Calendar - Weeks | YouTube - Monetization Subscriber Count */}
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5 sm:gap-4">
-              <div className="p-4 sm:p-5 rounded-xl bg-slate-950/80 border border-slate-800 flex flex-col items-center justify-center text-center studio-surface-muted">
-                <Calendar className="w-6 h-6 text-rose-400 mb-2" />
-                <div className="text-2xl sm:text-3xl font-black text-rose-400">{calcDays}</div>
-                <div className="text-sm font-bold text-slate-100 mt-1">Days</div>
-                <div className="text-[11px] text-slate-400 mt-0.5">3 subscribers / day</div>
+            {/* Three Metric Boxes: Kept Side-by-Side (grid-cols-3) on Mobile & Desktop */}
+            <div className="grid grid-cols-3 gap-2 sm:gap-3.5 lg:gap-4">
+              <div className="px-2 py-2.5 sm:p-4 lg:p-5 rounded-xl bg-slate-950/80 border border-slate-800 flex flex-col items-center justify-center text-center studio-surface-muted">
+                <Calendar className="w-4 h-4 sm:w-5 sm:h-5 lg:w-6 lg:h-6 text-rose-400 mb-1 lg:mb-2" />
+                <div className="text-lg sm:text-2xl lg:text-3xl font-black text-rose-400 leading-tight">
+                  {calcDays}
+                </div>
+                <div className="text-[11px] sm:text-xs lg:text-sm font-bold text-slate-100 mt-0.5 lg:mt-1">
+                  Days
+                </div>
+                <div className="text-[9px] sm:text-[10px] lg:text-[11px] text-slate-400 mt-0.5 leading-tight">
+                  3 subscribers / day
+                </div>
               </div>
 
-              <div className="p-4 sm:p-5 rounded-xl bg-slate-950/80 border border-slate-800 flex flex-col items-center justify-center text-center studio-surface-muted">
-                <Calendar className="w-6 h-6 text-amber-400 mb-2" />
-                <div className="text-2xl sm:text-3xl font-black text-amber-400">{calcWeeks}</div>
-                <div className="text-sm font-bold text-slate-100 mt-1">Weeks</div>
-                <div className="text-[11px] text-slate-400 mt-0.5">2 viewers / week</div>
+              <div className="px-2 py-2.5 sm:p-4 lg:p-5 rounded-xl bg-slate-950/80 border border-slate-800 flex flex-col items-center justify-center text-center studio-surface-muted">
+                <Calendar className="w-4 h-4 sm:w-5 sm:h-5 lg:w-6 lg:h-6 text-amber-400 mb-1 lg:mb-2" />
+                <div className="text-lg sm:text-2xl lg:text-3xl font-black text-amber-400 leading-tight">
+                  {calcWeeks}
+                </div>
+                <div className="text-[11px] sm:text-xs lg:text-sm font-bold text-slate-100 mt-0.5 lg:mt-1">
+                  Weeks
+                </div>
+                <div className="text-[9px] sm:text-[10px] lg:text-[11px] text-slate-400 mt-0.5 leading-tight">
+                  2 viewers / week
+                </div>
               </div>
 
-              <div className="p-4 sm:p-5 rounded-xl bg-emerald-500/10 border border-emerald-500/30 flex flex-col items-center justify-center text-center">
+              <div className="px-2 py-2.5 sm:p-4 lg:p-5 rounded-xl bg-emerald-500/10 border border-emerald-500/30 flex flex-col items-center justify-center text-center">
                 <svg
                   viewBox="0 0 28 20"
                   aria-hidden="true"
-                  className="w-7 h-5 mb-2 shrink-0"
+                  className="w-5 h-3.5 sm:w-6 sm:h-4 lg:w-7 lg:h-5 mb-1 lg:mb-2 shrink-0"
                 >
                   <rect width="28" height="20" rx="5" fill="#EF4444" />
                   <path d="M11.2 5.7L18.8 10L11.2 14.3V5.7Z" fill="#FFFFFF" />
                 </svg>
-                <div className="text-2xl sm:text-3xl font-black text-emerald-400">
+                <div className="text-lg sm:text-2xl lg:text-3xl font-black text-emerald-400 leading-tight">
                   {monetizationPct}%
                 </div>
-                <div className="text-xs sm:text-sm font-bold text-emerald-300 mt-1 leading-snug">
+                <div className="text-[10px] sm:text-xs lg:text-sm font-bold text-emerald-300 mt-0.5 lg:mt-1 leading-tight lg:leading-snug">
                   Monetization Subscriber Count
                 </div>
-                <div className="text-[11px] text-emerald-300/80 mt-0.5">
+                <div className="text-[9px] sm:text-[10px] lg:text-[11px] text-emerald-300/80 mt-0.5 leading-tight">
                   {calcSubs >= 1000
                     ? '1,000 / 1,000 · Monetized!'
                     : `${(1000 - calcSubs).toLocaleString()} subs away from 1,000`}
@@ -356,7 +368,7 @@ export function LandingPage({ overview, onAuthenticated, theme, onToggleTheme }:
             </div>
 
             {/* Bottom GEN V Description Box */}
-            <div className="p-4 sm:p-5 rounded-xl bg-slate-950/80 border border-slate-800 text-slate-300 text-sm sm:text-base leading-relaxed studio-surface-muted">
+            <div className="p-3 sm:p-4 lg:p-5 rounded-xl bg-slate-950/80 border border-slate-800 text-slate-300 text-xs sm:text-sm lg:text-base leading-snug lg:leading-relaxed studio-surface-muted">
               Gen V gives creators the systems and tools to stay consistent, grow against all odds, and land 3 new YouTube subscribers every day for 360 days.
             </div>
           </div>
