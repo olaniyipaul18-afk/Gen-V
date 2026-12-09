@@ -139,17 +139,21 @@
     transform: translate3d(0px, 0%, 0);
     opacity: 0.92;
   }
-  20% {
-    transform: translate3d(var(--sway-a, 5px), -22%, 0);
+  16% {
+    transform: translate3d(var(--sway-a, 6px), -18%, 0);
     opacity: 1;
   }
-  54% {
-    transform: translate3d(var(--sway-b, -6px), -58%, 0);
+  44% {
+    transform: translate3d(var(--sway-b, -7px), -46%, 0);
     opacity: 0.96;
   }
-  82% {
-    transform: translate3d(var(--sway-a, 4px), -85%, 0);
-    opacity: 0.42;
+  74% {
+    transform: translate3d(var(--sway-a, 5px), -76%, 0);
+    opacity: 0.82;
+  }
+  90% {
+    transform: translate3d(calc(var(--sway-b, -6px) * 0.5), -92%, 0);
+    opacity: 0.35;
   }
   100% {
     transform: translate3d(0px, -100%, 0);
