@@ -3,7 +3,10 @@ import {
   ArrowRight,
   Users,
   TrendingUp,
-  ShieldCheck,
+  Clock,
+  Globe,
+  Camera,
+  Trophy,
   Award,
   GraduationCap,
   Calendar,
@@ -16,7 +19,6 @@ import {
   UserPlus,
   Handshake,
   MessageSquare,
-  Zap,
   AtSign,
   LogIn,
 } from 'lucide-react';
@@ -375,55 +377,79 @@ export function LandingPage({ overview, onAuthenticated, theme, onToggleTheme }:
         </div>
       </section>
 
-      {/* Section 2: The GEN V Growth Operating System */}
-      <section id="system" className="py-16 border-t border-slate-900 bg-[#0C0E16] studio-bg">
+      {/* Benefits Section: With ₦1,000, you can get... */}
+      <section id="system" className="py-14 lg:py-16 border-t border-slate-900 bg-[#0C0E16] studio-bg">
         <div className="max-w-7xl mx-auto px-4 sm:px-6">
-          <div className="text-center max-w-3xl mx-auto mb-12">
-            <div className="text-xs font-bold uppercase tracking-widest text-rose-400 mb-2">
-              CREATE · CONNECT · CONTRIBUTE · IMPROVE · PUBLISH · MEASURE · GROW
-            </div>
-            <h2 className="text-3xl sm:text-4xl font-black tracking-tight mb-3">
-              The GEN V Growth Operating System
+          <div className="text-center max-w-4xl mx-auto mb-10 lg:mb-12">
+            <h2 className="text-3xl sm:text-5xl lg:text-6xl font-black tracking-tight bg-gradient-to-r from-rose-500 via-amber-400 to-emerald-400 bg-clip-text text-transparent inline-block pb-1">
+              With ₦1,000, you can get...
             </h2>
-            <p className="text-slate-400 text-sm sm:text-base">
-              Engineered around accountability, fair reciprocity, and measurable daily execution.
-            </p>
           </div>
 
-          <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-5">
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-5">
             {[
               {
-                icon: Zap,
+                icon: Clock,
                 color: 'text-rose-400',
-                title: '3 Daily Peer Assignments',
-                desc: 'Niche-matched & fair-rotation engine assigns 3 active creators every 24h with a 30-day cooldown and 11:59 PM local deadline.',
+                title: 'Engagement',
+                desc: '25Mins+ Watchtime on your Videos Weekly',
               },
               {
-                icon: ShieldCheck,
+                icon: TrendingUp,
                 color: 'text-emerald-400',
-                title: 'Reciprocity Credit Ledger',
-                desc: 'Every verified outbound action earns +1 credit; inbound slots spend -1 credit. Contribution always precedes reward.',
+                title: 'Growth',
+                desc: '3 Subs Daily/1k Subs in a Year',
               },
               {
                 icon: Users,
                 color: 'text-cyan-400',
-                title: '40-Creator Niche Pods',
-                desc: '30 coordinated Pods led by dedicated Pod Leaders with weekly accountability, quarterly audits, and WhatsApp sync.',
+                title: 'Inner Circle',
+                desc: 'Connect with 40 Creators in a Pod',
               },
               {
-                icon: TrendingUp,
+                icon: Globe,
                 color: 'text-amber-400',
-                title: 'Consistency Leaderboards',
-                desc: 'Ranked by streaks, completion rate, and publishing discipline — so brand-new channels compete on equal footing.',
+                title: 'Community',
+                desc: 'Connect with 1000+ Creators in a tribe',
+              },
+              {
+                icon: Camera,
+                color: 'text-violet-400',
+                title: 'Production',
+                desc: 'Access to production tools and gadgets',
+              },
+              {
+                icon: GraduationCap,
+                color: 'text-sky-400',
+                title: 'Training',
+                desc: 'Access to exclusive trainings for creators',
+              },
+              {
+                icon: Trophy,
+                color: 'text-orange-400',
+                title: 'Contests',
+                desc: 'Competitions, Games and Activities for Creators',
+              },
+              {
+                icon: Handshake,
+                color: 'text-pink-400',
+                title: 'Networking',
+                desc: 'Hangouts/Meet ups for Creators',
               },
             ].map((item, idx) => (
               <div
                 key={idx}
-                className="p-5 rounded-2xl border border-slate-800 bg-[#11131C] hover:border-slate-700 transition studio-surface"
+                className="p-4 sm:p-6 rounded-2xl border border-slate-800 bg-[#11131C] hover:border-slate-700 transition studio-surface"
               >
-                <item.icon className={`w-7 h-7 ${item.color} mb-3`} />
-                <h3 className="font-bold text-base mb-1.5">{item.title}</h3>
-                <p className="text-xs text-slate-400 leading-relaxed">{item.desc}</p>
+                <div className="w-10 h-10 sm:w-11 sm:h-11 rounded-xl bg-slate-950/80 border border-slate-800 flex items-center justify-center mb-3 sm:mb-4 studio-surface-muted">
+                  <item.icon className={`w-5 h-5 sm:w-6 sm:h-6 ${item.color}`} />
+                </div>
+                <h3 className="font-extrabold text-sm sm:text-lg text-slate-100 mb-1 sm:mb-1.5">
+                  {item.title}
+                </h3>
+                <p className="text-xs sm:text-sm text-slate-400 leading-snug sm:leading-relaxed">
+                  {item.desc}
+                </p>
               </div>
             ))}
           </div>
