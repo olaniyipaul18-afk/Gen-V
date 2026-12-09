@@ -199,23 +199,18 @@ export function LandingPage({ overview, onAuthenticated, theme, onToggleTheme }:
         </div>
       </header>
 
-      {/* Hero Section (Sociro-inspired layout with larger 5-creator group & translucent studio softbox/ray) */}
-      <section className="relative overflow-hidden pt-9 sm:pt-14 pb-0 border-b border-slate-900">
-        <div className="absolute inset-0 pointer-events-none opacity-35">
-          <div className="absolute -top-24 left-1/2 -translate-x-1/2 w-[760px] h-[360px] bg-rose-600/20 blur-[140px] rounded-full" />
-          <div className="absolute top-44 right-12 w-[360px] h-[260px] bg-emerald-500/12 blur-[130px] rounded-full" />
-        </div>
-
+      {/* Hero Section (Exact 5-creator studio image on pure pitch-black studio stage) */}
+      <section className="relative overflow-hidden bg-black pt-9 sm:pt-14 pb-0 border-b border-slate-900">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 relative">
           <div className="max-w-4xl mx-auto text-center relative z-20">
             <h1 className="text-3xl sm:text-5xl md:text-6xl font-black tracking-tight leading-[1.09] mb-3.5 sm:mb-4">
-              <span className="block">3 New YouTube Subscribers Every Day.</span>
+              <span className="block text-white keep-white">3 New YouTube Subscribers Every Day.</span>
               <span className="block mt-1.5 sm:mt-2 bg-gradient-to-r from-rose-500 via-amber-400 to-emerald-400 bg-clip-text text-transparent">
                 1,000 in 360 Days.
               </span>
             </h1>
 
-            <p className="text-base sm:text-xl text-slate-300 font-medium mb-5 sm:mb-6">
+            <p className="text-base sm:text-xl text-white/80 keep-white font-medium mb-5 sm:mb-6">
               And we’re just getting started…
             </p>
 
@@ -236,7 +231,7 @@ export function LandingPage({ overview, onAuthenticated, theme, onToggleTheme }:
                   setAuthError(null);
                   setAuthModalOpen(true);
                 }}
-                className="px-7 py-3 sm:py-3.5 rounded-full font-bold text-sm sm:text-base border border-slate-700 bg-slate-900/80 hover:border-rose-500/60 text-slate-100 transition inline-flex items-center gap-2 studio-surface"
+                className="px-7 py-3 sm:py-3.5 rounded-full font-bold text-sm sm:text-base border border-slate-700 bg-[#0F111A] hover:border-rose-500/60 text-white keep-white transition inline-flex items-center gap-2"
               >
                 <LogIn className="w-4 h-4 text-emerald-400" />
                 Sign in
@@ -244,10 +239,10 @@ export function LandingPage({ overview, onAuthenticated, theme, onToggleTheme }:
             </div>
           </div>
 
-          {/* Flush-Bottom Compact 5-Creator Group with Translucent Studio Softbox & Light Ray */}
-          <div className="max-w-[76rem] mx-auto -mt-6 sm:-mt-12 md:-mt-16 lg:-mt-24 xl:-mt-28 relative z-10 pointer-events-none">
+          {/* Exact Untouched 5-Creator Studio Image */}
+          <div className="max-w-[76rem] mx-auto -mt-6 sm:-mt-12 md:-mt-16 lg:-mt-20 xl:-mt-24 relative z-10 pointer-events-none">
             <img
-              src="/images/hero-creators-cutout.webp?v=5d"
+              src="/images/hero-creators-exact.webp"
               alt="Five diverse African YouTube creators across sports, healthcare, lifestyle, culinary, and business niches"
               className="w-[126%] max-w-none -ml-[13%] sm:w-[108%] sm:-ml-[4%] md:w-full md:mx-auto block select-none"
             />
