@@ -381,8 +381,12 @@ export function LandingPage({ overview, onAuthenticated, theme, onToggleTheme }:
       <section id="system" className="py-14 lg:py-16 border-t border-slate-900 bg-[#0C0E16] studio-bg">
         <div className="max-w-7xl mx-auto px-4 sm:px-6">
           <div className="text-center max-w-4xl mx-auto mb-10 lg:mb-12">
-            <h2 className="text-3xl sm:text-5xl lg:text-6xl font-black tracking-tight bg-gradient-to-r from-rose-500 via-amber-400 to-emerald-400 bg-clip-text text-transparent inline-block pb-1">
-              With ₦1,000, you can get...
+            <h2 className="text-3xl sm:text-5xl lg:text-6xl font-black tracking-tight text-slate-100 pb-1">
+              With ₦
+              <span className="bg-gradient-to-r from-rose-500 via-amber-400 to-emerald-400 bg-clip-text text-transparent">
+                1,000
+              </span>{' '}
+              per month, you get...
             </h2>
           </div>
 
