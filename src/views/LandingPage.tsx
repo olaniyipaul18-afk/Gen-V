@@ -9,7 +9,6 @@ import {
   Trophy,
   GraduationCap,
   Calendar,
-  CheckCircle2,
   Sun,
   Moon,
   Lock,
@@ -19,7 +18,7 @@ import {
   AtSign,
   LogIn,
 } from 'lucide-react';
-import { BrandLogo } from '../components/BrandLogo';
+import { BrandLogo, DemoBadge } from '../components/BrandLogo';
 import { HeroLiveReactions } from '../components/HeroLiveReactions';
 import { apiFetch, setStoredToken } from '../lib/api';
 
@@ -40,6 +39,7 @@ export function LandingPage({ overview, onAuthenticated, theme, onToggleTheme }:
   const [resetCode, setResetCode] = useState('');
   const [sandboxResetHint, setSandboxResetHint] = useState<string | null>(null);
   const [authLoading, setAuthLoading] = useState(false);
+  const [demoLoadingEmail, setDemoLoadingEmail] = useState<string | null>(null);
   const [authError, setAuthError] = useState<string | null>(null);
   const [authNotice, setAuthNotice] = useState<string | null>(null);
 
@@ -49,10 +49,26 @@ export function LandingPage({ overview, onAuthenticated, theme, onToggleTheme }:
   const [calcSubs, setCalcSubs] = useState(150);
   const [calcViewers, setCalcViewers] = useState(14);
 
-  const monthlyFee = Number(overview?.monthlyFeeNgn || 1000);
   const calcDays = Math.ceil(calcSubs / 3);
   const calcWeeks = Math.round(calcViewers / 2);
   const monetizationPct = Number(((calcSubs / 1000) * 100).toFixed(1));
+
+  async function handleDemoSwitch(demoEmail: string) {
+    setDemoLoadingEmail(demoEmail);
+    setAuthError(null);
+    try {
+      const res = await apiFetch('/auth/demo-login', {
+        method: 'POST',
+        body: JSON.stringify({ email: demoEmail }),
+      });
+      setStoredToken(res.token);
+      onAuthenticated(res.user);
+    } catch (err: any) {
+      setAuthError(err.message);
+    } finally {
+      setDemoLoadingEmail(null);
+    }
+  }
 
   async function handleAuthSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -134,6 +150,8 @@ export function LandingPage({ overview, onAuthenticated, theme, onToggleTheme }:
     }
   }
 
+  const demoAccounts = overview?.demoAccounts || [];
+
   return (
     <div className="min-h-screen studio-bg bg-[#090A0F] text-slate-100">
       {/* Top Navbar */}
@@ -142,10 +160,10 @@ export function LandingPage({ overview, onAuthenticated, theme, onToggleTheme }:
           <BrandLogo size="md" showTagline />
 
           <nav className="hidden lg:flex items-center gap-6 text-sm font-medium text-slate-300">
-            <a href="#reality" className="hover:text-rose-400 transition">The Reality</a>
-            <a href="#system" className="hover:text-rose-400 transition">Growth OS</a>
-            <a href="#beyond" className="hover:text-rose-400 transition">Academy & Events</a>
-            <a href="#blueprint" className="hover:text-rose-400 transition">30-Pod Structure</a>
+            <a href="#reality" className="hover:text-rose-400 transition">How You Grow</a>
+            <a href="#system" className="hover:text-rose-400 transition">Benefits</a>
+            <a href="#beyond" className="hover:text-rose-400 transition">How Gen V Works</a>
+            <a href="#demo" className="hover:text-rose-400 transition">Demo Accounts</a>
           </nav>
 
           <div className="flex items-center gap-2 sm:gap-2.5">
@@ -536,67 +554,57 @@ export function LandingPage({ overview, onAuthenticated, theme, onToggleTheme }:
         </div>
       </section>
 
-      {/* Section 4: Organization & Structure Blueprint */}
-      <section id="blueprint" className="py-16 border-t border-slate-900 bg-[#0C0E16] studio-bg">
-        <div className="max-w-6xl mx-auto px-4 sm:px-6">
-          <div className="rounded-3xl border border-slate-800 bg-[#11131C] p-6 sm:p-10 studio-surface">
-            <div className="grid md:grid-cols-2 gap-8 items-center">
-              <div>
-                <div className="text-xs font-bold uppercase tracking-widest text-emerald-400 mb-2">
-                  Operational Architecture
+      {/* Live Interactive Role Switcher Strip (Demo Accounts) */}
+      {demoAccounts.length > 0 && (
+        <section id="demo" className="py-12 lg:py-16 bg-[#0C0E16]/70 border-t border-slate-900 studio-bg">
+          <div className="max-w-6xl mx-auto px-4 sm:px-6">
+            <div className="rounded-2xl border border-slate-800/90 bg-[#11131C]/90 p-5 sm:p-6 shadow-2xl studio-surface">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-4">
+                <div className="flex items-center gap-2">
+                  <DemoBadge />
+                  <span className="text-sm font-bold text-slate-200">
+                    Instant Interactive Workspace Preview — Test Any Role Live
+                  </span>
                 </div>
-                <h2 className="text-2xl sm:text-3xl font-black mb-3">
-                  Built as a Transparent Social Enterprise
-                </h2>
-                <p className="text-sm text-slate-400 leading-relaxed mb-6">
-                  GEN V (Generation Value) combines an engineered web platform with human Pod Leadership so 1,000+ creators move forward in lockstep for 360 days.
-                </p>
-                <div className="space-y-2.5 text-sm">
-                  <div className="flex items-center gap-2 text-slate-300">
-                    <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
-                    <span><strong>Founders:</strong> Korede Fagbola (Founder) & Paul Olaniyi (Co-Founder)</span>
-                  </div>
-                  <div className="flex items-center gap-2 text-slate-300">
-                    <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
-                    <span><strong>Tribe Scale:</strong> 25 Target Pods (1,000–1,023 Creators) · 30 Enrolled Pods (1,200 w/ buffer)</span>
-                  </div>
-                  <div className="flex items-center gap-2 text-slate-300">
-                    <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
-                    <span><strong>Pod Unit:</strong> 40 Creators across ~5 diverse niches + Dedicated Pod Leader</span>
-                  </div>
-                  <div className="flex items-center gap-2 text-slate-300">
-                    <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
-                    <span><strong>Accessible Entry:</strong> ₦{monthlyFee.toLocaleString()} Monthly Social Enterprise Subscription</span>
-                  </div>
-                </div>
+                <span className="text-xs text-slate-400">
+                  Real PostgreSQL database · Live Reciprocity Ledger · Role-scoped permissions
+                </span>
               </div>
 
-              <div className="grid grid-cols-2 gap-3.5">
-                <div className="p-4 rounded-2xl bg-slate-950/80 border border-slate-800 studio-surface-muted">
-                  <div className="text-2xl sm:text-3xl font-black text-rose-500">1,000</div>
-                  <div className="text-xs font-semibold text-slate-300 mt-1">Subscriber Target</div>
-                  <div className="text-[11px] text-slate-500 mt-0.5">Within one 360-day cycle</div>
+              {authError && !authModalOpen && (
+                <div className="mb-4 p-3 rounded-lg bg-rose-500/15 border border-rose-500/40 text-rose-300 text-sm">
+                  {authError}
                 </div>
-                <div className="p-4 rounded-2xl bg-slate-950/80 border border-slate-800 studio-surface-muted">
-                  <div className="text-2xl sm:text-3xl font-black text-emerald-400">30 × 40</div>
-                  <div className="text-xs font-semibold text-slate-300 mt-1">Pods × Members</div>
-                  <div className="text-[11px] text-slate-500 mt-0.5">1,200 enrolled capacity</div>
-                </div>
-                <div className="p-4 rounded-2xl bg-slate-950/80 border border-slate-800 studio-surface-muted">
-                  <div className="text-2xl sm:text-3xl font-black text-amber-400">₦{monthlyFee.toLocaleString()}</div>
-                  <div className="text-xs font-semibold text-slate-300 mt-1">Monthly Commitment</div>
-                  <div className="text-[11px] text-slate-500 mt-0.5">Sustains tools & operations</div>
-                </div>
-                <div className="p-4 rounded-2xl bg-slate-950/80 border border-slate-800 studio-surface-muted">
-                  <div className="text-2xl sm:text-3xl font-black text-violet-400">46+</div>
-                  <div className="text-xs font-semibold text-slate-300 mt-1">Creator Niches</div>
-                  <div className="text-[11px] text-slate-500 mt-0.5">Unlimited admin categories</div>
-                </div>
+              )}
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+                {demoAccounts.map((acc: any) => (
+                  <button
+                    key={acc.email}
+                    onClick={() => handleDemoSwitch(acc.email)}
+                    disabled={Boolean(demoLoadingEmail)}
+                    className="text-left p-3.5 rounded-xl border border-slate-800 hover:border-rose-500/60 bg-slate-950/70 hover:bg-slate-900/90 transition group flex flex-col justify-between studio-surface-muted"
+                  >
+                    <div>
+                      <div className="flex items-center justify-between gap-1 mb-1">
+                        <span className="text-xs font-extrabold uppercase tracking-wider text-rose-400 group-hover:text-rose-300">
+                          {acc.label}
+                        </span>
+                        <ArrowRight className="w-3.5 h-3.5 text-slate-500 group-hover:text-rose-400 group-hover:translate-x-0.5 transition" />
+                      </div>
+                      <div className="font-bold text-sm text-slate-100 truncate">{acc.name}</div>
+                      <div className="text-[11px] font-medium text-emerald-400 mt-0.5">{acc.roleBadge}</div>
+                    </div>
+                    <div className="text-[11px] text-slate-400 mt-2 pt-2 border-t border-slate-800/70 line-clamp-2">
+                      {demoLoadingEmail === acc.email ? 'Signing in…' : acc.highlight}
+                    </div>
+                  </button>
+                ))}
               </div>
             </div>
           </div>
-        </div>
-      </section>
+        </section>
+      )}
 
       {/* Footer */}
       <footer className="py-10 border-t border-slate-900 text-center text-xs text-slate-500">
