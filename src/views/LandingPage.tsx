@@ -7,18 +7,15 @@ import {
   Globe,
   Camera,
   Trophy,
-  Award,
   GraduationCap,
   Calendar,
   CheckCircle2,
-  Sparkles,
   Sun,
   Moon,
   Lock,
   Mail,
   UserPlus,
   Handshake,
-  MessageSquare,
   AtSign,
   LogIn,
 } from 'lucide-react';
@@ -460,105 +457,67 @@ export function LandingPage({ overview, onAuthenticated, theme, onToggleTheme }:
         </div>
       </section>
 
-      {/* Section 3: Beyond Subscriber Growth + Pod Collaboration Showcase */}
-      <section id="beyond" className="py-16 border-t border-slate-900">
+      {/* How Gen V Works Section — 3D African Creator Animation Showcase */}
+      <section id="beyond" className="py-14 lg:py-16 border-t border-slate-900">
         <div className="max-w-7xl mx-auto px-4 sm:px-6">
-          <div className="grid lg:grid-cols-12 gap-8 items-center mb-12">
-            <div className="lg:col-span-6 space-y-3">
-              <div className="text-xs font-bold uppercase tracking-widest text-violet-400">
-                Beyond Subscriber Growth
-              </div>
-              <h2 className="text-3xl sm:text-4xl font-black tracking-tight">
-                A Complete Creator-Development & Networking Ecosystem
-              </h2>
-              <p className="text-sm sm:text-base text-slate-400 leading-relaxed">
-                Subscribers open the door; craft, relationships, and skill keep viewers watching. Connect with fellow African creators for collaborations, workshops, and peer support across 46+ niches.
-              </p>
-              <div className="pt-2 flex flex-wrap gap-3">
-                <button
-                  onClick={() => {
-                    setAuthMode('register');
-                    setAuthError(null);
-                    setAuthModalOpen(true);
-                  }}
-                  className="px-5 py-2.5 rounded-xl font-bold text-xs sm:text-sm bg-gradient-to-r from-rose-600 to-red-500 text-white keep-white shadow-lg shadow-rose-600/20 hover:brightness-110 transition inline-flex items-center gap-1.5"
-                >
-                  Create an account <ArrowRight className="w-4 h-4" />
-                </button>
-                <button
-                  onClick={() => {
-                    setAuthMode('login');
-                    setAuthError(null);
-                    setAuthModalOpen(true);
-                  }}
-                  className="px-5 py-2.5 rounded-xl font-bold text-xs sm:text-sm border border-slate-700 hover:border-slate-600 text-slate-200 transition"
-                >
-                  Sign in
-                </button>
-              </div>
-            </div>
-
-            <div className="lg:col-span-6">
-              <div className="rounded-2xl sm:rounded-3xl overflow-hidden border border-slate-800 bg-[#11131C] shadow-xl">
-                <img
-                  src="/images/community-pod-collab.jpg"
-                  alt="Four African YouTube creators collaborating around cameras, audio gear, and laptops"
-                  className="w-full h-60 sm:h-72 lg:h-80 object-cover object-center"
-                  loading="lazy"
-                />
-              </div>
-            </div>
+          <div className="text-center max-w-4xl mx-auto mb-10 lg:mb-12">
+            <h2 className="text-3xl sm:text-5xl lg:text-6xl font-black tracking-tight text-slate-100">
+              This is how Gen V works
+            </h2>
           </div>
 
-          <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-5">
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-5 lg:gap-6">
             {[
               {
-                icon: GraduationCap,
-                badge: 'Training & Capacity',
-                title: 'Creator Academy & Curriculum',
-                desc: 'Practical modules on 30-second retention hooks, budget lighting & audio, CTR thumbnail psychology, and monetization beyond AdSense.',
+                step: '01',
+                accent: 'from-rose-500/20 to-rose-500/5 border-rose-500/35 text-rose-300',
+                img: '/images/how-genv-works-grow.jpg',
+                alt: '3D animated African content creator smiling headshot in a dark studio',
+                title: 'We Grow Together',
+                desc: 'Everyday, you subscribe to 3 Creators × 3 Creators subscribe to you',
               },
               {
-                icon: Calendar,
-                badge: 'Live & Physical Gatherings',
-                title: 'Conferences, Workshops & Masterclasses',
-                desc: 'Hybrid physical summits in Lagos & Ibadan, virtual pan-African conferences, and live pre-publish thumbnail/hook critique labs.',
+                step: '02',
+                accent: 'from-amber-500/20 to-amber-500/5 border-amber-500/35 text-amber-300',
+                img: '/images/how-genv-works-handshake.jpg',
+                alt: '3D animated African creators clasping hands in a supportive handshake',
+                title: 'We Stand by Each Other',
+                desc: 'You get assigned to watch 2 Videos/Week and 2 Creators get assigned to watch your video/Week',
               },
               {
-                icon: Handshake,
-                badge: 'Peer Ecosystem',
-                title: 'Mentorship, Crew Swaps & Collaborations',
-                desc: 'Match with Builder, Trailblazer, and Icon creators for script clinics, dual-channel collab episodes, and local weekend filming swaps.',
+                step: '03',
+                accent: 'from-emerald-500/20 to-emerald-500/5 border-emerald-500/35 text-emerald-300',
+                img: '/images/how-genv-works-headset.jpg',
+                alt: '3D animated African female creator with braids wearing studio headset',
+                title: 'We Put in the Hard Work Together',
+                desc: 'Network with other creators, be supportive and be supported; Gen V is a community of creators who work hard and smart together.',
               },
-              {
-                icon: Award,
-                badge: 'Skill Sharpening',
-                title: 'Creative Competitions & Challenges',
-                desc: 'High-energy storytelling sprints and thumbnail makeover showdowns with community voting and spotlight rewards.',
-              },
-              {
-                icon: MessageSquare,
-                badge: 'Knowledge Sharing',
-                title: 'Community Discussions & Town Halls',
-                desc: 'Active discussion boards across gear, solar studio power, retention wins, and transparent monthly accountability Town Halls.',
-              },
-              {
-                icon: Sparkles,
-                badge: '46 Creator Niches',
-                title: 'Cross-Niche Creator Discovery',
-                desc: 'Explore verified creators across Tech, Finance, Nollywood, Food, Agriculture, Music, Education, Faith, Sports, and 37+ more niches.',
-              },
-            ].map((card, i) => (
+            ].map((item) => (
               <div
-                key={i}
-                className="p-6 rounded-2xl border border-slate-800 bg-[#11131C] flex flex-col justify-between studio-surface"
+                key={item.step}
+                className="rounded-2xl border border-slate-800 bg-[#11131C] overflow-hidden hover:border-slate-700 transition flex flex-col shadow-xl studio-surface"
               >
-                <div>
-                  <div className="inline-flex items-center gap-2 text-[11px] font-bold uppercase tracking-wider text-violet-400 mb-3">
-                    <card.icon className="w-4 h-4" /> {card.badge}
-                  </div>
-                  <h3 className="text-lg font-bold mb-2">{card.title}</h3>
-                  <p className="text-xs text-slate-400 leading-relaxed">{card.desc}</p>
+                <div className="relative aspect-[4/3] w-full overflow-hidden bg-slate-950">
+                  <img
+                    src={item.img}
+                    alt={item.alt}
+                    className="w-full h-full object-cover object-center"
+                    loading="lazy"
+                  />
+                  <span
+                    className={`absolute top-3.5 left-3.5 px-2.5 py-1 rounded-lg text-xs font-black tracking-wider bg-gradient-to-br backdrop-blur-md border ${item.accent}`}
+                  >
+                    {item.step}
+                  </span>
+                </div>
+
+                <div className="p-5 sm:p-6 flex-1 flex flex-col">
+                  <h3 className="text-lg sm:text-xl font-extrabold text-slate-100 mb-2">
+                    {item.title}
+                  </h3>
+                  <p className="text-sm sm:text-base text-slate-400 leading-relaxed">
+                    {item.desc}
+                  </p>
                 </div>
               </div>
             ))}
