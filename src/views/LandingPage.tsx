@@ -466,7 +466,7 @@ export function LandingPage({ overview, onAuthenticated, theme, onToggleTheme }:
             </h2>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-5 lg:gap-6">
+          <div className="max-md:rounded-2xl max-md:border max-md:border-slate-800 max-md:bg-[#11131C] max-md:px-3.5 max-md:py-4 sm:max-md:p-5 max-md:divide-y max-md:divide-slate-800/80 max-md:shadow-xl studio-surface-mobile md:grid md:grid-cols-3 md:gap-5 lg:gap-6">
             {[
               {
                 step: '01',
@@ -492,35 +492,46 @@ export function LandingPage({ overview, onAuthenticated, theme, onToggleTheme }:
                 title: 'We Put in the Hard Work Together',
                 desc: 'Network with other creators, be supportive and be supported; Gen V is a community of creators who work hard and smart together.',
               },
-            ].map((item) => (
-              <div
-                key={item.step}
-                className="rounded-2xl border border-slate-800 bg-[#11131C] overflow-hidden hover:border-slate-700 transition flex flex-col shadow-xl studio-surface"
-              >
-                <div className="relative aspect-[4/3] w-full overflow-hidden bg-slate-950">
-                  <img
-                    src={item.img}
-                    alt={item.alt}
-                    className="w-full h-full object-cover object-center"
-                    loading="lazy"
-                  />
-                  <span
-                    className={`absolute top-3.5 left-3.5 px-2.5 py-1 rounded-lg text-xs font-black tracking-wider bg-gradient-to-br backdrop-blur-md border ${item.accent}`}
+            ].map((item, idx) => {
+              const isReversedOnMobile = idx === 1;
+              return (
+                <div
+                  key={item.step}
+                  className="max-md:grid max-md:grid-cols-2 max-md:items-center max-md:gap-3.5 sm:max-md:gap-5 max-md:py-4 sm:max-md:py-5 max-md:first:pt-0 max-md:last:pb-0 md:rounded-2xl md:border md:border-slate-800 md:bg-[#11131C] md:overflow-hidden md:hover:border-slate-700 transition md:flex md:flex-col md:shadow-xl studio-surface-md"
+                >
+                  <div
+                    className={`${
+                      isReversedOnMobile ? 'max-md:order-2' : 'max-md:order-1'
+                    } relative w-full overflow-hidden bg-slate-950 max-md:rounded-xl max-md:border max-md:border-slate-800/80 md:aspect-[4/3]`}
                   >
-                    {item.step}
-                  </span>
-                </div>
+                    <img
+                      src={item.img}
+                      alt={item.alt}
+                      className="w-full max-md:h-auto block md:h-full md:object-cover md:object-center"
+                      loading="lazy"
+                    />
+                    <span
+                      className={`absolute max-md:top-2 max-md:left-2 max-md:px-2 max-md:py-0.5 max-md:rounded-md max-md:text-[10px] md:top-3.5 md:left-3.5 md:px-2.5 md:py-1 md:rounded-lg md:text-xs font-black tracking-wider bg-gradient-to-br backdrop-blur-md border ${item.accent}`}
+                    >
+                      {item.step}
+                    </span>
+                  </div>
 
-                <div className="p-5 sm:p-6 flex-1 flex flex-col">
-                  <h3 className="text-lg sm:text-xl font-extrabold text-slate-100 mb-2">
-                    {item.title}
-                  </h3>
-                  <p className="text-sm sm:text-base text-slate-400 leading-relaxed">
-                    {item.desc}
-                  </p>
+                  <div
+                    className={`${
+                      isReversedOnMobile ? 'max-md:order-1' : 'max-md:order-2'
+                    } min-w-0 md:p-6 md:flex-1 md:flex md:flex-col`}
+                  >
+                    <h3 className="max-md:text-sm sm:max-md:text-base md:text-xl font-extrabold text-slate-100 max-md:leading-snug max-md:mb-1 md:mb-2">
+                      {item.title}
+                    </h3>
+                    <p className="max-md:text-xs sm:max-md:text-sm md:text-base text-slate-400 max-md:leading-snug sm:max-md:leading-relaxed md:leading-relaxed">
+                      {item.desc}
+                    </p>
+                  </div>
                 </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         </div>
       </section>
