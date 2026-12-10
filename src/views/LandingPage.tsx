@@ -221,12 +221,12 @@ export function LandingPage({ overview, onAuthenticated, theme, onToggleTheme }:
             </div>
           </div>
 
-          {/* Exact Untouched 5-Creator Studio Image + Live-Stream Floating Reaction Icons Emerging From Behind Each Creator */}
+          {/* 3D Cinematic Animated 5-Creator Studio Image + Live-Stream Floating Reaction Icons Emerging From Behind Each Creator */}
           <div className="max-w-[76rem] mx-auto -mt-6 sm:-mt-12 md:-mt-16 lg:-mt-20 xl:-mt-24 relative z-10 pointer-events-none">
             <div className="relative w-[126%] max-w-none -ml-[13%] sm:w-[108%] sm:-ml-[4%] md:w-full md:mx-auto">
               <img
-                src="/images/hero-creators-exact.webp"
-                alt="Five diverse African YouTube creators across sports, healthcare, lifestyle, culinary, and business niches"
+                src="/images/hero-creators-3d.webp"
+                alt="Five diverse African YouTube creators across sports, healthcare, lifestyle, culinary, and business niches in 3D cinematic animation"
                 className="w-full h-auto block select-none"
               />
               <HeroLiveReactions />
@@ -379,9 +379,9 @@ export function LandingPage({ overview, onAuthenticated, theme, onToggleTheme }:
         <div className="max-w-7xl mx-auto px-4 sm:px-6">
           <div className="text-center max-w-4xl mx-auto mb-10 lg:mb-12">
             <h2 className="text-3xl sm:text-5xl lg:text-6xl font-black tracking-tight text-slate-100 pb-1">
-              With ₦
+              With{' '}
               <span className="bg-gradient-to-r from-rose-500 via-amber-400 to-emerald-400 bg-clip-text text-transparent">
-                1,000
+                ₦1,000
               </span>{' '}
               per month, you get...
             </h2>

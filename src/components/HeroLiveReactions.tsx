@@ -240,8 +240,8 @@ export function HeroLiveReactions() {
       className="absolute left-0 right-0 bottom-0 pointer-events-none select-none overflow-hidden"
       style={{
         height: `${OVERLAY_HEIGHT_PCT.toFixed(4)}%`,
-        WebkitMaskImage: 'url(/images/hero-creators-icon-mask.webp?v=2)',
-        maskImage: 'url(/images/hero-creators-icon-mask.webp?v=2)',
+        WebkitMaskImage: 'url(/images/hero-creators-icon-mask-3d.webp)',
+        maskImage: 'url(/images/hero-creators-icon-mask-3d.webp)',
         WebkitMaskSize: '100% 100%',
         maskSize: '100% 100%',
         WebkitMaskRepeat: 'no-repeat',
