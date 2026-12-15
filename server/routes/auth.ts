@@ -2,20 +2,86 @@ import { Router } from 'express';
 import crypto from 'node:crypto';
 import bcrypt from 'bcryptjs';
 import { query } from '../db/client.js';
-import { decryptAtRest } from '../lib/crypto.js';
+import {
+  decryptAtRest,
+  encryptAtRest,
+  hashPhoneForLookup,
+  signOAuthState,
+  verifyOAuthState,
+  type OAuthStatePayload,
+} from '../lib/crypto.js';
 import { requireAuth } from '../middleware/auth.js';
-import { getSystemConfig, logActivity } from '../services/engine.js';
+import {
+  getMultiAccountDiscountConfig,
+  getSubscriptionPlansConfig,
+  getSystemConfig,
+  logActivity,
+} from '../services/engine.js';
 import { issueFreshSessionToken } from '../services/sessionSnapshot.js';
-import { buildGoogleOAuthUrl, getYouTubeIntegrationStatus } from '../services/youtube.js';
-import { SUPPORTED_TIMEZONES, validateEmail } from '../lib/validation.js';
+import {
+  buildGoogleOAuthUrl,
+  exchangeGoogleOAuthCode,
+  getYouTubeIntegrationStatus,
+  isGoogleOAuthConfigured,
+} from '../services/youtube.js';
+import {
+  SUPPORTED_TIMEZONES,
+  validateEmail,
+  validatePhoneNumber,
+} from '../lib/validation.js';
 
 export const authRouter = Router();
+
+async function getLinkedAccountGroup(userId: string) {
+  const selfRes = await query<{ id: string; primary_account_id: string | null }>(
+    `SELECT id, primary_account_id FROM users WHERE id = $1`,
+    [userId]
+  );
+  if (selfRes.rows.length === 0) return { rootPrimaryId: userId, accounts: [] };
+  const rootPrimaryId = selfRes.rows[0].primary_account_id || selfRes.rows[0].id;
+
+  const listRes = await query<any>(
+    `SELECT
+       u.id,
+       u.email,
+       u.primary_account_id,
+       u.account_sequence,
+       (u.primary_account_id IS NULL) AS is_primary_account,
+       p.display_name,
+       p.onboarding_completed,
+       p.onboarding_step,
+       cp.current_rank,
+       cp.membership_status,
+       cp.subscription_plan,
+       yc.channel_name,
+       yc.channel_handle,
+       pods.pod_number,
+       pods.name AS pod_name
+     FROM users u
+     LEFT JOIN profiles p ON p.user_id = u.id
+     LEFT JOIN creator_profiles cp ON cp.user_id = u.id
+     LEFT JOIN youtube_channels yc ON yc.user_id = u.id
+     LEFT JOIN pod_members pm ON pm.user_id = u.id
+     LEFT JOIN pods ON pods.id = pm.pod_id
+     WHERE u.id = $1 OR u.primary_account_id = $1
+     ORDER BY u.account_sequence ASC, u.created_at ASC`,
+    [rootPrimaryId]
+  );
+
+  return {
+    rootPrimaryId,
+    accounts: listRes.rows,
+  };
+}
 
 async function buildSessionPayload(userId: string) {
   const userRes = await query<any>(
     `SELECT
        u.id,
        u.email,
+       u.google_id,
+       u.primary_account_id,
+       u.account_sequence,
        u.email_verified,
        u.is_demo,
        u.created_at,
@@ -28,13 +94,12 @@ async function buildSessionPayload(userId: string) {
        p.bio,
        p.phone_encrypted,
        p.alt_phone_encrypted,
+       p.referred_by_phone,
        p.adult_confirmed,
        p.ndpa_consent,
        p.terms_accepted,
        p.onboarding_step,
        p.onboarding_completed,
-       cp.track_id,
-       t.name AS track_name,
        cp.primary_niche_id,
        n.name AS primary_niche_name,
        cp.posting_frequency_monthly,
@@ -44,25 +109,37 @@ async function buildSessionPayload(userId: string) {
        cp.current_streak,
        cp.longest_streak,
        cp.reciprocity_balance,
+       cp.referral_value_earned,
        cp.current_rank,
        cp.membership_status,
+       cp.subscription_plan,
+       cp.subscription_expires_at,
        cp.membership_approved_at,
        cp.target_completion_date,
-       cp.open_to_collab,
-       cp.open_to_mentor,
        yc.channel_url,
        yc.channel_name,
        yc.channel_handle,
        yc.verification_mode,
        yc.verification_status,
+       yc.google_oauth_verified,
        yc.subscribers_count,
-       yc.watch_hours,
-       yc.shorts_views,
        yc.videos_count,
        pm.pod_id,
        pods.name AS pod_name,
        pods.pod_number,
        (SELECT COUNT(*)::int FROM notifications nf WHERE nf.user_id = u.id AND nf.is_read = FALSE) AS unread_notifications,
+       COALESCE(
+         ARRAY(
+           SELECT cn.niche_id FROM creator_niches cn WHERE cn.user_id = u.id ORDER BY cn.is_primary DESC, cn.niche_id ASC
+         ),
+         ARRAY[]::int[]
+       ) AS selected_niche_ids,
+       COALESCE(
+         ARRAY(
+           SELECT sp.pod_number FROM pods sp WHERE sp.supervising_admin_id = u.id ORDER BY sp.pod_number ASC
+         ),
+         ARRAY[]::int[]
+       ) AS supervised_pod_numbers,
        COALESCE(
          ARRAY(
            SELECT r.slug FROM user_roles ur
@@ -74,7 +151,6 @@ async function buildSessionPayload(userId: string) {
      FROM users u
      LEFT JOIN profiles p ON p.user_id = u.id
      LEFT JOIN creator_profiles cp ON cp.user_id = u.id
-     LEFT JOIN tracks t ON t.id = cp.track_id
      LEFT JOIN niches n ON n.id = cp.primary_niche_id
      LEFT JOIN youtube_channels yc ON yc.user_id = u.id
      LEFT JOIN pod_members pm ON pm.user_id = u.id
@@ -82,22 +158,111 @@ async function buildSessionPayload(userId: string) {
      WHERE u.id = $1`,
     [userId]
   );
+
   const row = userRes.rows[0];
   if (!row) return null;
+
   const whatsapp_phone = decryptAtRest(row.phone_encrypted) || '';
   const alt_phone = decryptAtRest(row.alt_phone_encrypted) || '';
   delete row.phone_encrypted;
   delete row.alt_phone_encrypted;
+
+  const group = await getLinkedAccountGroup(userId);
+
   return {
     ...row,
+    is_primary_account: !row.primary_account_id,
+    root_primary_account_id: group.rootPrimaryId,
+    linked_accounts: group.accounts,
     whatsapp_phone,
     alt_phone,
   };
 }
 
+export async function resolveAndValidateReferrerPhone(
+  rawReferrerPhone: unknown,
+  excludeUserId?: string | null,
+  ownPhonesFormatted: string[] = []
+): Promise<{
+  provided: boolean;
+  valid: boolean;
+  formattedPhone?: string;
+  referrerUserId?: string;
+  error?: string;
+}> {
+  const trimmed = typeof rawReferrerPhone === 'string' ? rawReferrerPhone.trim() : '';
+  if (!trimmed) {
+    return { provided: false, valid: true };
+  }
+
+  const check = validatePhoneNumber(trimmed, {
+    required: false,
+    fieldLabel: "Referrer's Phone Number",
+  });
+  if (!check.valid || !check.formatted) {
+    return {
+      provided: true,
+      valid: false,
+      error: check.error || "Enter a valid Referrer's Phone Number or leave it blank.",
+    };
+  }
+
+  const refHash = hashPhoneForLookup(check.formatted);
+  if (!refHash) {
+    return {
+      provided: true,
+      valid: false,
+      error: "Enter a valid Referrer's Phone Number or leave it blank.",
+    };
+  }
+
+  for (const own of ownPhonesFormatted) {
+    if (own && hashPhoneForLookup(own) === refHash) {
+      return {
+        provided: true,
+        valid: false,
+        error: 'Self-referral is not permitted. You cannot enter your own phone number as referrer.',
+      };
+    }
+  }
+
+  const matchRes = await query<{ user_id: string; member_status: string }>(
+    `SELECT p.user_id, COALESCE(cp.member_status, 'ACTIVE') AS member_status
+     FROM profiles p
+     LEFT JOIN creator_profiles cp ON cp.user_id = p.user_id
+     WHERE p.phone_hash = $1 AND p.onboarding_completed = TRUE
+     LIMIT 1`,
+    [refHash]
+  );
+
+  if (matchRes.rows.length === 0 || matchRes.rows[0].member_status === 'EVICTED') {
+    return {
+      provided: true,
+      valid: false,
+      error: "No active registered GEN V creator matches that Referrer's Phone Number. Check the number or leave it blank.",
+    };
+  }
+
+  const referrerUserId = matchRes.rows[0].user_id;
+  if (excludeUserId && referrerUserId === excludeUserId) {
+    return {
+      provided: true,
+      valid: false,
+      error: 'Self-referral is not permitted.',
+    };
+  }
+
+  return {
+    provided: true,
+    valid: true,
+    formattedPhone: check.formatted,
+    referrerUserId,
+  };
+}
+
 // Public landing & metadata endpoint
 authRouter.get('/public/overview', async (_req, res) => {
-  const [statsRes, nichesRes, tracksRes, featuredCreatorsRes, eventsRes] = await Promise.all([
+  const [statsRes, nichesRes, plans, discountCfg] = await Promise.all([
     query<any>(`
       SELECT
         (SELECT COUNT(*)::int FROM creator_profiles WHERE member_status <> 'EVICTED') AS active_creators,
@@ -119,178 +284,485 @@ authRouter.get('/public/overview', async (_req, res) => {
       GROUP BY n.id
       ORDER BY n.name ASC
     `),
-    query<any>(`SELECT id, slug, name, description, min_uploads_per_month FROM tracks ORDER BY id ASC`),
-    query<any>(`
-      SELECT
-        p.display_name,
-        p.city,
-        cp.current_rank,
-        cp.current_streak,
-        n.name AS niche_name,
-        yc.channel_handle,
-        yc.subscribers_count,
-        u.is_demo
-      FROM creator_profiles cp
-      JOIN users u ON u.id = cp.user_id
-      JOIN profiles p ON p.user_id = cp.user_id
-      LEFT JOIN niches n ON n.id = cp.primary_niche_id
-      LEFT JOIN youtube_channels yc ON yc.user_id = cp.user_id
-      WHERE cp.member_status = 'ACTIVE'
-      ORDER BY cp.current_streak DESC
-      LIMIT 6
-    `),
-    query<any>(`
-      SELECT id, title, event_type, city, starts_at, host_name, rsvp_count, capacity
-      FROM events
-      ORDER BY starts_at ASC
-      LIMIT 4
-    `),
+    getSubscriptionPlansConfig(),
+    getMultiAccountDiscountConfig(),
   ]);
 
   const cfg = await getSystemConfig();
 
   res.json({
-    brandDescription: 'Gen V gives creators the systems and tools to stay consistent, grow against all odds, and land 3 new YouTube subscribers every day for 360 days.',
+    brandDescription:
+      'Gen V gives creators the systems and tools to stay consistent, grow against all odds, and land 3 new YouTube subscribers every day for 360 days.',
     monthlyFeeNgn: cfg.monthlyFeeNgn,
+    subscriptionPlans: plans,
+    multiAccountDiscount: discountCfg,
     timezones: SUPPORTED_TIMEZONES,
     stats: statsRes.rows[0],
     niches: nichesRes.rows,
-    tracks: tracksRes.rows,
-    featuredCreators: featuredCreatorsRes.rows,
-    upcomingEvents: eventsRes.rows,
     integration: getYouTubeIntegrationStatus(),
-    demoAccounts: [
-      {
-        label: 'Demo Creator',
-        email: 'creator@genv.africa',
-        name: 'Tunde Adeyemi',
-        roleBadge: 'Creator · 247/1,000 Subs (Spark)',
-        highlight: '1/3 daily tasks done · 3 subs from Riser rank',
-      },
-      {
-        label: 'Demo Pod Leader',
-        email: 'podleader@genv.africa',
-        name: 'Chidinma Okafor',
-        roleBadge: 'Pod 01 Leader · 542 Subs (Builder)',
-        highlight: 'Pod 01 oversight · Weekly commitments & quarterly audit',
-      },
-      {
-        label: 'Demo Moderator',
-        email: 'moderator@genv.africa',
-        name: 'Ibrahim Musa',
-        roleBadge: 'Moderator · 780 Subs (Trailblazer)',
-        highlight: '72h report queue & member status appeals',
-      },
-      {
-        label: 'Demo Admin',
-        email: 'admin@genv.africa',
-        name: 'Korede Fagbola',
-        roleBadge: 'Community Admin · 1,045 Subs (Icon)',
-        highlight: 'Automation supervisor, 30 Pods, Niches & activity logs',
-      },
-      {
-        label: 'Paused State Preview',
-        email: 'paused@genv.africa',
-        name: 'Damilola Bakare',
-        roleBadge: 'Paused Creator · Recovery Flow',
-        highlight: 'System pause notice, recovery tasks & appeal flow',
-      },
-    ],
   });
 });
 
-// Register new creator -> sends directly into 5-Step Creator Registration & Onboarding
-authRouter.post('/auth/register', async (req, res) => {
-  const { email, password, fullName } = req.body || {};
-  const nameTrimmed = typeof fullName === 'string' ? fullName.trim() : '';
-  if (!nameTrimmed || nameTrimmed.length < 2) {
-    res.status(400).json({ error: 'Full name is required (at least 2 characters).' });
+// Direct non-OAuth account creation is disabled (Part 2.1)
+authRouter.post('/auth/register', (_req, res) => {
+  res.status(403).json({
+    error:
+      'Direct account creation is disabled. Please continue with Google OAuth to create your GEN V account.',
+  });
+});
+
+// Pre-validate optional Referrer's Phone Number before starting Google OAuth
+authRouter.post('/auth/validate-referrer', async (req, res) => {
+  const { referrerPhone } = req.body || {};
+  const check = await resolveAndValidateReferrerPhone(referrerPhone);
+  if (!check.valid) {
+    res.status(400).json({ error: check.error });
     return;
   }
+  res.json({ valid: true, provided: check.provided, formattedPhone: check.formattedPhone });
+});
 
-  const emailCheck = validateEmail(email);
-  if (!emailCheck.valid) {
-    res.status(400).json({ error: emailCheck.error || 'Please enter a valid email address.' });
-    return;
+// Shared helper to provision or authenticate a Google OAuth user (never stores any Google password)
+async function provisionOrAuthenticateGoogleUser(params: {
+  googleId: string;
+  email: string;
+  fullName: string;
+  avatarUrl?: string;
+  oauthTokenEncrypted: string | null;
+  youtubeChannel?: {
+    channelId?: string;
+    channelUrl: string;
+    channelName: string;
+    channelHandle: string;
+    description?: string;
+    thumbnailUrl?: string;
+    subscribersCount?: number;
+    videosCount?: number;
+  };
+  statePayload: OAuthStatePayload;
+}): Promise<{ userId: string; isNewUser: boolean }> {
+  const { googleId, email, fullName, avatarUrl, oauthTokenEncrypted, youtubeChannel, statePayload } =
+    params;
+
+  // Step 3 Channel Verification on an already-authenticated user
+  if (statePayload.intent === 'verify_step3' && statePayload.currentUserId) {
+    const uid = statePayload.currentUserId;
+    await query(
+      `UPDATE users SET google_id = COALESCE(google_id, $2), email_verified = TRUE, updated_at = NOW() WHERE id = $1`,
+      [uid, googleId]
+    );
+
+    const existingCh = await query<{ id: string }>(`SELECT id FROM youtube_channels WHERE user_id = $1`, [
+      uid,
+    ]);
+    if (existingCh.rows.length > 0) {
+      await query(
+        `UPDATE youtube_channels
+         SET verification_mode = 'OAUTH_API',
+             verification_status = 'VERIFIED',
+             google_oauth_verified = TRUE,
+             channel_id = COALESCE($2, channel_id),
+             oauth_token_encrypted = COALESCE($3, oauth_token_encrypted),
+             last_synced_at = NOW()
+         WHERE user_id = $1`,
+        [uid, youtubeChannel?.channelId || null, oauthTokenEncrypted]
+      );
+    } else {
+      await query(
+        `INSERT INTO youtube_channels (
+           user_id, channel_id, channel_url, channel_name, channel_handle,
+           description, verification_mode, verification_status, google_oauth_verified,
+           oauth_token_encrypted, subscribers_count, videos_count
+         ) VALUES ($1, $2, $3, $4, $5, $6, 'OAUTH_API', 'VERIFIED', TRUE, $7, $8, $9)`,
+        [
+          uid,
+          youtubeChannel?.channelId || null,
+          youtubeChannel?.channelUrl || `https://www.youtube.com/@${fullName.replace(/\s+/g, '')}`,
+          youtubeChannel?.channelName || fullName,
+          youtubeChannel?.channelHandle || `@${fullName.replace(/\s+/g, '')}`,
+          youtubeChannel?.description || '',
+          oauthTokenEncrypted,
+          Number(youtubeChannel?.subscribersCount || 0),
+          Number(youtubeChannel?.videosCount || 0),
+        ]
+      );
+    }
+
+    await query(
+      `UPDATE profiles
+       SET onboarding_step = GREATEST(onboarding_step, 4), updated_at = NOW()
+       WHERE user_id = $1`,
+      [uid]
+    );
+    await logActivity(uid, 'GOOGLE_OAUTH_STEP3_VERIFIED', { googleId });
+    return { userId: uid, isNewUser: false };
   }
 
-  if (!password || typeof password !== 'string' || password.length < 8) {
-    res.status(400).json({ error: 'Password is required and must be at least 8 characters long.' });
-    return;
-  }
-
-  const cleanEmail = emailCheck.normalized;
-  const exists = await query('SELECT id FROM users WHERE email = $1', [cleanEmail]);
-  if (exists.rows.length > 0) {
-    res.status(409).json({ error: 'An account with this email already exists. Please sign in instead.' });
-    return;
-  }
-
-  const hash = await bcrypt.hash(password, 10);
-  const verifyToken = crypto.randomBytes(20).toString('hex');
-
-  const uRes = await query<{ id: string }>(
-    `INSERT INTO users (email, password_hash, email_verified, verification_token, is_demo, last_login_at)
-     VALUES ($1, $2, FALSE, $3, FALSE, NOW())
-     RETURNING id`,
-    [cleanEmail, hash, verifyToken]
+  // Check if user already exists by google_id or email
+  const existingUserRes = await query<{
+    id: string;
+    primary_account_id: string | null;
+    roles: string[];
+  }>(
+    `SELECT
+       u.id,
+       u.primary_account_id,
+       COALESCE(
+         ARRAY(SELECT r.slug FROM user_roles ur JOIN roles r ON r.id = ur.role_id WHERE ur.user_id = u.id),
+         ARRAY[]::text[]
+       ) AS roles
+     FROM users u
+     WHERE u.google_id = $1 OR u.email = $2
+     LIMIT 1`,
+    [googleId, email]
   );
-  const userId = uRes.rows[0].id;
+
+  if (existingUserRes.rows.length > 0) {
+    const existing = existingUserRes.rows[0];
+    if (existing.roles.includes('founder')) {
+      throw new Error('Founder accounts sign in exclusively through the isolated Founders Portal.');
+    }
+
+    await query(
+      `UPDATE users
+       SET google_id = COALESCE(google_id, $2),
+           email_verified = TRUE,
+           last_login_at = NOW(),
+           updated_at = NOW()
+       WHERE id = $1`,
+      [existing.id, googleId]
+    );
+
+    // If initiated from "Add Account" and this secondary account isn't linked yet, link it cleanly
+    if (
+      statePayload.intent === 'add_account' &&
+      statePayload.primaryAccountUserId &&
+      existing.id !== statePayload.primaryAccountUserId &&
+      !existing.primary_account_id
+    ) {
+      const rootRes = await query<{ id: string; primary_account_id: string | null }>(
+        `SELECT id, primary_account_id FROM users WHERE id = $1`,
+        [statePayload.primaryAccountUserId]
+      );
+      const rootId = rootRes.rows[0]?.primary_account_id || statePayload.primaryAccountUserId;
+      if (existing.id !== rootId) {
+        const cntRes = await query<{ cnt: number }>(
+          `SELECT COUNT(*)::int AS cnt FROM users WHERE id = $1 OR primary_account_id = $1`,
+          [rootId]
+        );
+        const nextSeq = (cntRes.rows[0]?.cnt ?? 1) + 1;
+        await query(
+          `UPDATE users SET primary_account_id = $2, account_sequence = $3 WHERE id = $1`,
+          [existing.id, rootId, nextSeq]
+        );
+      }
+    }
+
+    await logActivity(existing.id, 'USER_LOGIN', { method: 'google_oauth' });
+    return { userId: existing.id, isNewUser: false };
+  }
+
+  // Create new Google OAuth-authenticated user (random unguessable non-Google placeholder hash; never asks/stores Google password)
+  const oauthPlaceholderHash = await bcrypt.hash(
+    `OAUTH_ONLY_${crypto.randomBytes(32).toString('hex')}`,
+    10
+  );
+
+  let primaryAccountId: string | null = null;
+  let accountSequence = 1;
+
+  if (statePayload.intent === 'add_account' && statePayload.primaryAccountUserId) {
+    const rootRes = await query<{ id: string; primary_account_id: string | null }>(
+      `SELECT id, primary_account_id FROM users WHERE id = $1`,
+      [statePayload.primaryAccountUserId]
+    );
+    if (rootRes.rows[0]) {
+      primaryAccountId = rootRes.rows[0].primary_account_id || rootRes.rows[0].id;
+      const cntRes = await query<{ cnt: number }>(
+        `SELECT COUNT(*)::int AS cnt FROM users WHERE id = $1 OR primary_account_id = $1`,
+        [primaryAccountId]
+      );
+      accountSequence = (cntRes.rows[0]?.cnt ?? 1) + 1;
+    }
+  }
+
+  let validReferrerUserId: string | undefined;
+  let validReferrerPhone: string | null = null;
+  if (statePayload.referrerPhone) {
+    const refCheck = await resolveAndValidateReferrerPhone(statePayload.referrerPhone);
+    if (!refCheck.valid) {
+      throw new Error(refCheck.error || "Invalid Referrer's Phone Number.");
+    }
+    if (refCheck.provided && refCheck.referrerUserId) {
+      validReferrerUserId = refCheck.referrerUserId;
+      validReferrerPhone = refCheck.formattedPhone || null;
+    }
+  }
+
+  const insUser = await query<{ id: string }>(
+    `INSERT INTO users (
+       email, password_hash, google_id, primary_account_id, account_sequence,
+       email_verified, is_demo, last_login_at
+     ) VALUES ($1, $2, $3, $4, $5, TRUE, FALSE, NOW())
+     RETURNING id`,
+    [email, oauthPlaceholderHash, googleId, primaryAccountId, accountSequence]
+  );
+  const newUserId = insUser.rows[0].id;
 
   const creatorRole = await query<{ id: number }>(`SELECT id FROM roles WHERE slug = 'creator'`);
   if (creatorRole.rows[0]) {
-    await query(`INSERT INTO user_roles (user_id, role_id) VALUES ($1, $2)`, [userId, creatorRole.rows[0].id]);
+    await query(`INSERT INTO user_roles (user_id, role_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`, [
+      newUserId,
+      creatorRole.rows[0].id,
+    ]);
   }
 
+  const displayName = fullName.trim();
   await query(
-    `INSERT INTO profiles (user_id, full_name, display_name, onboarding_step, onboarding_completed)
-     VALUES ($1, $2, $2, 1, FALSE)`,
-    [userId, nameTrimmed]
+    `INSERT INTO profiles (
+       user_id, full_name, display_name, avatar_url, referred_by_phone,
+       onboarding_step, onboarding_completed
+     ) VALUES ($1, $2, $3, $4, $5, 1, FALSE)`,
+    [newUserId, fullName.trim(), displayName, avatarUrl || null, validReferrerPhone]
   );
 
   await query(
     `INSERT INTO creator_profiles (user_id, member_status, membership_status, reciprocity_balance)
-     VALUES ($1, 'ACTIVE', 'PENDING', 2)`,
-    [userId]
+     VALUES ($1, 'ACTIVE', 'PENDING', 0)`,
+    [newUserId]
   );
 
-  await query(`INSERT INTO creator_goals (user_id) VALUES ($1)`, [userId]);
-  await query(`INSERT INTO analytics (user_id) VALUES ($1)`, [userId]);
-  await query(
-    `INSERT INTO reciprocity_ledger (user_id, delta, balance_after, entry_type, description)
-     VALUES ($1, 2, 2, 'INITIAL_SEED', 'Welcome reciprocity starter credit upon joining GEN V')`,
-    [userId]
-  );
+  await query(`INSERT INTO creator_goals (user_id) VALUES ($1)`, [newUserId]);
+  await query(`INSERT INTO analytics (user_id) VALUES ($1)`, [newUserId]);
 
-  await logActivity(userId, 'USER_REGISTERED', { email: cleanEmail });
+  if (youtubeChannel) {
+    await query(
+      `INSERT INTO youtube_channels (
+         user_id, channel_id, channel_url, channel_name, channel_handle,
+         description, thumbnail_url, verification_mode, verification_status,
+         google_oauth_verified, oauth_token_encrypted, subscribers_count, videos_count
+       ) VALUES ($1, $2, $3, $4, $5, $6, $7, 'OAUTH_API', 'VERIFIED', TRUE, $8, $9, $10)
+       ON CONFLICT (user_id) DO NOTHING`,
+      [
+        newUserId,
+        youtubeChannel.channelId || null,
+        youtubeChannel.channelUrl,
+        youtubeChannel.channelName,
+        youtubeChannel.channelHandle,
+        youtubeChannel.description || '',
+        youtubeChannel.thumbnailUrl || null,
+        oauthTokenEncrypted,
+        Number(youtubeChannel.subscribersCount || 0),
+        Number(youtubeChannel.videosCount || 0),
+      ]
+    );
+  }
 
-  const token = await issueFreshSessionToken(res, userId);
-  const user = await buildSessionPayload(userId);
-  res.status(201).json({
-    token,
-    user,
-    verificationPreviewToken: verifyToken,
-    message: 'Account created. Complete your profile and channel setup to get started.',
+  // Record PENDING referral (only awards +1 value once onboarding + payment + verification complete!)
+  if (validReferrerUserId && validReferrerUserId !== newUserId && validReferrerPhone) {
+    await query(
+      `INSERT INTO referrals (referrer_user_id, referred_user_id, referrer_phone_entered, status, value_awarded)
+       VALUES ($1, $2, $3, 'PENDING', 0)
+       ON CONFLICT (referred_user_id) DO NOTHING`,
+      [validReferrerUserId, newUserId, validReferrerPhone]
+    );
+  }
+
+  await logActivity(newUserId, primaryAccountId ? 'SECONDARY_ACCOUNT_ADDED' : 'USER_REGISTERED', {
+    method: 'google_oauth',
+    primaryAccountId,
+    accountSequence,
+    hasReferrer: Boolean(validReferrerUserId),
+  });
+
+  return { userId: newUserId, isNewUser: true };
+}
+
+// Initiate Google OAuth 2.0 (for Registration, Sign-In, Step 3 Verification, or Add Account)
+authRouter.post('/auth/google/init', async (req, res) => {
+  const {
+    intent = 'register',
+    referrerPhone = '',
+    primaryAccountUserId,
+    currentUserId,
+  } = req.body || {};
+
+  const validIntents = ['register', 'login', 'verify_step3', 'add_account'];
+  const cleanIntent = validIntents.includes(String(intent))
+    ? (String(intent) as OAuthStatePayload['intent'])
+    : 'register';
+
+  let cleanRefPhone: string | undefined;
+  if (cleanIntent === 'register' && String(referrerPhone || '').trim()) {
+    const refCheck = await resolveAndValidateReferrerPhone(referrerPhone);
+    if (!refCheck.valid) {
+      res.status(400).json({ error: refCheck.error });
+      return;
+    }
+    cleanRefPhone = refCheck.formattedPhone;
+  }
+
+  const stateToken = signOAuthState({
+    nonce: crypto.randomBytes(12).toString('hex'),
+    intent: cleanIntent,
+    referrerPhone: cleanRefPhone,
+    primaryAccountUserId: primaryAccountUserId ? String(primaryAccountUserId) : undefined,
+    currentUserId: currentUserId ? String(currentUserId) : undefined,
+  });
+
+  const proto = String(req.headers['x-forwarded-proto'] || req.protocol || 'http');
+  const host = String(req.headers['x-forwarded-host'] || req.headers.host || 'localhost:3000');
+  const origin = `${proto}://${host}`;
+
+  const oauthUrl = buildGoogleOAuthUrl(stateToken, origin);
+  if (oauthUrl) {
+    res.json({ configured: true, authUrl: oauthUrl, state: stateToken });
+    return;
+  }
+
+  res.json({
+    configured: false,
+    sandboxOAuthAvailable: true,
+    state: stateToken,
+    message:
+      'Google OAuth 2.0 Sandbox Consent ready (configure GOOGLE_CLIENT_ID & GOOGLE_CLIENT_SECRET in environment variables for live Google redirect).',
   });
 });
 
-// Email/password login (isolated from Founders Portal accounts)
+// Live Google OAuth 2.0 Redirect Callback
+authRouter.get('/auth/google/callback', async (req, res) => {
+  const code = String(req.query.code || '');
+  const state = String(req.query.state || '');
+  const statePayload = verifyOAuthState(state);
+
+  if (!code || !statePayload) {
+    res.redirect('/?oauth_error=Invalid+or+expired+Google+OAuth+session');
+    return;
+  }
+
+  try {
+    const proto = String(req.headers['x-forwarded-proto'] || req.protocol || 'http');
+    const host = String(req.headers['x-forwarded-host'] || req.headers.host || 'localhost:3000');
+    const origin = `${proto}://${host}`;
+
+    const exchanged = await exchangeGoogleOAuthCode(code, origin);
+    const { userId } = await provisionOrAuthenticateGoogleUser({
+      googleId: exchanged.googleId,
+      email: exchanged.email,
+      fullName: exchanged.fullName,
+      avatarUrl: exchanged.avatarUrl,
+      oauthTokenEncrypted: exchanged.oauthTokenEncrypted,
+      youtubeChannel: exchanged.youtubeChannel,
+      statePayload,
+    });
+
+    const token = await issueFreshSessionToken(res, userId);
+    res.redirect(`/?oauth_token=${encodeURIComponent(token)}`);
+  } catch (err: any) {
+    res.redirect(`/?oauth_error=${encodeURIComponent(err.message || 'Google OAuth failed')}`);
+  }
+});
+
+// Passwordless Sandbox Google OAuth Consent Exchange (active strictly when GOOGLE_CLIENT_ID is not set in env)
+authRouter.post('/auth/google/sandbox-consent', async (req, res) => {
+  if (isGoogleOAuthConfigured()) {
+    res.status(403).json({
+      error: 'Live Google OAuth is configured. Please use the standard Google OAuth redirect.',
+    });
+    return;
+  }
+
+  const { state, googleEmail, googleFullName, youtubeChannelUrl, youtubeChannelName } =
+    req.body || {};
+  const statePayload = verifyOAuthState(String(state || ''));
+  if (!statePayload) {
+    res.status(400).json({ error: 'OAuth session expired. Please click Continue with Google again.' });
+    return;
+  }
+
+  // For Step 3 verification of an authenticated user, default to their account email/name if omitted
+  let resolvedEmail = String(googleEmail || '').trim().toLowerCase();
+  let resolvedName = String(googleFullName || '').trim();
+
+  if (statePayload.intent === 'verify_step3' && statePayload.currentUserId && !resolvedEmail) {
+    const uRow = await query<{ email: string; full_name: string }>(
+      `SELECT u.email, COALESCE(p.full_name, 'Creator') AS full_name
+       FROM users u LEFT JOIN profiles p ON p.user_id = u.id
+       WHERE u.id = $1`,
+      [statePayload.currentUserId]
+    );
+    if (uRow.rows[0]) {
+      resolvedEmail = uRow.rows[0].email;
+      resolvedName = uRow.rows[0].full_name;
+    }
+  }
+
+  const emailCheck = validateEmail(resolvedEmail);
+  if (!emailCheck.valid) {
+    res.status(400).json({ error: emailCheck.error || 'Enter a valid Google account email.' });
+    return;
+  }
+  if (!resolvedName || resolvedName.length < 2) {
+    resolvedName = emailCheck.normalized.split('@')[0];
+  }
+
+  const deterministicGoogleId = `google-oauth-${crypto
+    .createHash('sha256')
+    .update(emailCheck.normalized)
+    .digest('hex')
+    .slice(0, 24)}`;
+
+  const handleSlug = `@${resolvedName.replace(/[^a-zA-Z0-9]/g, '') || 'Creator'}`;
+  const channelObj =
+    youtubeChannelUrl || youtubeChannelName || statePayload.intent === 'verify_step3'
+      ? {
+          channelId: `UC${crypto
+            .createHash('sha256')
+            .update(`yt:${emailCheck.normalized}`)
+            .digest('hex')
+            .slice(0, 22)}`,
+          channelUrl: String(youtubeChannelUrl || `https://www.youtube.com/${handleSlug}`).trim(),
+          channelName: String(youtubeChannelName || `${resolvedName} Channel`).trim(),
+          channelHandle: handleSlug,
+        }
+      : undefined;
+
+  try {
+    const { userId } = await provisionOrAuthenticateGoogleUser({
+      googleId: deterministicGoogleId,
+      email: emailCheck.normalized,
+      fullName: resolvedName,
+      oauthTokenEncrypted: encryptAtRest(`sandbox-oauth-token:${deterministicGoogleId}`),
+      youtubeChannel: channelObj,
+      statePayload,
+    });
+
+    const token = await issueFreshSessionToken(res, userId);
+    const sessionUser = await buildSessionPayload(userId);
+    res.json({ token, user: sessionUser });
+  } catch (err: any) {
+    res.status(400).json({ error: err.message || 'Google OAuth consent failed.' });
+  }
+});
+
+// Sign in (for existing accounts)
 authRouter.post('/auth/login', async (req, res) => {
   const { email, password } = req.body || {};
   const emailCheck = validateEmail(email);
   if (!emailCheck.valid || !password) {
-    res.status(400).json({ error: 'Please enter a valid email address and password.' });
+    res.status(400).json({ error: 'Email and password are required.' });
     return;
   }
-  const cleanEmail = emailCheck.normalized;
-  const uRes = await query<{ id: string; email: string; password_hash: string }>(
-    `SELECT id, email, password_hash FROM users WHERE email = $1`,
-    [cleanEmail]
+
+  const uRes = await query<{ id: string; password_hash: string }>(
+    `SELECT id, password_hash FROM users WHERE email = $1`,
+    [emailCheck.normalized]
   );
   if (uRes.rows.length === 0) {
     res.status(401).json({ error: 'Invalid email or password.' });
     return;
   }
+
   const u = uRes.rows[0];
   const valid = await bcrypt.compare(String(password), u.password_hash);
   if (!valid) {
@@ -317,44 +789,46 @@ authRouter.post('/auth/login', async (req, res) => {
   res.json({ token, user: sessionUser });
 });
 
-// Instant Demo Account Switcher (MVP.pdf §23)
-authRouter.post('/auth/demo-login', async (req, res) => {
-  const { email } = req.body || {};
-  const cleanEmail = String(email || 'creator@genv.africa').trim().toLowerCase();
-  const uRes = await query<{ id: string; email: string; is_demo: boolean }>(
-    `SELECT id, email, is_demo FROM users WHERE email = $1 AND is_demo = TRUE`,
-    [cleanEmail]
-  );
-  if (uRes.rows.length === 0) {
-    res.status(404).json({ error: 'Demo account not found.' });
-    return;
-  }
-
-  const u = uRes.rows[0];
-  await query(`UPDATE users SET last_login_at = NOW() WHERE id = $1`, [u.id]);
-  const sessionUser = await buildSessionPayload(u.id);
-  await logActivity(u.id, 'LOGIN', { method: 'demo_switcher' });
-
-  const token = await issueFreshSessionToken(res, u.id);
-  res.json({ token, user: sessionUser });
-});
-
-// Google Sign-In / OAuth URL initiator (MVP.pdf §4, §5, §22)
-authRouter.post('/auth/google/init', async (req, res) => {
-  const state = crypto.randomBytes(16).toString('hex');
-  const oauthUrl = buildGoogleOAuthUrl(state);
-  if (oauthUrl) {
-    res.json({ configured: true, authUrl: oauthUrl });
-    return;
-  }
+// Multi-Account Management ("Add Account" & Linked Account Switching — Part 4.1)
+authRouter.get('/accounts', requireAuth, async (req, res) => {
+  const group = await getLinkedAccountGroup(req.user!.id);
+  const discountCfg = await getMultiAccountDiscountConfig();
   res.json({
-    configured: false,
-    message:
-      'Google OAuth credentials (GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET) are not configured in environment variables yet. Use Email/Password sign-up or configure credentials in Admin → Settings.',
+    currentAccountId: req.user!.id,
+    primaryAccountId: group.rootPrimaryId,
+    accounts: group.accounts,
+    multiAccountDiscount: discountCfg,
   });
 });
 
-// Password Reset Request & Confirmation (MVP.pdf §4)
+authRouter.post('/accounts/switch', requireAuth, async (req, res) => {
+  const { targetAccountId } = req.body || {};
+  if (!targetAccountId) {
+    res.status(400).json({ error: 'Select a linked account to switch to.' });
+    return;
+  }
+
+  const group = await getLinkedAccountGroup(req.user!.id);
+  const allowed = group.accounts.some((a: any) => a.id === String(targetAccountId));
+  if (!allowed) {
+    res.status(403).json({
+      error: 'You can only switch between accounts linked under your Primary Account.',
+    });
+    return;
+  }
+
+  await query(`UPDATE users SET last_login_at = NOW() WHERE id = $1`, [String(targetAccountId)]);
+  await logActivity(String(targetAccountId), 'LINKED_ACCOUNT_SWITCHED', {
+    fromUserId: req.user!.id,
+    primaryAccountId: group.rootPrimaryId,
+  });
+
+  const token = await issueFreshSessionToken(res, String(targetAccountId));
+  const sessionUser = await buildSessionPayload(String(targetAccountId));
+  res.json({ token, user: sessionUser });
+});
+
+// Password Reset Request & Confirmation ("Reset Password")
 authRouter.post('/auth/forgot-password', async (req, res) => {
   const { email } = req.body || {};
   const cleanEmail = String(email || '').trim().toLowerCase();
@@ -373,7 +847,6 @@ authRouter.post('/auth/forgot-password', async (req, res) => {
 
   res.json({
     message: 'If an account exists for that email, a password reset code has been generated.',
-    // Surface token in dev/sandbox when SMTP is not attached so password reset can still be tested end-to-end
     sandboxResetCode: upd.rows.length > 0 && !upd.rows[0].is_demo ? resetToken : undefined,
   });
 });
@@ -381,7 +854,9 @@ authRouter.post('/auth/forgot-password', async (req, res) => {
 authRouter.post('/auth/reset-password', async (req, res) => {
   const { token, newPassword } = req.body || {};
   if (!token || !newPassword || String(newPassword).length < 8) {
-    res.status(400).json({ error: 'Valid reset code and a new password of at least 8 characters are required.' });
+    res.status(400).json({
+      error: 'Valid reset code and a new password of at least 8 characters are required.',
+    });
     return;
   }
   const hash = await bcrypt.hash(String(newPassword), 10);
@@ -393,18 +868,12 @@ authRouter.post('/auth/reset-password', async (req, res) => {
     [String(token).trim(), hash]
   );
   if (upd.rows.length === 0) {
-    res.status(400).json({ error: 'Reset code is invalid, expired, or belongs to a protected demo account.' });
+    res.status(400).json({
+      error: 'Reset code is invalid, expired, or belongs to a protected account.',
+    });
     return;
   }
   res.json({ message: 'Password updated successfully! You can now sign in.' });
-});
-
-authRouter.post('/auth/verify-email', requireAuth, async (req, res) => {
-  await query(`UPDATE users SET email_verified = TRUE, verification_token = NULL WHERE id = $1`, [
-    req.user!.id,
-  ]);
-  const updated = await buildSessionPayload(req.user!.id);
-  res.json({ message: 'Email verified!', user: updated });
 });
 
 authRouter.post('/auth/logout', (_req, res) => {

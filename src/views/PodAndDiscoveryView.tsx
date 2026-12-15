@@ -2,13 +2,14 @@ import React, { useEffect, useState } from 'react';
 import {
   ExternalLink,
   Flag,
-  Flame,
   MessageCircle,
   Search,
   ShieldCheck,
+  Sliders,
   Users,
+  Video,
 } from 'lucide-react';
-import { DemoBadge, RankBadge, StatusBadge } from '../components/BrandLogo';
+import { RankBadge, StatusBadge } from '../components/BrandLogo';
 import { apiFetch } from '../lib/api';
 
 interface PodDiscoveryProps {
@@ -23,11 +24,11 @@ export function PodAndDiscoveryView({ mode, niches, currentUserId }: PodDiscover
   const [isDiscoveryLeaderView, setIsDiscoveryLeaderView] = useState(false);
   const [loading, setLoading] = useState(true);
 
-  // Discovery filters
+  // Discovery filters (Part 9.1: All Creators | Pod Leaders | Admins)
   const [search, setSearch] = useState('');
   const [selectedNiche, setSelectedNiche] = useState('ALL');
   const [selectedRank, setSelectedRank] = useState('ALL');
-  const [collabFilter, setCollabFilter] = useState<'all' | 'collab' | 'mentor'>('all');
+  const [roleFilter, setRoleFilter] = useState<'all' | 'pod_leaders' | 'admins'>('all');
 
   // Confidential report modal
   const [reportTarget, setReportTarget] = useState<any | null>(null);
@@ -45,7 +46,7 @@ export function PodAndDiscoveryView({ mode, niches, currentUserId }: PodDiscover
       const qs = new URLSearchParams({
         niche: selectedNiche,
         rank: selectedRank,
-        filter: collabFilter,
+        filter: roleFilter,
         search,
       });
       apiFetch(`/discovery?${qs.toString()}`)
@@ -55,7 +56,7 @@ export function PodAndDiscoveryView({ mode, niches, currentUserId }: PodDiscover
         })
         .finally(() => setLoading(false));
     }
-  }, [mode, selectedNiche, selectedRank, collabFilter, search]);
+  }, [mode, selectedNiche, selectedRank, roleFilter, search]);
 
   async function handleSubmitReport(e: React.FormEvent) {
     e.preventDefault();
@@ -89,14 +90,13 @@ export function PodAndDiscoveryView({ mode, niches, currentUserId }: PodDiscover
     if (!pod) {
       return (
         <div className="p-8 rounded-2xl border border-slate-800 bg-[#11131C] text-center text-sm text-slate-400 studio-surface">
-          You have not been assigned to a Pod yet. Complete your account setup to join a Pod.
+          Assigning your Pod… Refresh in a moment.
         </div>
       );
     }
 
     return (
       <div className="space-y-6">
-        {/* Distinct Header for Pod Leaders vs Regular Creators */}
         <div
           className={`p-5 sm:p-6 rounded-2xl border studio-surface ${
             isLeader
@@ -107,24 +107,31 @@ export function PodAndDiscoveryView({ mode, niches, currentUserId }: PodDiscover
           <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
             <div>
               <div className="flex flex-wrap items-center gap-2 mb-1.5">
-                <span className="text-xs font-medium text-cyan-400">
-                  Pod #{String(pod.pod_number).padStart(2, '0')}
+                <span className="text-xs font-semibold text-cyan-400">
+                  Pod: Pod {String(pod.pod_number).padStart(2, '0')}
                 </span>
                 {isLeader && (
                   <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-cyan-500/15 border border-cyan-500/35 text-cyan-300 text-[11px] font-medium">
                     <ShieldCheck className="w-3 h-3" /> Pod Leader View
                   </span>
                 )}
+                <span className="text-[11px] text-slate-400">
+                  · Rotates automatically every 90 days
+                </span>
               </div>
               <h1 className="text-xl sm:text-2xl font-semibold tracking-tight">{pod.name}</h1>
               <p className="text-xs sm:text-sm text-slate-400 mt-1 max-w-2xl">{pod.description}</p>
               <div className="flex flex-wrap items-center gap-3 mt-3 text-xs text-slate-400">
                 <span>
-                  Pod Leader: <strong className="text-slate-200">{pod.leader_display_name || 'Assigned'}</strong>
+                  Pod Leader:{' '}
+                  <strong className="text-slate-200">{pod.leader_display_name || 'Assigned'}</strong>
                 </span>
                 <span>·</span>
                 <span>
-                  Capacity: <strong className="text-slate-200">{members.length} / {pod.capacity}</strong>
+                  Capacity:{' '}
+                  <strong className="text-slate-200">
+                    {members.length} / {Math.min(20, Number(pod.capacity || 20))}
+                  </strong>
                 </span>
               </div>
             </div>
@@ -141,7 +148,6 @@ export function PodAndDiscoveryView({ mode, niches, currentUserId }: PodDiscover
             )}
           </div>
 
-          {/* Pod Leader Operational Summary Strip */}
           {isLeader && podSummary && (
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mt-5 pt-5 border-t border-cyan-500/20">
               <div className="p-3 rounded-xl bg-slate-950/70 border border-slate-800 studio-surface-muted">
@@ -164,7 +170,7 @@ export function PodAndDiscoveryView({ mode, niches, currentUserId }: PodDiscover
           )}
         </div>
 
-        {/* Pod Members Roster (Never exposes phone numbers beneath names; shows WhatsApp outreach for Paused accounts to Pod Leaders) */}
+        {/* Pod Members Roster (<= 20 max) */}
         <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
           {members.map((m) => (
             <div
@@ -173,8 +179,8 @@ export function PodAndDiscoveryView({ mode, niches, currentUserId }: PodDiscover
                 isLeader && m.member_status === 'PAUSED'
                   ? 'border-rose-500/35 bg-rose-500/5'
                   : isLeader
-                    ? 'border-cyan-500/20 bg-[#11131C]'
-                    : 'border-slate-800 bg-[#11131C]'
+                  ? 'border-cyan-500/20 bg-[#11131C]'
+                  : 'border-slate-800 bg-[#11131C]'
               }`}
             >
               <div>
@@ -187,10 +193,9 @@ export function PodAndDiscoveryView({ mode, niches, currentUserId }: PodDiscover
                     )}
                     <RankBadge rank={m.current_rank} />
                     {isLeader && <StatusBadge status={m.member_status} />}
-                    {m.is_demo && <DemoBadge />}
                   </div>
-                  <span className="text-xs font-medium text-amber-400 inline-flex items-center gap-1">
-                    <Flame className="w-3.5 h-3.5" /> {m.current_streak}d
+                  <span className="text-xs text-slate-400 inline-flex items-center gap-1">
+                    <Video className="w-3.5 h-3.5 text-sky-400" /> {m.videos_count || 0}
                   </span>
                 </div>
 
@@ -204,13 +209,16 @@ export function PodAndDiscoveryView({ mode, niches, currentUserId }: PodDiscover
                     <div className="flex items-center justify-between text-[11px] text-slate-400 mb-1">
                       <span>Weekly progress</span>
                       <span className="text-slate-200 font-medium">
-                        {m.weekly_actions_done || 0}/{m.weekly_actions_target || 21} ({Math.round(m.weekly_completion_pct || 0)}%)
+                        {m.weekly_actions_done || 0}/{m.weekly_actions_target || 21} (
+                        {Math.round(m.weekly_completion_pct || 0)}%)
                       </span>
                     </div>
                     <div className="h-1.5 rounded-full bg-slate-900 overflow-hidden">
                       <div
                         className="h-full rounded-full bg-cyan-400"
-                        style={{ width: `${Math.min(100, Math.round(m.weekly_completion_pct || 0))}%` }}
+                        style={{
+                          width: `${Math.min(100, Math.round(m.weekly_completion_pct || 0))}%`,
+                        }}
                       />
                     </div>
                   </div>
@@ -250,40 +258,70 @@ export function PodAndDiscoveryView({ mode, niches, currentUserId }: PodDiscover
     );
   }
 
-  // DISCOVERY DIRECTORY MODE
+  // DISCOVERY DIRECTORY MODE (Part 9: All Creators | Pod Leaders | Admins + Pod: Pod XX on every card!)
   return (
     <div className="space-y-6">
       <div
-        className={`p-5 sm:p-6 rounded-2xl border studio-surface ${
+        className={`p-5 sm:p-6 rounded-2xl border space-y-4 studio-surface ${
           isDiscoveryLeaderView
             ? 'border-cyan-500/40 bg-gradient-to-br from-cyan-950/25 via-[#11131C] to-[#11131C]'
             : 'border-slate-800 bg-[#11131C]'
         }`}
       >
-        <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
-            {isDiscoveryLeaderView && (
-              <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-cyan-500/15 border border-cyan-500/30 text-cyan-300 text-[11px] font-medium mb-2">
-                <Users className="w-3 h-3" /> Pod Leader Directory View
-              </div>
-            )}
             <h1 className="text-xl sm:text-2xl font-semibold tracking-tight">Creator Discovery</h1>
             <p className="text-xs sm:text-sm text-slate-400 mt-1">
-              {isDiscoveryLeaderView
-                ? 'Cross-Pod creator directory with Pod placement, publishing cadence, and consistency metrics.'
-                : 'Find creators across niches for collaborations and peer mentorship.'}
+              Explore creators, Pod Leaders, and Admins across GEN V Pods.
             </p>
+          </div>
+
+          {/* 3 Mandatory Filter Tabs: All Creators | Pod Leaders | Admins */}
+          <div className="inline-flex p-1 rounded-xl bg-slate-950 border border-slate-800 text-xs font-semibold studio-surface-muted self-start">
+            <button
+              type="button"
+              onClick={() => setRoleFilter('all')}
+              className={`px-3 py-1.5 rounded-lg transition ${
+                roleFilter === 'all'
+                  ? 'bg-rose-600 text-white keep-white'
+                  : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              All Creators
+            </button>
+            <button
+              type="button"
+              onClick={() => setRoleFilter('pod_leaders')}
+              className={`px-3 py-1.5 rounded-lg transition ${
+                roleFilter === 'pod_leaders'
+                  ? 'bg-rose-600 text-white keep-white'
+                  : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              Pod Leaders
+            </button>
+            <button
+              type="button"
+              onClick={() => setRoleFilter('admins')}
+              className={`px-3 py-1.5 rounded-lg transition ${
+                roleFilter === 'admins'
+                  ? 'bg-rose-600 text-white keep-white'
+                  : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              Admins
+            </button>
           </div>
         </div>
 
-        <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-3">
+        <div className="grid sm:grid-cols-3 gap-3">
           <div className="relative">
             <Search className="w-4 h-4 text-slate-500 absolute left-3 top-2.5" />
             <input
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search name, channel, city…"
+              placeholder="Search name, channel, city, or Pod…"
               className="w-full pl-9 pr-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs"
             />
           </div>
@@ -313,16 +351,6 @@ export function PodAndDiscoveryView({ mode, niches, currentUserId }: PodDiscover
               </option>
             ))}
           </select>
-
-          <select
-            value={collabFilter}
-            onChange={(e) => setCollabFilter(e.target.value as any)}
-            className="px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs"
-          >
-            <option value="all">All Creators</option>
-            <option value="collab">Open to Collaboration</option>
-            <option value="mentor">Available to Mentor</option>
-          </select>
         </div>
       </div>
 
@@ -334,88 +362,95 @@ export function PodAndDiscoveryView({ mode, niches, currentUserId }: PodDiscover
 
       {loading ? (
         <div className="p-10 text-center text-sm text-slate-400">Searching creators…</div>
+      ) : creators.length === 0 ? (
+        <div className="p-8 rounded-2xl border border-slate-800 bg-[#11131C] text-center text-sm text-slate-400 studio-surface">
+          No matching creators found for the selected filter.
+        </div>
       ) : (
         <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
-          {creators.map((c) => (
-            <div
-              key={c.user_id}
-              className={`p-5 rounded-2xl border flex flex-col justify-between studio-surface ${
-                isDiscoveryLeaderView
-                  ? 'border-cyan-500/20 bg-[#11131C]'
-                  : 'border-slate-800 bg-[#11131C]'
-              }`}
-            >
-              <div>
-                <div className="flex items-center justify-between gap-2 mb-2">
-                  <div className="flex items-center gap-1.5 flex-wrap">
-                    <RankBadge rank={c.current_rank} />
-                    {isDiscoveryLeaderView && c.pod_number && (
-                      <span className="px-2 py-0.5 rounded-md bg-cyan-500/12 text-cyan-300 text-[10px] font-medium">
-                        Pod #{String(c.pod_number).padStart(2, '0')}
-                      </span>
-                    )}
-                    {c.is_demo && <DemoBadge />}
+          {creators.map((c) => {
+            const podDisplay =
+              c.pod_label ||
+              (c.pod_number ? `Pod ${String(c.pod_number).padStart(2, '0')}` : 'Pod 01');
+
+            return (
+              <div
+                key={c.user_id}
+                className="p-5 rounded-2xl border border-slate-800 bg-[#11131C] flex flex-col justify-between studio-surface"
+              >
+                <div>
+                  <div className="flex items-center justify-between gap-2 mb-2">
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <RankBadge rank={c.current_rank} />
+                      {c.is_pod_leader && (
+                        <span className="px-2 py-0.5 rounded-md bg-cyan-500/15 border border-cyan-500/30 text-cyan-300 text-[10px] font-semibold inline-flex items-center gap-1">
+                          <ShieldCheck className="w-3 h-3" /> Pod Leader
+                        </span>
+                      )}
+                      {c.is_admin && (
+                        <span className="px-2 py-0.5 rounded-md bg-amber-500/15 border border-amber-500/30 text-amber-300 text-[10px] font-semibold inline-flex items-center gap-1">
+                          <Sliders className="w-3 h-3" /> Admin
+                        </span>
+                      )}
+                    </div>
+
+                    {/* Mandatory Pod Label on Every Creator Card (Part 9.2) */}
+                    <span className="px-2 py-0.5 rounded-md bg-slate-900 border border-slate-700 text-cyan-300 text-[11px] font-semibold inline-flex items-center gap-1 shrink-0">
+                      <Users className="w-3 h-3" /> Pod: {podDisplay}
+                    </span>
                   </div>
-                  <span className="text-xs font-medium text-amber-400 inline-flex items-center gap-1">
-                    <Flame className="w-3.5 h-3.5" /> {c.current_streak}d
-                  </span>
-                </div>
 
-                <h3 className="font-semibold text-base text-slate-100">{c.display_name}</h3>
-                <div className="text-xs text-rose-400 font-medium">
-                  {c.niche_name || 'Creator'} · {c.city}, {c.country}
-                </div>
+                  <h3 className="font-semibold text-base text-slate-100">{c.display_name}</h3>
+                  <div className="text-xs text-rose-400 font-medium">
+                    {c.niche_name || 'Creator'} · {c.city}, {c.country}
+                  </div>
 
-                {c.bio && (
-                  <p className="text-xs text-slate-400 mt-2 line-clamp-2 leading-relaxed">{c.bio}</p>
-                )}
+                  {c.bio && (
+                    <p className="text-xs text-slate-400 mt-2 line-clamp-2 leading-relaxed">
+                      {c.bio}
+                    </p>
+                  )}
 
-                {isDiscoveryLeaderView && (
                   <div className="mt-3 pt-2.5 border-t border-slate-800/70 flex items-center justify-between text-[11px] text-slate-400">
-                    <span>Consistency: <strong className="text-slate-200">{Math.round(c.completion_rate_pct || 100)}%</strong></span>
-                    <span>30d videos: <strong className="text-slate-200">{c.videos_published_30d || 0}</strong></span>
+                    <span>
+                      Published Videos:{' '}
+                      <strong className="text-slate-200">{c.videos_count || 0}</strong>
+                    </span>
+                    <span>
+                      30d Uploads:{' '}
+                      <strong className="text-slate-200">{c.videos_published_30d || 0}</strong>
+                    </span>
                   </div>
-                )}
+                </div>
 
-                <div className="flex flex-wrap gap-1.5 mt-3">
-                  {c.open_to_collab && (
-                    <span className="px-2 py-0.5 rounded bg-emerald-500/10 text-emerald-400 text-[10px] font-medium">
-                      Open to Collab
+                <div className="mt-4 pt-3 border-t border-slate-800/80 flex items-center justify-between text-xs">
+                  <a
+                    href={c.channel_url}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="font-medium text-slate-200 hover:text-rose-400 inline-flex items-center gap-1"
+                  >
+                    {c.channel_handle || 'View Channel'} <ExternalLink className="w-3 h-3" />
+                  </a>
+
+                  <div className="flex items-center gap-2">
+                    <span className="text-slate-400">
+                      {(c.subscribers_count || 0).toLocaleString()} subs
                     </span>
-                  )}
-                  {c.open_to_mentor && (
-                    <span className="px-2 py-0.5 rounded bg-violet-500/12 text-violet-300 text-[10px] font-medium">
-                      Mentor
-                    </span>
-                  )}
+                    {c.user_id !== currentUserId && (
+                      <button
+                        onClick={() => setReportTarget(c)}
+                        title="Report violation to Admins"
+                        className="p-1 text-slate-500 hover:text-rose-400"
+                      >
+                        <Flag className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
                 </div>
               </div>
-
-              <div className="mt-4 pt-3 border-t border-slate-800/80 flex items-center justify-between text-xs">
-                <a
-                  href={c.channel_url}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="font-medium text-slate-200 hover:text-rose-400 inline-flex items-center gap-1"
-                >
-                  {c.channel_handle || 'View Channel'} <ExternalLink className="w-3 h-3" />
-                </a>
-
-                <div className="flex items-center gap-2">
-                  <span className="text-slate-400">{(c.subscribers_count || 0).toLocaleString()} subs</span>
-                  {c.user_id !== currentUserId && (
-                    <button
-                      onClick={() => setReportTarget(c)}
-                      title="Report violation"
-                      className="p-1 text-slate-500 hover:text-rose-400"
-                    >
-                      <Flag className="w-3.5 h-3.5" />
-                    </button>
-                  )}
-                </div>
-              </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
       )}
 
@@ -425,7 +460,7 @@ export function PodAndDiscoveryView({ mode, niches, currentUserId }: PodDiscover
           <div className="w-full max-w-md rounded-2xl border border-slate-800 bg-[#11131C] p-6 studio-surface">
             <h3 className="text-base font-semibold mb-1">Report {reportTarget.display_name}</h3>
             <p className="text-xs text-slate-400 mb-4">
-              Reports are confidential and reviewed by Moderators within 72 hours.
+              Reports are confidential and reviewed by GEN V Admins within 72 hours.
             </p>
             <form onSubmit={handleSubmitReport} className="space-y-3">
               <select
@@ -433,8 +468,8 @@ export function PodAndDiscoveryView({ mode, niches, currentUserId }: PodDiscover
                 onChange={(e) => setReportCategory(e.target.value)}
                 className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs"
               >
-                <option value="SPAM">Spam or Unrelated Comments</option>
-                <option value="FAKE_ACTIVITY">Fake Subscription Activity</option>
+                <option value="SPAM">Spam or Misleading Activity</option>
+                <option value="FAKE_ACTIVITY">Artificial / Policy-Violating Activity</option>
                 <option value="HARASSMENT">Harassment or Misconduct</option>
                 <option value="INAPPROPRIATE_CONTENT">Prohibited Channel Content</option>
                 <option value="IP_VIOLATION">Copyright Violation</option>
@@ -444,7 +479,7 @@ export function PodAndDiscoveryView({ mode, niches, currentUserId }: PodDiscover
                 required
                 value={reportDesc}
                 onChange={(e) => setReportDesc(e.target.value)}
-                placeholder="Provide clear details for the moderation team."
+                placeholder="Provide clear details for the Admin team."
                 className="w-full p-3 rounded-xl bg-slate-950 border border-slate-800 text-xs"
               />
               <div className="flex justify-end gap-2">

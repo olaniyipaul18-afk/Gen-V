@@ -11,8 +11,8 @@ import { PGlite } from "@electric-sql/pglite";
 import pg from "pg";
 
 // server/db/sqlStrings.ts
-var SCHEMA_SQL = "-- ============================================================================\n-- GEN V \u2014 Production PostgreSQL Schema\n-- ============================================================================\n\n-- 1. Core Identity & Roles\nCREATE TABLE IF NOT EXISTS users (\n  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),\n  email TEXT NOT NULL UNIQUE,\n  password_hash TEXT NOT NULL,\n  google_id TEXT UNIQUE,\n  email_verified BOOLEAN NOT NULL DEFAULT FALSE,\n  verification_token TEXT,\n  reset_token TEXT,\n  reset_token_expires TIMESTAMPTZ,\n  is_demo BOOLEAN NOT NULL DEFAULT FALSE,\n  last_login_at TIMESTAMPTZ,\n  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),\n  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()\n);\n\nCREATE TABLE IF NOT EXISTS roles (\n  id SERIAL PRIMARY KEY,\n  slug TEXT NOT NULL UNIQUE,\n  name TEXT NOT NULL,\n  description TEXT NOT NULL,\n  permission_tier TEXT NOT NULL DEFAULT 'creator' CHECK (permission_tier IN ('creator', 'pod_leader', 'admin_moderator', 'community_admin', 'founder')),\n  is_system_role BOOLEAN NOT NULL DEFAULT FALSE,\n  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()\n);\n\nCREATE TABLE IF NOT EXISTS user_roles (\n  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),\n  user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,\n  role_id INTEGER NOT NULL REFERENCES roles(id) ON DELETE CASCADE,\n  assigned_by UUID REFERENCES users(id) ON DELETE SET NULL,\n  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),\n  UNIQUE (user_id, role_id)\n);\n\n-- 2. Profiles (with encrypted WhatsApp + optional Alternative phone & NDPA compliance)\nCREATE TABLE IF NOT EXISTS profiles (\n  user_id UUID PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,\n  full_name TEXT NOT NULL,\n  display_name TEXT NOT NULL,\n  avatar_url TEXT,\n  country TEXT NOT NULL DEFAULT 'Nigeria',\n  city TEXT NOT NULL DEFAULT 'Lagos',\n  timezone TEXT NOT NULL DEFAULT 'Africa/Lagos',\n  bio TEXT DEFAULT '',\n  phone_encrypted TEXT,\n  alt_phone_encrypted TEXT,\n  date_of_birth DATE,\n  adult_confirmed BOOLEAN NOT NULL DEFAULT FALSE,\n  ndpa_consent BOOLEAN NOT NULL DEFAULT FALSE,\n  ndpa_consent_at TIMESTAMPTZ,\n  terms_accepted BOOLEAN NOT NULL DEFAULT FALSE,\n  terms_accepted_at TIMESTAMPTZ,\n  onboarding_step INTEGER NOT NULL DEFAULT 1,\n  onboarding_completed BOOLEAN NOT NULL DEFAULT FALSE,\n  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()\n);\n\n-- 3. Tracks, Niches & Sub-Niches\nCREATE TABLE IF NOT EXISTS tracks (\n  id SERIAL PRIMARY KEY,\n  slug TEXT NOT NULL UNIQUE,\n  name TEXT NOT NULL,\n  description TEXT NOT NULL,\n  min_uploads_per_month INTEGER NOT NULL DEFAULT 4,\n  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()\n);\n\nCREATE TABLE IF NOT EXISTS niches (\n  id SERIAL PRIMARY KEY,\n  name TEXT NOT NULL UNIQUE,\n  slug TEXT NOT NULL UNIQUE,\n  category_group TEXT NOT NULL DEFAULT 'General',\n  is_active BOOLEAN NOT NULL DEFAULT TRUE,\n  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()\n);\n\nCREATE TABLE IF NOT EXISTS sub_niches (\n  id SERIAL PRIMARY KEY,\n  niche_id INTEGER NOT NULL REFERENCES niches(id) ON DELETE CASCADE,\n  name TEXT NOT NULL,\n  slug TEXT NOT NULL,\n  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),\n  UNIQUE (niche_id, slug)\n);\n\n-- 4. Creator Profiles, Niches, Skills, Goals & YouTube Channels\nCREATE TABLE IF NOT EXISTS creator_profiles (\n  user_id UUID PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,\n  track_id INTEGER REFERENCES tracks(id) ON DELETE SET NULL,\n  primary_niche_id INTEGER REFERENCES niches(id) ON DELETE SET NULL,\n  posting_frequency_monthly INTEGER NOT NULL DEFAULT 4 CHECK (posting_frequency_monthly >= 1),\n  member_status TEXT NOT NULL DEFAULT 'ACTIVE' CHECK (member_status IN ('ACTIVE', 'WARNING', 'PAUSED', 'SUSPENDED', 'EVICTED')),\n  warning_started_at TIMESTAMPTZ,\n  paused_at TIMESTAMPTZ,\n  pause_reason TEXT,\n  warnings_90d_count INTEGER NOT NULL DEFAULT 0,\n  current_streak INTEGER NOT NULL DEFAULT 0,\n  longest_streak INTEGER NOT NULL DEFAULT 0,\n  reciprocity_balance INTEGER NOT NULL DEFAULT 0,\n  current_rank TEXT NOT NULL DEFAULT 'Seed' CHECK (current_rank IN ('Seed', 'Spark', 'Riser', 'Builder', 'Trailblazer', 'Icon')),\n  membership_status TEXT NOT NULL DEFAULT 'ACTIVE' CHECK (membership_status IN ('PENDING', 'ACTIVE', 'PAST_DUE', 'WAIVED')),\n  membership_approved_at TIMESTAMPTZ DEFAULT NOW(),\n  target_completion_date DATE DEFAULT (CURRENT_DATE + INTERVAL '360 days'),\n  open_to_collab BOOLEAN NOT NULL DEFAULT TRUE,\n  open_to_mentor BOOLEAN NOT NULL DEFAULT FALSE,\n  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),\n  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()\n);\n\nCREATE TABLE IF NOT EXISTS creator_niches (\n  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),\n  user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,\n  niche_id INTEGER NOT NULL REFERENCES niches(id) ON DELETE CASCADE,\n  sub_niche_id INTEGER REFERENCES sub_niches(id) ON DELETE SET NULL,\n  is_primary BOOLEAN NOT NULL DEFAULT FALSE,\n  UNIQUE (user_id, niche_id)\n);\n\nCREATE TABLE IF NOT EXISTS creator_skills (\n  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),\n  user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,\n  skill_name TEXT NOT NULL,\n  proficiency TEXT NOT NULL DEFAULT 'Intermediate',\n  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()\n);\n\nCREATE TABLE IF NOT EXISTS creator_goals (\n  user_id UUID PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,\n  baseline_subscribers INTEGER NOT NULL DEFAULT 0,\n  target_subscribers INTEGER NOT NULL DEFAULT 1000,\n  baseline_watch_hours INTEGER NOT NULL DEFAULT 0,\n  target_watch_hours INTEGER NOT NULL DEFAULT 4000,\n  baseline_shorts_views INTEGER NOT NULL DEFAULT 0,\n  baseline_videos_count INTEGER NOT NULL DEFAULT 0,\n  monthly_upload_goal INTEGER NOT NULL DEFAULT 4,\n  target_date DATE NOT NULL DEFAULT (CURRENT_DATE + INTERVAL '360 days'),\n  personal_why TEXT DEFAULT '',\n  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()\n);\n\nCREATE TABLE IF NOT EXISTS youtube_channels (\n  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),\n  user_id UUID NOT NULL UNIQUE REFERENCES users(id) ON DELETE CASCADE,\n  channel_id TEXT,\n  channel_url TEXT NOT NULL,\n  channel_name TEXT NOT NULL,\n  channel_handle TEXT,\n  description TEXT DEFAULT '',\n  category TEXT DEFAULT 'Entertainment',\n  thumbnail_url TEXT,\n  verification_mode TEXT NOT NULL DEFAULT 'MANUAL_ADMIN' CHECK (verification_mode IN ('OAUTH_API', 'PUBLIC_API', 'MANUAL_ADMIN')),\n  verification_status TEXT NOT NULL DEFAULT 'VERIFIED' CHECK (verification_status IN ('PENDING', 'VERIFIED', 'REJECTED')),\n  oauth_token_encrypted TEXT,\n  subscribers_count INTEGER NOT NULL DEFAULT 0,\n  watch_hours INTEGER NOT NULL DEFAULT 0,\n  shorts_views INTEGER NOT NULL DEFAULT 0,\n  videos_count INTEGER NOT NULL DEFAULT 0,\n  last_synced_at TIMESTAMPTZ DEFAULT NOW(),\n  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()\n);\n\n-- 5. Pods (with Quarterly Policy Audit Scheduling), Pod Members & Weekly Commitments\nCREATE TABLE IF NOT EXISTS pods (\n  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),\n  pod_number INTEGER NOT NULL UNIQUE,\n  name TEXT NOT NULL,\n  description TEXT NOT NULL DEFAULT '',\n  capacity INTEGER NOT NULL DEFAULT 40,\n  leader_user_id UUID REFERENCES users(id) ON DELETE SET NULL,\n  whatsapp_link TEXT DEFAULT '',\n  focus_niches JSONB NOT NULL DEFAULT '[]'::jsonb,\n  cohort_cycle TEXT NOT NULL DEFAULT 'Cohort 1 \u2014 360-Day Cycle',\n  last_policy_audit_at TIMESTAMPTZ,\n  next_policy_audit_due_at TIMESTAMPTZ DEFAULT (NOW() + INTERVAL '90 days'),\n  last_policy_audit_notes TEXT,\n  is_active BOOLEAN NOT NULL DEFAULT TRUE,\n  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()\n);\n\nCREATE TABLE IF NOT EXISTS pod_members (\n  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),\n  pod_id UUID NOT NULL REFERENCES pods(id) ON DELETE CASCADE,\n  user_id UUID NOT NULL UNIQUE REFERENCES users(id) ON DELETE CASCADE,\n  role_in_pod TEXT NOT NULL DEFAULT 'MEMBER' CHECK (role_in_pod IN ('MEMBER', 'POD_LEADER')),\n  flagged_inactive BOOLEAN NOT NULL DEFAULT FALSE,\n  flag_note TEXT,\n  flagged_at TIMESTAMPTZ,\n  joined_at TIMESTAMPTZ NOT NULL DEFAULT NOW()\n);\n\nCREATE TABLE IF NOT EXISTS commitments (\n  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),\n  user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,\n  week_start DATE NOT NULL,\n  daily_actions_target INTEGER NOT NULL DEFAULT 21,\n  daily_actions_completed INTEGER NOT NULL DEFAULT 0,\n  videos_target INTEGER NOT NULL DEFAULT 1,\n  videos_published INTEGER NOT NULL DEFAULT 0,\n  completion_pct NUMERIC(5,2) NOT NULL DEFAULT 0,\n  status TEXT NOT NULL DEFAULT 'ON_TRACK' CHECK (status IN ('ON_TRACK', 'AT_RISK', 'COMPLETED', 'MISSED')),\n  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),\n  UNIQUE (user_id, week_start)\n);\n\n-- 6. Daily Action Engine, Central Verification & Reciprocity Ledger\nCREATE TABLE IF NOT EXISTS assignments (\n  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),\n  cycle_date DATE NOT NULL DEFAULT CURRENT_DATE,\n  slot_number INTEGER NOT NULL DEFAULT 1 CHECK (slot_number BETWEEN 1 AND 10),\n  subscriber_user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,\n  target_user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,\n  target_channel_id UUID REFERENCES youtube_channels(id) ON DELETE SET NULL,\n  match_reason TEXT NOT NULL DEFAULT 'NICHE_ADJACENT' CHECK (match_reason IN ('NICHE_ADJACENT', 'POD_CROSS_POLLINATION', 'FAIR_ROTATION', 'MANUAL_ADMIN')),\n  status TEXT NOT NULL DEFAULT 'PENDING' CHECK (status IN ('PENDING', 'SUBMITTED_PROOF', 'VERIFIED', 'FAILED', 'EXPIRED', 'CANCELLED')),\n  opened_channel BOOLEAN NOT NULL DEFAULT FALSE,\n  watched_sample BOOLEAN NOT NULL DEFAULT FALSE,\n  left_comment BOOLEAN NOT NULL DEFAULT FALSE,\n  deadline_utc TIMESTAMPTZ NOT NULL,\n  assigned_by UUID REFERENCES users(id) ON DELETE SET NULL,\n  completed_at TIMESTAMPTZ,\n  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),\n  CHECK (subscriber_user_id <> target_user_id)\n);\n\nCREATE TABLE IF NOT EXISTS assignment_actions (\n  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),\n  assignment_id UUID NOT NULL REFERENCES assignments(id) ON DELETE CASCADE,\n  actor_user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,\n  action_type TEXT NOT NULL,\n  metadata JSONB NOT NULL DEFAULT '{}'::jsonb,\n  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()\n);\n\nCREATE TABLE IF NOT EXISTS verification_records (\n  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),\n  assignment_id UUID NOT NULL UNIQUE REFERENCES assignments(id) ON DELETE CASCADE,\n  method TEXT NOT NULL CHECK (method IN ('YOUTUBE_OAUTH_API', 'YOUTUBE_PUBLIC_API', 'CENTRAL_SYSTEM_VERIFIED', 'SCREENSHOT_PROOF', 'ADMIN_OVERRIDE')),\n  proof_reference TEXT DEFAULT '',\n  watched_video_title TEXT DEFAULT '',\n  comment_excerpt TEXT DEFAULT '',\n  screenshot_data_url TEXT,\n  status TEXT NOT NULL DEFAULT 'APPROVED' CHECK (status IN ('PENDING_REVIEW', 'APPROVED', 'REJECTED')),\n  reviewed_by UUID REFERENCES users(id) ON DELETE SET NULL,\n  reviewed_at TIMESTAMPTZ,\n  rejection_reason TEXT,\n  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()\n);\n\nCREATE TABLE IF NOT EXISTS reciprocity_ledger (\n  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),\n  user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,\n  assignment_id UUID REFERENCES assignments(id) ON DELETE SET NULL,\n  delta INTEGER NOT NULL,\n  balance_after INTEGER NOT NULL,\n  entry_type TEXT NOT NULL CHECK (entry_type IN ('OUTBOUND_COMPLETED', 'INBOUND_ASSIGNED', 'ADMIN_ADJUSTMENT', 'INITIAL_SEED')),\n  description TEXT NOT NULL,\n  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()\n);\n\n-- 7. Member Status Timeline, Leave of Absence & Appeals\nCREATE TABLE IF NOT EXISTS member_status_history (\n  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),\n  user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,\n  previous_status TEXT NOT NULL,\n  new_status TEXT NOT NULL,\n  reason TEXT NOT NULL,\n  triggered_by TEXT NOT NULL CHECK (triggered_by IN ('AUTOMATION_ENGINE', 'ADMIN', 'MODERATOR', 'FOUNDER', 'POD_LEADER_FLAG', 'LEAVE_OF_ABSENCE', 'AUTO_RECOVERY')),\n  actor_user_id UUID REFERENCES users(id) ON DELETE SET NULL,\n  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()\n);\n\nCREATE TABLE IF NOT EXISTS leave_requests (\n  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),\n  user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,\n  reason_category TEXT NOT NULL CHECK (reason_category IN ('ILLNESS', 'TRAVEL', 'EXAMS', 'FAMILY', 'PRODUCTION_BREAK', 'OTHER')),\n  reason_detail TEXT NOT NULL,\n  days_requested INTEGER NOT NULL CHECK (days_requested BETWEEN 1 AND 3),\n  start_date DATE NOT NULL,\n  end_date DATE NOT NULL,\n  status TEXT NOT NULL DEFAULT 'APPROVED' CHECK (status IN ('PENDING', 'APPROVED', 'COMPLETED', 'REJECTED')),\n  reviewed_by UUID REFERENCES users(id) ON DELETE SET NULL,\n  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()\n);\n\nCREATE TABLE IF NOT EXISTS appeals (\n  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),\n  user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,\n  status_at_appeal TEXT NOT NULL,\n  appeal_reason TEXT NOT NULL,\n  supporting_evidence TEXT DEFAULT '',\n  status TEXT NOT NULL DEFAULT 'OPEN' CHECK (status IN ('OPEN', 'UNDER_REVIEW', 'APPROVED', 'DENIED')),\n  decided_by UUID REFERENCES users(id) ON DELETE SET NULL,\n  decision_note TEXT,\n  decided_at TIMESTAMPTZ,\n  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()\n);\n\n-- 8. Analytics, Snapshots, Milestones, Achievements & Consistency Ranking\nCREATE TABLE IF NOT EXISTS analytics (\n  user_id UUID PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,\n  current_subscribers INTEGER NOT NULL DEFAULT 0,\n  subscribers_gained_30d INTEGER NOT NULL DEFAULT 0,\n  subscribers_gained_total INTEGER NOT NULL DEFAULT 0,\n  watch_hours_total INTEGER NOT NULL DEFAULT 0,\n  watch_hours_30d INTEGER NOT NULL DEFAULT 0,\n  shorts_views_total INTEGER NOT NULL DEFAULT 0,\n  videos_published_total INTEGER NOT NULL DEFAULT 0,\n  videos_published_30d INTEGER NOT NULL DEFAULT 0,\n  completion_rate_pct NUMERIC(5,2) NOT NULL DEFAULT 100.0,\n  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()\n);\n\nCREATE TABLE IF NOT EXISTS analytics_snapshots (\n  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),\n  user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,\n  snapshot_date DATE NOT NULL,\n  subscribers INTEGER NOT NULL DEFAULT 0,\n  watch_hours INTEGER NOT NULL DEFAULT 0,\n  shorts_views INTEGER NOT NULL DEFAULT 0,\n  videos_count INTEGER NOT NULL DEFAULT 0,\n  daily_actions_completed INTEGER NOT NULL DEFAULT 0,\n  UNIQUE (user_id, snapshot_date)\n);\n\nCREATE TABLE IF NOT EXISTS milestones (\n  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),\n  user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,\n  threshold INTEGER NOT NULL CHECK (threshold IN (100, 250, 500, 750, 1000)),\n  rank_name TEXT NOT NULL CHECK (rank_name IN ('Spark', 'Riser', 'Builder', 'Trailblazer', 'Icon')),\n  achieved_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),\n  UNIQUE (user_id, threshold)\n);\n\nCREATE TABLE IF NOT EXISTS achievements (\n  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),\n  user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,\n  badge_slug TEXT NOT NULL,\n  badge_name TEXT NOT NULL,\n  badge_description TEXT NOT NULL,\n  awarded_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),\n  UNIQUE (user_id, badge_slug)\n);\n\nCREATE TABLE IF NOT EXISTS ranking (\n  user_id UUID PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,\n  pod_id UUID REFERENCES pods(id) ON DELETE SET NULL,\n  consistency_score NUMERIC(6,2) NOT NULL DEFAULT 0,\n  community_rank_pos INTEGER NOT NULL DEFAULT 1,\n  pod_rank_pos INTEGER NOT NULL DEFAULT 1,\n  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()\n);\n\n-- 9. Membership Subscriptions (\u20A61,000/month)\nCREATE TABLE IF NOT EXISTS subscription_payments (\n  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),\n  user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,\n  amount_ngn INTEGER NOT NULL DEFAULT 1000,\n  currency TEXT NOT NULL DEFAULT 'NGN',\n  provider TEXT NOT NULL DEFAULT 'PAYSTACK' CHECK (provider IN ('PAYSTACK', 'MANUAL_ADMIN', 'DEMO_GRANT')),\n  reference TEXT NOT NULL UNIQUE,\n  billing_period_start DATE NOT NULL DEFAULT CURRENT_DATE,\n  billing_period_end DATE NOT NULL DEFAULT (CURRENT_DATE + INTERVAL '30 days'),\n  status TEXT NOT NULL DEFAULT 'PAID' CHECK (status IN ('PAID', 'PENDING', 'FAILED')),\n  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()\n);\n\n-- 10. Academy, Events, Collaborations, Challenges & Discussions Tables (Preserved)\nCREATE TABLE IF NOT EXISTS training_programs (\n  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),\n  title TEXT NOT NULL,\n  category TEXT NOT NULL,\n  level TEXT NOT NULL DEFAULT 'All Creators',\n  duration_minutes INTEGER NOT NULL DEFAULT 45,\n  instructor_name TEXT NOT NULL,\n  instructor_role TEXT NOT NULL,\n  summary TEXT NOT NULL,\n  modules_json JSONB NOT NULL DEFAULT '[]'::jsonb,\n  enrolled_count INTEGER NOT NULL DEFAULT 0,\n  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()\n);\n\nCREATE TABLE IF NOT EXISTS program_enrollments (\n  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),\n  program_id UUID NOT NULL REFERENCES training_programs(id) ON DELETE CASCADE,\n  user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,\n  completed_modules JSONB NOT NULL DEFAULT '[]'::jsonb,\n  progress_pct INTEGER NOT NULL DEFAULT 0,\n  completed_at TIMESTAMPTZ,\n  enrolled_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),\n  UNIQUE (program_id, user_id)\n);\n\nCREATE TABLE IF NOT EXISTS events (\n  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),\n  title TEXT NOT NULL,\n  event_type TEXT NOT NULL CHECK (event_type IN ('VIRTUAL_CONFERENCE', 'PHYSICAL_CONFERENCE', 'WORKSHOP', 'MASTERCLASS', 'POD_SYNC')),\n  location_or_link TEXT NOT NULL,\n  city TEXT NOT NULL DEFAULT 'Virtual / Pan-African',\n  starts_at TIMESTAMPTZ NOT NULL,\n  ends_at TIMESTAMPTZ NOT NULL,\n  host_name TEXT NOT NULL,\n  capacity INTEGER NOT NULL DEFAULT 500,\n  rsvp_count INTEGER NOT NULL DEFAULT 0,\n  description TEXT NOT NULL,\n  is_featured BOOLEAN NOT NULL DEFAULT FALSE,\n  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()\n);\n\nCREATE TABLE IF NOT EXISTS event_rsvps (\n  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),\n  event_id UUID NOT NULL REFERENCES events(id) ON DELETE CASCADE,\n  user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,\n  status TEXT NOT NULL DEFAULT 'GOING' CHECK (status IN ('GOING', 'INTERESTED')),\n  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),\n  UNIQUE (event_id, user_id)\n);\n\nCREATE TABLE IF NOT EXISTS collaborations (\n  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),\n  creator_user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,\n  collab_type TEXT NOT NULL CHECK (collab_type IN ('COLLAB_REQUEST', 'MENTORSHIP_OFFER', 'MENTORSHIP_REQUEST', 'CREW_SWAP')),\n  title TEXT NOT NULL,\n  niche_id INTEGER REFERENCES niches(id) ON DELETE SET NULL,\n  location TEXT NOT NULL DEFAULT 'Remote / Any City',\n  description TEXT NOT NULL,\n  spots_available INTEGER NOT NULL DEFAULT 2,\n  status TEXT NOT NULL DEFAULT 'OPEN' CHECK (status IN ('OPEN', 'MATCHED', 'CLOSED')),\n  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()\n);\n\nCREATE TABLE IF NOT EXISTS collaboration_responses (\n  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),\n  collaboration_id UUID NOT NULL REFERENCES collaborations(id) ON DELETE CASCADE,\n  responder_user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,\n  pitch_message TEXT NOT NULL,\n  status TEXT NOT NULL DEFAULT 'PENDING' CHECK (status IN ('PENDING', 'ACCEPTED', 'DECLINED')),\n  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),\n  UNIQUE (collaboration_id, responder_user_id)\n);\n\nCREATE TABLE IF NOT EXISTS challenges (\n  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),\n  title TEXT NOT NULL,\n  challenge_type TEXT NOT NULL,\n  description TEXT NOT NULL,\n  reward_description TEXT NOT NULL,\n  starts_at TIMESTAMPTZ NOT NULL,\n  ends_at TIMESTAMPTZ NOT NULL,\n  entries_count INTEGER NOT NULL DEFAULT 0,\n  status TEXT NOT NULL DEFAULT 'ACTIVE' CHECK (status IN ('ACTIVE', 'UPCOMING', 'COMPLETED')),\n  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()\n);\n\nCREATE TABLE IF NOT EXISTS challenge_entries (\n  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),\n  challenge_id UUID NOT NULL REFERENCES challenges(id) ON DELETE CASCADE,\n  user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,\n  video_or_asset_url TEXT NOT NULL,\n  submission_note TEXT NOT NULL,\n  votes_count INTEGER NOT NULL DEFAULT 1,\n  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),\n  UNIQUE (challenge_id, user_id)\n);\n\nCREATE TABLE IF NOT EXISTS community_threads (\n  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),\n  author_user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,\n  category TEXT NOT NULL DEFAULT 'General',\n  title TEXT NOT NULL,\n  body TEXT NOT NULL,\n  is_pinned BOOLEAN NOT NULL DEFAULT FALSE,\n  likes_count INTEGER NOT NULL DEFAULT 0,\n  replies_count INTEGER NOT NULL DEFAULT 0,\n  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()\n);\n\nCREATE TABLE IF NOT EXISTS community_replies (\n  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),\n  thread_id UUID NOT NULL REFERENCES community_threads(id) ON DELETE CASCADE,\n  author_user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,\n  body TEXT NOT NULL,\n  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()\n);\n\n-- 11. Governance, Rules, Reports, Notifications, Broadcasts, Town Halls, Settings & Logs\nCREATE TABLE IF NOT EXISTS community_rules (\n  id SERIAL PRIMARY KEY,\n  version TEXT NOT NULL DEFAULT 'v1.0',\n  section_code TEXT NOT NULL UNIQUE,\n  title TEXT NOT NULL,\n  body TEXT NOT NULL,\n  is_active BOOLEAN NOT NULL DEFAULT TRUE,\n  published_at TIMESTAMPTZ NOT NULL DEFAULT NOW()\n);\n\nCREATE TABLE IF NOT EXISTS rule_acceptances (\n  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),\n  user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,\n  rule_version TEXT NOT NULL DEFAULT 'v1.0',\n  accepted_username TEXT NOT NULL,\n  accepted_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),\n  UNIQUE (user_id, rule_version)\n);\n\nCREATE TABLE IF NOT EXISTS reports (\n  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),\n  reporter_user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,\n  target_user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,\n  category TEXT NOT NULL CHECK (category IN ('SPAM', 'HARASSMENT', 'FAKE_ACTIVITY', 'INAPPROPRIATE_CONTENT', 'IP_VIOLATION', 'RULE_VIOLATION', 'SYSTEM_ABUSE', 'POD_AUDIT_FLAG', 'OTHER')),\n  description TEXT NOT NULL,\n  evidence_url TEXT DEFAULT '',\n  status TEXT NOT NULL DEFAULT 'OPEN' CHECK (status IN ('OPEN', 'UNDER_REVIEW', 'RESOLVED', 'DISMISSED')),\n  assigned_moderator_id UUID REFERENCES users(id) ON DELETE SET NULL,\n  resolution_note TEXT,\n  sla_due_at TIMESTAMPTZ NOT NULL DEFAULT (NOW() + INTERVAL '72 hours'),\n  resolved_at TIMESTAMPTZ,\n  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()\n);\n\nCREATE TABLE IF NOT EXISTS notifications (\n  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),\n  user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,\n  notif_type TEXT NOT NULL CHECK (notif_type IN ('DAILY_ASSIGNMENTS', 'DEADLINE_APPROACHING', 'MILESTONE_REACHED', 'WEEKLY_COMMITMENT', 'ACCOUNT_STATUS', 'ADMIN_MESSAGE', 'POD_ALERT', 'EVENT_REMINDER')),\n  title TEXT NOT NULL,\n  body TEXT NOT NULL,\n  action_tab TEXT DEFAULT 'dashboard',\n  is_read BOOLEAN NOT NULL DEFAULT FALSE,\n  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()\n);\n\nCREATE TABLE IF NOT EXISTS messages (\n  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),\n  sender_user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,\n  recipient_scope TEXT NOT NULL CHECK (recipient_scope IN ('INDIVIDUAL', 'POD', 'ALL_CREATORS', 'POD_LEADERS')),\n  recipient_user_id UUID REFERENCES users(id) ON DELETE CASCADE,\n  recipient_pod_id UUID REFERENCES pods(id) ON DELETE CASCADE,\n  subject TEXT NOT NULL,\n  body TEXT NOT NULL,\n  message_type TEXT NOT NULL DEFAULT 'BROADCAST' CHECK (message_type IN ('QUERY', 'FLAG', 'BROADCAST', 'ENCOURAGEMENT')),\n  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()\n);\n\nCREATE TABLE IF NOT EXISTS town_halls (\n  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),\n  title TEXT NOT NULL,\n  scheduled_at TIMESTAMPTZ NOT NULL,\n  summary TEXT NOT NULL,\n  defaulter_count INTEGER NOT NULL DEFAULT 0,\n  defaulters_snapshot JSONB NOT NULL DEFAULT '[]'::jsonb,\n  published_by UUID REFERENCES users(id) ON DELETE SET NULL,\n  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()\n);\n\nCREATE TABLE IF NOT EXISTS admin_actions (\n  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),\n  admin_user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,\n  action_type TEXT NOT NULL,\n  target_user_id UUID REFERENCES users(id) ON DELETE SET NULL,\n  target_entity TEXT NOT NULL,\n  reason TEXT NOT NULL DEFAULT '',\n  metadata JSONB NOT NULL DEFAULT '{}'::jsonb,\n  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()\n);\n\nCREATE TABLE IF NOT EXISTS system_settings (\n  key TEXT PRIMARY KEY,\n  value_json JSONB NOT NULL,\n  description TEXT NOT NULL,\n  updated_by UUID REFERENCES users(id) ON DELETE SET NULL,\n  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()\n);\n\nCREATE TABLE IF NOT EXISTS activity_logs (\n  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),\n  user_id UUID REFERENCES users(id) ON DELETE SET NULL,\n  event_type TEXT NOT NULL,\n  metadata JSONB NOT NULL DEFAULT '{}'::jsonb,\n  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()\n);\n\n-- Performance Indexes\nCREATE INDEX IF NOT EXISTS idx_assignments_subscriber_date ON assignments(subscriber_user_id, cycle_date);\nCREATE INDEX IF NOT EXISTS idx_assignments_target_date ON assignments(target_user_id, cycle_date);\nCREATE INDEX IF NOT EXISTS idx_assignments_status ON assignments(status);\nCREATE INDEX IF NOT EXISTS idx_pod_members_pod ON pod_members(pod_id);\nCREATE INDEX IF NOT EXISTS idx_creator_profiles_status ON creator_profiles(member_status);\nCREATE INDEX IF NOT EXISTS idx_creator_profiles_niche ON creator_profiles(primary_niche_id);\nCREATE INDEX IF NOT EXISTS idx_notifications_user_unread ON notifications(user_id, is_read, created_at DESC);\nCREATE INDEX IF NOT EXISTS idx_reports_status ON reports(status, sla_due_at);\nCREATE INDEX IF NOT EXISTS idx_ledger_user ON reciprocity_ledger(user_id, created_at DESC);\nCREATE INDEX IF NOT EXISTS idx_activity_logs_user ON activity_logs(user_id, created_at DESC);\n";
-var RLS_SQL = "-- ============================================================================\n-- GEN V \u2014 PostgreSQL Row Level Security (RLS) Policies (MVP.pdf \xA717)\n-- Uses session context: current_setting('app.current_user_id', true)\n--                       current_setting('app.current_user_role', true)\n-- ============================================================================\n\nDO $$\nBEGIN\n  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'genv_app') THEN\n    CREATE ROLE genv_app NOLOGIN;\n  END IF;\nEND\n$$;\n\nGRANT USAGE ON SCHEMA public TO genv_app;\nGRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO genv_app;\nGRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO genv_app;\n\n-- Helper functions for clean RLS policy predicates\nCREATE OR REPLACE FUNCTION app_uid() RETURNS UUID AS $$\n  SELECT NULLIF(current_setting('app.current_user_id', true), '')::UUID;\n$$ LANGUAGE SQL STABLE;\n\nCREATE OR REPLACE FUNCTION app_role() RETURNS TEXT AS $$\n  SELECT COALESCE(NULLIF(current_setting('app.current_user_role', true), ''), 'anonymous');\n$$ LANGUAGE SQL STABLE;\n\nCREATE OR REPLACE FUNCTION app_is_admin() RETURNS BOOLEAN AS $$\n  SELECT app_role() IN ('admin_moderator', 'community_admin', 'founder');\n$$ LANGUAGE SQL STABLE;\n\n-- Enable RLS on sensitive tables per \xA717\nALTER TABLE profiles ENABLE ROW LEVEL SECURITY;\nALTER TABLE reciprocity_ledger ENABLE ROW LEVEL SECURITY;\nALTER TABLE assignments ENABLE ROW LEVEL SECURITY;\nALTER TABLE verification_records ENABLE ROW LEVEL SECURITY;\nALTER TABLE reports ENABLE ROW LEVEL SECURITY;\nALTER TABLE admin_actions ENABLE ROW LEVEL SECURITY;\nALTER TABLE notifications ENABLE ROW LEVEL SECURITY;\n\n-- 1. Profiles: anyone authenticated can read public columns (phone decrypted only server-side for owner/pod_leader/admin),\n--    only owner or admin can update their own profile.\nDROP POLICY IF EXISTS profiles_select_policy ON profiles;\nCREATE POLICY profiles_select_policy ON profiles\n  FOR SELECT USING (true);\n\nDROP POLICY IF EXISTS profiles_modify_policy ON profiles;\nCREATE POLICY profiles_modify_policy ON profiles\n  FOR UPDATE USING (user_id = app_uid() OR app_is_admin())\n  WITH CHECK (user_id = app_uid() OR app_is_admin());\n\nDROP POLICY IF EXISTS profiles_insert_policy ON profiles;\nCREATE POLICY profiles_insert_policy ON profiles\n  FOR INSERT WITH CHECK (user_id = app_uid() OR app_is_admin());\n\n-- 2. Reciprocity Ledger: creators can read their own ledger; ONLY system/admin can insert/modify ledger rows (\xA717)\nDROP POLICY IF EXISTS ledger_select_policy ON reciprocity_ledger;\nCREATE POLICY ledger_select_policy ON reciprocity_ledger\n  FOR SELECT USING (user_id = app_uid() OR app_is_admin());\n\nDROP POLICY IF EXISTS ledger_write_policy ON reciprocity_ledger;\nCREATE POLICY ledger_write_policy ON reciprocity_ledger\n  FOR ALL USING (app_is_admin())\n  WITH CHECK (app_is_admin());\n\n-- 3. Assignments: creators can view assignments where they are subscriber or target, or pod_leader of their pod, or admin\nDROP POLICY IF EXISTS assignments_select_policy ON assignments;\nCREATE POLICY assignments_select_policy ON assignments\n  FOR SELECT USING (\n    subscriber_user_id = app_uid()\n    OR target_user_id = app_uid()\n    OR app_is_admin()\n    OR (\n      app_role() = 'pod_leader'\n      AND EXISTS (\n        SELECT 1 FROM pods p\n        JOIN pod_members pm ON pm.pod_id = p.id\n        WHERE p.leader_user_id = app_uid()\n          AND pm.user_id = assignments.subscriber_user_id\n      )\n    )\n  );\n\n-- 4. Verification Records: creators can submit for their own assignment; only Pod Leader (for pod) or Admin can approve/update\nDROP POLICY IF EXISTS verification_select_policy ON verification_records;\nCREATE POLICY verification_select_policy ON verification_records\n  FOR SELECT USING (\n    app_is_admin()\n    OR EXISTS (\n      SELECT 1 FROM assignments a\n      WHERE a.id = verification_records.assignment_id\n        AND (\n          a.subscriber_user_id = app_uid()\n          OR EXISTS (\n            SELECT 1 FROM pods p\n            JOIN pod_members pm ON pm.pod_id = p.id\n            WHERE p.leader_user_id = app_uid() AND pm.user_id = a.subscriber_user_id\n          )\n        )\n    )\n  );\n\n-- 5. Reports: reporter can see own submitted status; target NEVER sees reporter identity (\xA715); admins/moderators see all\nDROP POLICY IF EXISTS reports_select_policy ON reports;\nCREATE POLICY reports_select_policy ON reports\n  FOR SELECT USING (reporter_user_id = app_uid() OR app_is_admin());\n\nDROP POLICY IF EXISTS reports_insert_policy ON reports;\nCREATE POLICY reports_insert_policy ON reports\n  FOR INSERT WITH CHECK (reporter_user_id = app_uid() OR app_is_admin());\n\n-- 6. Admin Actions: strictly visible/writable only to admins\nDROP POLICY IF EXISTS admin_actions_policy ON admin_actions;\nCREATE POLICY admin_actions_policy ON admin_actions\n  FOR ALL USING (app_is_admin())\n  WITH CHECK (app_is_admin());\n\n-- 7. Notifications: strictly scoped to recipient or admin\nDROP POLICY IF EXISTS notifications_policy ON notifications;\nCREATE POLICY notifications_policy ON notifications\n  FOR ALL USING (user_id = app_uid() OR app_is_admin())\n  WITH CHECK (user_id = app_uid() OR app_is_admin());\n";
+var SCHEMA_SQL = "-- ============================================================================\n-- GEN V \u2014 Production PostgreSQL Schema\n-- ============================================================================\n\n-- 1. Core Identity & Roles\nCREATE TABLE IF NOT EXISTS users (\n  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),\n  email TEXT NOT NULL UNIQUE,\n  password_hash TEXT NOT NULL,\n  google_id TEXT UNIQUE,\n  primary_account_id UUID REFERENCES users(id) ON DELETE SET NULL,\n  account_sequence INTEGER NOT NULL DEFAULT 1,\n  email_verified BOOLEAN NOT NULL DEFAULT FALSE,\n  verification_token TEXT,\n  reset_token TEXT,\n  reset_token_expires TIMESTAMPTZ,\n  is_demo BOOLEAN NOT NULL DEFAULT FALSE,\n  last_login_at TIMESTAMPTZ,\n  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),\n  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()\n);\n\nCREATE TABLE IF NOT EXISTS roles (\n  id SERIAL PRIMARY KEY,\n  slug TEXT NOT NULL UNIQUE,\n  name TEXT NOT NULL,\n  description TEXT NOT NULL,\n  permission_tier TEXT NOT NULL DEFAULT 'creator' CHECK (permission_tier IN ('creator', 'pod_leader', 'admin_moderator', 'community_admin', 'founder')),\n  is_system_role BOOLEAN NOT NULL DEFAULT FALSE,\n  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()\n);\n\nCREATE TABLE IF NOT EXISTS user_roles (\n  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),\n  user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,\n  role_id INTEGER NOT NULL REFERENCES roles(id) ON DELETE CASCADE,\n  assigned_by UUID REFERENCES users(id) ON DELETE SET NULL,\n  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),\n  UNIQUE (user_id, role_id)\n);\n\n-- 2. Profiles (with encrypted WhatsApp + optional Alternative phone & NDPA compliance)\nCREATE TABLE IF NOT EXISTS profiles (\n  user_id UUID PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,\n  full_name TEXT NOT NULL,\n  display_name TEXT NOT NULL,\n  avatar_url TEXT,\n  country TEXT NOT NULL DEFAULT 'Nigeria',\n  city TEXT NOT NULL DEFAULT 'Lagos',\n  timezone TEXT NOT NULL DEFAULT 'Africa/Lagos',\n  bio TEXT DEFAULT '',\n  phone_encrypted TEXT,\n  phone_hash TEXT,\n  alt_phone_encrypted TEXT,\n  referred_by_phone TEXT,\n  date_of_birth DATE,\n  adult_confirmed BOOLEAN NOT NULL DEFAULT FALSE,\n  ndpa_consent BOOLEAN NOT NULL DEFAULT FALSE,\n  ndpa_consent_at TIMESTAMPTZ,\n  terms_accepted BOOLEAN NOT NULL DEFAULT FALSE,\n  terms_accepted_at TIMESTAMPTZ,\n  onboarding_step INTEGER NOT NULL DEFAULT 1,\n  onboarding_completed BOOLEAN NOT NULL DEFAULT FALSE,\n  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()\n);\n\n-- 3. Tracks, Niches & Sub-Niches\nCREATE TABLE IF NOT EXISTS tracks (\n  id SERIAL PRIMARY KEY,\n  slug TEXT NOT NULL UNIQUE,\n  name TEXT NOT NULL,\n  description TEXT NOT NULL,\n  min_uploads_per_month INTEGER NOT NULL DEFAULT 4,\n  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()\n);\n\nCREATE TABLE IF NOT EXISTS niches (\n  id SERIAL PRIMARY KEY,\n  name TEXT NOT NULL UNIQUE,\n  slug TEXT NOT NULL UNIQUE,\n  category_group TEXT NOT NULL DEFAULT 'General',\n  is_active BOOLEAN NOT NULL DEFAULT TRUE,\n  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()\n);\n\nCREATE TABLE IF NOT EXISTS sub_niches (\n  id SERIAL PRIMARY KEY,\n  niche_id INTEGER NOT NULL REFERENCES niches(id) ON DELETE CASCADE,\n  name TEXT NOT NULL,\n  slug TEXT NOT NULL,\n  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),\n  UNIQUE (niche_id, slug)\n);\n\n-- 4. Creator Profiles, Niches, Skills, Goals & YouTube Channels\nCREATE TABLE IF NOT EXISTS creator_profiles (\n  user_id UUID PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,\n  track_id INTEGER REFERENCES tracks(id) ON DELETE SET NULL,\n  primary_niche_id INTEGER REFERENCES niches(id) ON DELETE SET NULL,\n  posting_frequency_monthly INTEGER NOT NULL DEFAULT 4 CHECK (posting_frequency_monthly >= 1),\n  member_status TEXT NOT NULL DEFAULT 'ACTIVE' CHECK (member_status IN ('ACTIVE', 'WARNING', 'PAUSED', 'SUSPENDED', 'EVICTED')),\n  warning_started_at TIMESTAMPTZ,\n  paused_at TIMESTAMPTZ,\n  pause_reason TEXT,\n  warnings_90d_count INTEGER NOT NULL DEFAULT 0,\n  current_streak INTEGER NOT NULL DEFAULT 0,\n  longest_streak INTEGER NOT NULL DEFAULT 0,\n  reciprocity_balance INTEGER NOT NULL DEFAULT 0,\n  referral_value_earned INTEGER NOT NULL DEFAULT 0,\n  current_rank TEXT NOT NULL DEFAULT 'Seed' CHECK (current_rank IN ('Seed', 'Spark', 'Riser', 'Builder', 'Trailblazer', 'Icon')),\n  membership_status TEXT NOT NULL DEFAULT 'PENDING' CHECK (membership_status IN ('PENDING', 'ACTIVE', 'PAST_DUE', 'EXPIRED', 'WAIVED')),\n  subscription_plan TEXT NOT NULL DEFAULT 'MONTHLY',\n  subscription_expires_at TIMESTAMPTZ,\n  membership_approved_at TIMESTAMPTZ DEFAULT NOW(),\n  target_completion_date DATE DEFAULT (CURRENT_DATE + INTERVAL '360 days'),\n  open_to_collab BOOLEAN NOT NULL DEFAULT TRUE,\n  open_to_mentor BOOLEAN NOT NULL DEFAULT FALSE,\n  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),\n  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()\n);\n\nCREATE TABLE IF NOT EXISTS creator_niches (\n  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),\n  user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,\n  niche_id INTEGER NOT NULL REFERENCES niches(id) ON DELETE CASCADE,\n  sub_niche_id INTEGER REFERENCES sub_niches(id) ON DELETE SET NULL,\n  is_primary BOOLEAN NOT NULL DEFAULT FALSE,\n  UNIQUE (user_id, niche_id)\n);\n\nCREATE TABLE IF NOT EXISTS creator_skills (\n  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),\n  user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,\n  skill_name TEXT NOT NULL,\n  proficiency TEXT NOT NULL DEFAULT 'Intermediate',\n  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()\n);\n\nCREATE TABLE IF NOT EXISTS creator_goals (\n  user_id UUID PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,\n  baseline_subscribers INTEGER NOT NULL DEFAULT 0,\n  target_subscribers INTEGER NOT NULL DEFAULT 1000,\n  baseline_watch_hours INTEGER NOT NULL DEFAULT 0,\n  target_watch_hours INTEGER NOT NULL DEFAULT 4000,\n  baseline_shorts_views INTEGER NOT NULL DEFAULT 0,\n  baseline_videos_count INTEGER NOT NULL DEFAULT 0,\n  monthly_upload_goal INTEGER NOT NULL DEFAULT 4,\n  target_date DATE NOT NULL DEFAULT (CURRENT_DATE + INTERVAL '360 days'),\n  personal_why TEXT DEFAULT '',\n  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()\n);\n\nCREATE TABLE IF NOT EXISTS youtube_channels (\n  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),\n  user_id UUID NOT NULL UNIQUE REFERENCES users(id) ON DELETE CASCADE,\n  channel_id TEXT,\n  channel_url TEXT NOT NULL,\n  channel_name TEXT NOT NULL,\n  channel_handle TEXT,\n  description TEXT DEFAULT '',\n  category TEXT DEFAULT 'Entertainment',\n  thumbnail_url TEXT,\n  verification_mode TEXT NOT NULL DEFAULT 'OAUTH_API' CHECK (verification_mode IN ('OAUTH_API', 'PUBLIC_API', 'MANUAL_ADMIN')),\n  verification_status TEXT NOT NULL DEFAULT 'VERIFIED' CHECK (verification_status IN ('PENDING', 'VERIFIED', 'REJECTED')),\n  google_oauth_verified BOOLEAN NOT NULL DEFAULT FALSE,\n  oauth_token_encrypted TEXT,\n  subscribers_count INTEGER NOT NULL DEFAULT 0,\n  watch_hours INTEGER NOT NULL DEFAULT 0,\n  shorts_views INTEGER NOT NULL DEFAULT 0,\n  videos_count INTEGER NOT NULL DEFAULT 0,\n  last_synced_at TIMESTAMPTZ DEFAULT NOW(),\n  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()\n);\n\n-- 5. Pods (with Quarterly Policy Audit Scheduling), Pod Members & Weekly Commitments\nCREATE TABLE IF NOT EXISTS pods (\n  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),\n  pod_number INTEGER NOT NULL UNIQUE,\n  name TEXT NOT NULL,\n  description TEXT NOT NULL DEFAULT '',\n  capacity INTEGER NOT NULL DEFAULT 20,\n  leader_user_id UUID REFERENCES users(id) ON DELETE SET NULL,\n  supervising_admin_id UUID REFERENCES users(id) ON DELETE SET NULL,\n  whatsapp_link TEXT DEFAULT '',\n  focus_niches JSONB NOT NULL DEFAULT '[]'::jsonb,\n  cohort_cycle TEXT NOT NULL DEFAULT 'Cohort 1 \u2014 360-Day Cycle',\n  last_policy_audit_at TIMESTAMPTZ,\n  next_policy_audit_due_at TIMESTAMPTZ DEFAULT (NOW() + INTERVAL '90 days'),\n  last_policy_audit_notes TEXT,\n  is_active BOOLEAN NOT NULL DEFAULT TRUE,\n  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()\n);\n\nCREATE TABLE IF NOT EXISTS pod_members (\n  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),\n  pod_id UUID NOT NULL REFERENCES pods(id) ON DELETE CASCADE,\n  user_id UUID NOT NULL UNIQUE REFERENCES users(id) ON DELETE CASCADE,\n  role_in_pod TEXT NOT NULL DEFAULT 'MEMBER' CHECK (role_in_pod IN ('MEMBER', 'POD_LEADER')),\n  flagged_inactive BOOLEAN NOT NULL DEFAULT FALSE,\n  flag_note TEXT,\n  flagged_at TIMESTAMPTZ,\n  joined_at TIMESTAMPTZ NOT NULL DEFAULT NOW()\n);\n\nCREATE TABLE IF NOT EXISTS commitments (\n  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),\n  user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,\n  week_start DATE NOT NULL,\n  daily_actions_target INTEGER NOT NULL DEFAULT 21,\n  daily_actions_completed INTEGER NOT NULL DEFAULT 0,\n  videos_target INTEGER NOT NULL DEFAULT 1,\n  videos_published INTEGER NOT NULL DEFAULT 0,\n  completion_pct NUMERIC(5,2) NOT NULL DEFAULT 0,\n  status TEXT NOT NULL DEFAULT 'ON_TRACK' CHECK (status IN ('ON_TRACK', 'AT_RISK', 'COMPLETED', 'MISSED')),\n  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),\n  UNIQUE (user_id, week_start)\n);\n\n-- 6. Daily Action Engine, Central Verification & Reciprocity Ledger\nCREATE TABLE IF NOT EXISTS assignments (\n  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),\n  cycle_date DATE NOT NULL DEFAULT CURRENT_DATE,\n  slot_number INTEGER NOT NULL DEFAULT 1 CHECK (slot_number BETWEEN 1 AND 10),\n  subscriber_user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,\n  target_user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,\n  target_channel_id UUID REFERENCES youtube_channels(id) ON DELETE SET NULL,\n  match_reason TEXT NOT NULL DEFAULT 'NICHE_ADJACENT' CHECK (match_reason IN ('NICHE_ADJACENT', 'POD_CROSS_POLLINATION', 'FAIR_ROTATION', 'MANUAL_ADMIN')),\n  status TEXT NOT NULL DEFAULT 'PENDING' CHECK (status IN ('PENDING', 'SUBMITTED_PROOF', 'VERIFIED', 'FAILED', 'EXPIRED', 'CANCELLED')),\n  opened_channel BOOLEAN NOT NULL DEFAULT FALSE,\n  watched_sample BOOLEAN NOT NULL DEFAULT FALSE,\n  left_comment BOOLEAN NOT NULL DEFAULT FALSE,\n  deadline_utc TIMESTAMPTZ NOT NULL,\n  assigned_by UUID REFERENCES users(id) ON DELETE SET NULL,\n  completed_at TIMESTAMPTZ,\n  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),\n  CHECK (subscriber_user_id <> target_user_id)\n);\n\nCREATE TABLE IF NOT EXISTS assignment_actions (\n  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),\n  assignment_id UUID NOT NULL REFERENCES assignments(id) ON DELETE CASCADE,\n  actor_user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,\n  action_type TEXT NOT NULL,\n  metadata JSONB NOT NULL DEFAULT '{}'::jsonb,\n  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()\n);\n\nCREATE TABLE IF NOT EXISTS verification_records (\n  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),\n  assignment_id UUID NOT NULL UNIQUE REFERENCES assignments(id) ON DELETE CASCADE,\n  method TEXT NOT NULL CHECK (method IN ('YOUTUBE_OAUTH_API', 'YOUTUBE_PUBLIC_API', 'CENTRAL_SYSTEM_VERIFIED', 'SCREENSHOT_PROOF', 'ADMIN_OVERRIDE')),\n  proof_reference TEXT DEFAULT '',\n  watched_video_title TEXT DEFAULT '',\n  comment_excerpt TEXT DEFAULT '',\n  screenshot_data_url TEXT,\n  status TEXT NOT NULL DEFAULT 'APPROVED' CHECK (status IN ('PENDING_REVIEW', 'APPROVED', 'REJECTED')),\n  reviewed_by UUID REFERENCES users(id) ON DELETE SET NULL,\n  reviewed_at TIMESTAMPTZ,\n  rejection_reason TEXT,\n  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()\n);\n\nCREATE TABLE IF NOT EXISTS reciprocity_ledger (\n  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),\n  user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,\n  assignment_id UUID REFERENCES assignments(id) ON DELETE SET NULL,\n  delta INTEGER NOT NULL,\n  balance_after INTEGER NOT NULL,\n  entry_type TEXT NOT NULL CHECK (entry_type IN ('OUTBOUND_COMPLETED', 'INBOUND_ASSIGNED', 'ADMIN_ADJUSTMENT', 'INITIAL_SEED')),\n  description TEXT NOT NULL,\n  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()\n);\n\n-- 7. Member Status Timeline, Leave of Absence & Appeals\nCREATE TABLE IF NOT EXISTS member_status_history (\n  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),\n  user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,\n  previous_status TEXT NOT NULL,\n  new_status TEXT NOT NULL,\n  reason TEXT NOT NULL,\n  triggered_by TEXT NOT NULL CHECK (triggered_by IN ('AUTOMATION_ENGINE', 'ADMIN', 'MODERATOR', 'FOUNDER', 'POD_LEADER_FLAG', 'LEAVE_OF_ABSENCE', 'AUTO_RECOVERY')),\n  actor_user_id UUID REFERENCES users(id) ON DELETE SET NULL,\n  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()\n);\n\nCREATE TABLE IF NOT EXISTS leave_requests (\n  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),\n  user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,\n  reason_category TEXT NOT NULL CHECK (reason_category IN ('ILLNESS', 'TRAVEL', 'EXAMS', 'FAMILY', 'PRODUCTION_BREAK', 'OTHER')),\n  reason_detail TEXT NOT NULL,\n  days_requested INTEGER NOT NULL CHECK (days_requested BETWEEN 1 AND 3),\n  start_date DATE NOT NULL,\n  end_date DATE NOT NULL,\n  status TEXT NOT NULL DEFAULT 'APPROVED' CHECK (status IN ('PENDING', 'APPROVED', 'COMPLETED', 'REJECTED')),\n  reviewed_by UUID REFERENCES users(id) ON DELETE SET NULL,\n  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()\n);\n\nCREATE TABLE IF NOT EXISTS appeals (\n  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),\n  user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,\n  status_at_appeal TEXT NOT NULL,\n  appeal_reason TEXT NOT NULL,\n  supporting_evidence TEXT DEFAULT '',\n  status TEXT NOT NULL DEFAULT 'OPEN' CHECK (status IN ('OPEN', 'UNDER_REVIEW', 'APPROVED', 'DENIED')),\n  decided_by UUID REFERENCES users(id) ON DELETE SET NULL,\n  decision_note TEXT,\n  decided_at TIMESTAMPTZ,\n  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()\n);\n\n-- 8. Analytics, Snapshots, Milestones, Achievements & Consistency Ranking\nCREATE TABLE IF NOT EXISTS analytics (\n  user_id UUID PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,\n  current_subscribers INTEGER NOT NULL DEFAULT 0,\n  subscribers_gained_30d INTEGER NOT NULL DEFAULT 0,\n  subscribers_gained_total INTEGER NOT NULL DEFAULT 0,\n  watch_hours_total INTEGER NOT NULL DEFAULT 0,\n  watch_hours_30d INTEGER NOT NULL DEFAULT 0,\n  shorts_views_total INTEGER NOT NULL DEFAULT 0,\n  videos_published_total INTEGER NOT NULL DEFAULT 0,\n  videos_published_30d INTEGER NOT NULL DEFAULT 0,\n  completion_rate_pct NUMERIC(5,2) NOT NULL DEFAULT 100.0,\n  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()\n);\n\nCREATE TABLE IF NOT EXISTS analytics_snapshots (\n  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),\n  user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,\n  snapshot_date DATE NOT NULL,\n  subscribers INTEGER NOT NULL DEFAULT 0,\n  watch_hours INTEGER NOT NULL DEFAULT 0,\n  shorts_views INTEGER NOT NULL DEFAULT 0,\n  videos_count INTEGER NOT NULL DEFAULT 0,\n  daily_actions_completed INTEGER NOT NULL DEFAULT 0,\n  UNIQUE (user_id, snapshot_date)\n);\n\nCREATE TABLE IF NOT EXISTS milestones (\n  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),\n  user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,\n  threshold INTEGER NOT NULL CHECK (threshold IN (100, 250, 500, 750, 1000)),\n  rank_name TEXT NOT NULL CHECK (rank_name IN ('Spark', 'Riser', 'Builder', 'Trailblazer', 'Icon')),\n  achieved_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),\n  UNIQUE (user_id, threshold)\n);\n\nCREATE TABLE IF NOT EXISTS achievements (\n  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),\n  user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,\n  badge_slug TEXT NOT NULL,\n  badge_name TEXT NOT NULL,\n  badge_description TEXT NOT NULL,\n  awarded_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),\n  UNIQUE (user_id, badge_slug)\n);\n\nCREATE TABLE IF NOT EXISTS ranking (\n  user_id UUID PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,\n  pod_id UUID REFERENCES pods(id) ON DELETE SET NULL,\n  consistency_score NUMERIC(6,2) NOT NULL DEFAULT 0,\n  community_rank_pos INTEGER NOT NULL DEFAULT 1,\n  pod_rank_pos INTEGER NOT NULL DEFAULT 1,\n  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()\n);\n\n-- 9. Membership Subscriptions (4 Plans + Multi-Account Discount Support)\nCREATE TABLE IF NOT EXISTS subscription_payments (\n  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),\n  user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,\n  plan_code TEXT NOT NULL DEFAULT 'MONTHLY' CHECK (plan_code IN ('MONTHLY', 'QUARTERLY', 'SIX_MONTHS', 'ANNUAL')),\n  duration_days INTEGER NOT NULL DEFAULT 30,\n  base_amount_ngn INTEGER NOT NULL DEFAULT 1000,\n  savings_ngn INTEGER NOT NULL DEFAULT 0,\n  discount_pct NUMERIC(5,2) NOT NULL DEFAULT 0,\n  discount_amount_ngn INTEGER NOT NULL DEFAULT 0,\n  amount_ngn INTEGER NOT NULL DEFAULT 1000,\n  currency TEXT NOT NULL DEFAULT 'NGN',\n  provider TEXT NOT NULL DEFAULT 'PAYSTACK' CHECK (provider IN ('PAYSTACK', 'MANUAL_ADMIN', 'DEMO_GRANT', 'VERIFIED_GATEWAY')),\n  reference TEXT NOT NULL UNIQUE,\n  billing_period_start DATE NOT NULL DEFAULT CURRENT_DATE,\n  billing_period_end DATE NOT NULL DEFAULT (CURRENT_DATE + INTERVAL '30 days'),\n  status TEXT NOT NULL DEFAULT 'PENDING' CHECK (status IN ('PENDING', 'SUCCESSFUL', 'PAID', 'FAILED', 'EXPIRED')),\n  verified_at TIMESTAMPTZ,\n  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()\n);\n\n-- 10. Academy, Events, Collaborations, Challenges & Discussions Tables (Preserved)\nCREATE TABLE IF NOT EXISTS training_programs (\n  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),\n  title TEXT NOT NULL,\n  category TEXT NOT NULL,\n  level TEXT NOT NULL DEFAULT 'All Creators',\n  duration_minutes INTEGER NOT NULL DEFAULT 45,\n  instructor_name TEXT NOT NULL,\n  instructor_role TEXT NOT NULL,\n  summary TEXT NOT NULL,\n  modules_json JSONB NOT NULL DEFAULT '[]'::jsonb,\n  enrolled_count INTEGER NOT NULL DEFAULT 0,\n  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()\n);\n\nCREATE TABLE IF NOT EXISTS program_enrollments (\n  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),\n  program_id UUID NOT NULL REFERENCES training_programs(id) ON DELETE CASCADE,\n  user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,\n  completed_modules JSONB NOT NULL DEFAULT '[]'::jsonb,\n  progress_pct INTEGER NOT NULL DEFAULT 0,\n  completed_at TIMESTAMPTZ,\n  enrolled_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),\n  UNIQUE (program_id, user_id)\n);\n\nCREATE TABLE IF NOT EXISTS events (\n  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),\n  title TEXT NOT NULL,\n  event_type TEXT NOT NULL CHECK (event_type IN ('VIRTUAL_CONFERENCE', 'PHYSICAL_CONFERENCE', 'WORKSHOP', 'MASTERCLASS', 'POD_SYNC')),\n  location_or_link TEXT NOT NULL,\n  city TEXT NOT NULL DEFAULT 'Virtual / Pan-African',\n  starts_at TIMESTAMPTZ NOT NULL,\n  ends_at TIMESTAMPTZ NOT NULL,\n  host_name TEXT NOT NULL,\n  capacity INTEGER NOT NULL DEFAULT 500,\n  rsvp_count INTEGER NOT NULL DEFAULT 0,\n  description TEXT NOT NULL,\n  is_featured BOOLEAN NOT NULL DEFAULT FALSE,\n  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()\n);\n\nCREATE TABLE IF NOT EXISTS event_rsvps (\n  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),\n  event_id UUID NOT NULL REFERENCES events(id) ON DELETE CASCADE,\n  user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,\n  status TEXT NOT NULL DEFAULT 'GOING' CHECK (status IN ('GOING', 'INTERESTED')),\n  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),\n  UNIQUE (event_id, user_id)\n);\n\nCREATE TABLE IF NOT EXISTS collaborations (\n  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),\n  creator_user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,\n  collab_type TEXT NOT NULL CHECK (collab_type IN ('COLLAB_REQUEST', 'MENTORSHIP_OFFER', 'MENTORSHIP_REQUEST', 'CREW_SWAP')),\n  title TEXT NOT NULL,\n  niche_id INTEGER REFERENCES niches(id) ON DELETE SET NULL,\n  location TEXT NOT NULL DEFAULT 'Remote / Any City',\n  description TEXT NOT NULL,\n  spots_available INTEGER NOT NULL DEFAULT 2,\n  status TEXT NOT NULL DEFAULT 'OPEN' CHECK (status IN ('OPEN', 'MATCHED', 'CLOSED')),\n  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()\n);\n\nCREATE TABLE IF NOT EXISTS collaboration_responses (\n  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),\n  collaboration_id UUID NOT NULL REFERENCES collaborations(id) ON DELETE CASCADE,\n  responder_user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,\n  pitch_message TEXT NOT NULL,\n  status TEXT NOT NULL DEFAULT 'PENDING' CHECK (status IN ('PENDING', 'ACCEPTED', 'DECLINED')),\n  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),\n  UNIQUE (collaboration_id, responder_user_id)\n);\n\nCREATE TABLE IF NOT EXISTS challenges (\n  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),\n  title TEXT NOT NULL,\n  challenge_type TEXT NOT NULL,\n  description TEXT NOT NULL,\n  reward_description TEXT NOT NULL,\n  starts_at TIMESTAMPTZ NOT NULL,\n  ends_at TIMESTAMPTZ NOT NULL,\n  entries_count INTEGER NOT NULL DEFAULT 0,\n  status TEXT NOT NULL DEFAULT 'ACTIVE' CHECK (status IN ('ACTIVE', 'UPCOMING', 'COMPLETED')),\n  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()\n);\n\nCREATE TABLE IF NOT EXISTS challenge_entries (\n  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),\n  challenge_id UUID NOT NULL REFERENCES challenges(id) ON DELETE CASCADE,\n  user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,\n  video_or_asset_url TEXT NOT NULL,\n  submission_note TEXT NOT NULL,\n  votes_count INTEGER NOT NULL DEFAULT 1,\n  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),\n  UNIQUE (challenge_id, user_id)\n);\n\nCREATE TABLE IF NOT EXISTS community_threads (\n  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),\n  author_user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,\n  category TEXT NOT NULL DEFAULT 'General',\n  title TEXT NOT NULL,\n  body TEXT NOT NULL,\n  is_pinned BOOLEAN NOT NULL DEFAULT FALSE,\n  likes_count INTEGER NOT NULL DEFAULT 0,\n  replies_count INTEGER NOT NULL DEFAULT 0,\n  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()\n);\n\nCREATE TABLE IF NOT EXISTS community_replies (\n  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),\n  thread_id UUID NOT NULL REFERENCES community_threads(id) ON DELETE CASCADE,\n  author_user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,\n  body TEXT NOT NULL,\n  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()\n);\n\n-- 11. Governance, Rules, Reports, Notifications, Broadcasts, Town Halls, Settings & Logs\nCREATE TABLE IF NOT EXISTS community_rules (\n  id SERIAL PRIMARY KEY,\n  version TEXT NOT NULL DEFAULT 'v1.0',\n  section_code TEXT NOT NULL UNIQUE,\n  title TEXT NOT NULL,\n  body TEXT NOT NULL,\n  is_active BOOLEAN NOT NULL DEFAULT TRUE,\n  published_at TIMESTAMPTZ NOT NULL DEFAULT NOW()\n);\n\nCREATE TABLE IF NOT EXISTS rule_acceptances (\n  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),\n  user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,\n  rule_version TEXT NOT NULL DEFAULT 'v1.0',\n  accepted_username TEXT NOT NULL,\n  accepted_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),\n  UNIQUE (user_id, rule_version)\n);\n\nCREATE TABLE IF NOT EXISTS reports (\n  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),\n  reporter_user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,\n  target_user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,\n  category TEXT NOT NULL CHECK (category IN ('SPAM', 'HARASSMENT', 'FAKE_ACTIVITY', 'INAPPROPRIATE_CONTENT', 'IP_VIOLATION', 'RULE_VIOLATION', 'SYSTEM_ABUSE', 'POD_AUDIT_FLAG', 'OTHER')),\n  description TEXT NOT NULL,\n  evidence_url TEXT DEFAULT '',\n  status TEXT NOT NULL DEFAULT 'OPEN' CHECK (status IN ('OPEN', 'UNDER_REVIEW', 'DEFERRED', 'ESCALATED_TO_POD_LEADER', 'RESOLVED', 'DISMISSED')),\n  assigned_moderator_id UUID REFERENCES users(id) ON DELETE SET NULL,\n  tagged_pod_leader_id UUID REFERENCES users(id) ON DELETE SET NULL,\n  tagged_pod_id UUID REFERENCES pods(id) ON DELETE SET NULL,\n  tagged_at TIMESTAMPTZ,\n  tagged_by_admin_id UUID REFERENCES users(id) ON DELETE SET NULL,\n  contacted_pod_leader_at TIMESTAMPTZ,\n  deferred_at TIMESTAMPTZ,\n  pod_leader_response TEXT,\n  pod_leader_responded_at TIMESTAMPTZ,\n  resolution_note TEXT,\n  sla_due_at TIMESTAMPTZ NOT NULL DEFAULT (NOW() + INTERVAL '72 hours'),\n  resolved_at TIMESTAMPTZ,\n  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()\n);\n\nCREATE TABLE IF NOT EXISTS report_audit_logs (\n  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),\n  report_id UUID NOT NULL REFERENCES reports(id) ON DELETE CASCADE,\n  reporter_user_id UUID REFERENCES users(id) ON DELETE SET NULL,\n  reported_user_id UUID REFERENCES users(id) ON DELETE SET NULL,\n  admin_user_id UUID REFERENCES users(id) ON DELETE SET NULL,\n  tagged_pod_leader_id UUID REFERENCES users(id) ON DELETE SET NULL,\n  action_type TEXT NOT NULL,\n  previous_status TEXT,\n  new_status TEXT NOT NULL,\n  note TEXT DEFAULT '',\n  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()\n);\n\nCREATE TABLE IF NOT EXISTS notifications (\n  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),\n  user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,\n  notif_type TEXT NOT NULL CHECK (notif_type IN ('DAILY_ASSIGNMENTS', 'DEADLINE_APPROACHING', 'MILESTONE_REACHED', 'WEEKLY_COMMITMENT', 'ACCOUNT_STATUS', 'ADMIN_MESSAGE', 'POD_ALERT', 'POD_ROTATION', 'REPORT_TAGGED', 'BROADCAST_APPROVAL', 'REFERRAL_REWARD', 'EVENT_REMINDER')),\n  title TEXT NOT NULL,\n  body TEXT NOT NULL,\n  action_tab TEXT DEFAULT 'dashboard',\n  is_read BOOLEAN NOT NULL DEFAULT FALSE,\n  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()\n);\n\nCREATE TABLE IF NOT EXISTS messages (\n  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),\n  sender_user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,\n  recipient_scope TEXT NOT NULL CHECK (recipient_scope IN ('INDIVIDUAL', 'INDIVIDUAL_CREATOR', 'INDIVIDUAL_POD_LEADER', 'POD', 'ALL_CREATORS', 'POD_LEADERS', 'ALL_POD_LEADERS', 'ADMINS')),\n  recipient_user_id UUID REFERENCES users(id) ON DELETE CASCADE,\n  recipient_pod_id UUID REFERENCES pods(id) ON DELETE CASCADE,\n  subject TEXT NOT NULL,\n  body TEXT NOT NULL,\n  message_type TEXT NOT NULL DEFAULT 'BROADCAST' CHECK (message_type IN ('QUERY', 'FLAG', 'BROADCAST', 'ENCOURAGEMENT')),\n  approval_status TEXT NOT NULL DEFAULT 'PENDING_APPROVAL' CHECK (approval_status IN ('PENDING_APPROVAL', 'APPROVED', 'REJECTED')),\n  approved_by_founder_id UUID REFERENCES users(id) ON DELETE SET NULL,\n  approved_at TIMESTAMPTZ,\n  rejection_reason TEXT,\n  dispatched_at TIMESTAMPTZ,\n  recipient_count INTEGER NOT NULL DEFAULT 0,\n  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()\n);\n\n-- 12. Video Logs, Weekly Video Reviews, Referrals & Quarterly Pod Rotations\nCREATE TABLE IF NOT EXISTS video_logs (\n  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),\n  user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,\n  video_title TEXT NOT NULL,\n  video_url TEXT DEFAULT '',\n  published_at DATE NOT NULL DEFAULT CURRENT_DATE,\n  notes TEXT DEFAULT '',\n  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),\n  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()\n);\n\nCREATE TABLE IF NOT EXISTS weekly_video_reviews (\n  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),\n  week_start DATE NOT NULL,\n  review_slot INTEGER NOT NULL CHECK (review_slot IN (1, 2)),\n  scheduled_day_of_week INTEGER NOT NULL CHECK (scheduled_day_of_week IN (1, 4)),\n  reviewer_user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,\n  target_user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,\n  target_channel_id UUID REFERENCES youtube_channels(id) ON DELETE SET NULL,\n  target_video_id UUID REFERENCES video_logs(id) ON DELETE SET NULL,\n  watched_video_title TEXT DEFAULT '',\n  constructive_feedback TEXT DEFAULT '',\n  key_takeaway TEXT DEFAULT '',\n  status TEXT NOT NULL DEFAULT 'PENDING' CHECK (status IN ('PENDING', 'COMPLETED')),\n  completed_at TIMESTAMPTZ,\n  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),\n  UNIQUE (reviewer_user_id, week_start, review_slot),\n  CHECK (reviewer_user_id <> target_user_id)\n);\n\nCREATE TABLE IF NOT EXISTS referrals (\n  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),\n  referrer_user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,\n  referred_user_id UUID NOT NULL UNIQUE REFERENCES users(id) ON DELETE CASCADE,\n  referrer_phone_entered TEXT NOT NULL,\n  status TEXT NOT NULL DEFAULT 'PENDING' CHECK (status IN ('PENDING', 'SUCCESSFUL', 'REJECTED')),\n  value_awarded INTEGER NOT NULL DEFAULT 0,\n  qualified_at TIMESTAMPTZ,\n  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),\n  CHECK (referrer_user_id <> referred_user_id)\n);\n\nCREATE TABLE IF NOT EXISTS pod_rotations (\n  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),\n  rotation_cycle_number INTEGER NOT NULL DEFAULT 1,\n  executed_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),\n  next_scheduled_at TIMESTAMPTZ NOT NULL DEFAULT (NOW() + INTERVAL '90 days'),\n  triggered_by TEXT NOT NULL DEFAULT 'AUTOMATION_SCHEDULE',\n  actor_user_id UUID REFERENCES users(id) ON DELETE SET NULL,\n  members_rotated_count INTEGER NOT NULL DEFAULT 0,\n  pods_used_count INTEGER NOT NULL DEFAULT 0,\n  summary_json JSONB NOT NULL DEFAULT '{}'::jsonb\n);\n\nCREATE TABLE IF NOT EXISTS pod_rotation_history (\n  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),\n  rotation_id UUID NOT NULL REFERENCES pod_rotations(id) ON DELETE CASCADE,\n  user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,\n  previous_pod_id UUID REFERENCES pods(id) ON DELETE SET NULL,\n  new_pod_id UUID NOT NULL REFERENCES pods(id) ON DELETE CASCADE,\n  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()\n);\n\nCREATE TABLE IF NOT EXISTS town_halls (\n  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),\n  title TEXT NOT NULL,\n  scheduled_at TIMESTAMPTZ NOT NULL,\n  summary TEXT NOT NULL,\n  defaulter_count INTEGER NOT NULL DEFAULT 0,\n  defaulters_snapshot JSONB NOT NULL DEFAULT '[]'::jsonb,\n  published_by UUID REFERENCES users(id) ON DELETE SET NULL,\n  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()\n);\n\nCREATE TABLE IF NOT EXISTS admin_actions (\n  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),\n  admin_user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,\n  action_type TEXT NOT NULL,\n  target_user_id UUID REFERENCES users(id) ON DELETE SET NULL,\n  target_entity TEXT NOT NULL,\n  reason TEXT NOT NULL DEFAULT '',\n  metadata JSONB NOT NULL DEFAULT '{}'::jsonb,\n  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()\n);\n\nCREATE TABLE IF NOT EXISTS system_settings (\n  key TEXT PRIMARY KEY,\n  value_json JSONB NOT NULL,\n  description TEXT NOT NULL,\n  updated_by UUID REFERENCES users(id) ON DELETE SET NULL,\n  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()\n);\n\nCREATE TABLE IF NOT EXISTS activity_logs (\n  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),\n  user_id UUID REFERENCES users(id) ON DELETE SET NULL,\n  event_type TEXT NOT NULL,\n  metadata JSONB NOT NULL DEFAULT '{}'::jsonb,\n  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()\n);\n\n-- Performance Indexes\nCREATE INDEX IF NOT EXISTS idx_assignments_subscriber_date ON assignments(subscriber_user_id, cycle_date);\nCREATE INDEX IF NOT EXISTS idx_assignments_target_date ON assignments(target_user_id, cycle_date);\nCREATE INDEX IF NOT EXISTS idx_assignments_status ON assignments(status);\nCREATE INDEX IF NOT EXISTS idx_pod_members_pod ON pod_members(pod_id);\nCREATE INDEX IF NOT EXISTS idx_creator_profiles_status ON creator_profiles(member_status);\nCREATE INDEX IF NOT EXISTS idx_creator_profiles_niche ON creator_profiles(primary_niche_id);\nCREATE INDEX IF NOT EXISTS idx_notifications_user_unread ON notifications(user_id, is_read, created_at DESC);\nCREATE INDEX IF NOT EXISTS idx_reports_status ON reports(status, sla_due_at);\nCREATE INDEX IF NOT EXISTS idx_ledger_user ON reciprocity_ledger(user_id, created_at DESC);\nCREATE INDEX IF NOT EXISTS idx_activity_logs_user ON activity_logs(user_id, created_at DESC);\nCREATE INDEX IF NOT EXISTS idx_video_logs_user ON video_logs(user_id, published_at DESC);\nCREATE INDEX IF NOT EXISTS idx_weekly_reviews_reviewer ON weekly_video_reviews(reviewer_user_id, week_start);\nCREATE INDEX IF NOT EXISTS idx_referrals_referrer ON referrals(referrer_user_id, status);\nCREATE INDEX IF NOT EXISTS idx_profiles_phone_hash ON profiles(phone_hash);\nCREATE INDEX IF NOT EXISTS idx_users_primary_account ON users(primary_account_id);\n";
+var RLS_SQL = "-- ============================================================================\n-- GEN V \u2014 PostgreSQL Row Level Security (RLS) Policies (MVP.pdf \xA717)\n-- Uses session context: current_setting('app.current_user_id', true)\n--                       current_setting('app.current_user_role', true)\n-- ============================================================================\n\nDO $$\nBEGIN\n  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'genv_app') THEN\n    CREATE ROLE genv_app NOLOGIN;\n  END IF;\nEND\n$$;\n\nGRANT USAGE ON SCHEMA public TO genv_app;\nGRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO genv_app;\nGRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO genv_app;\n\n-- Helper functions for clean RLS policy predicates\nCREATE OR REPLACE FUNCTION app_uid() RETURNS UUID AS $$\n  SELECT NULLIF(current_setting('app.current_user_id', true), '')::UUID;\n$$ LANGUAGE SQL STABLE;\n\nCREATE OR REPLACE FUNCTION app_role() RETURNS TEXT AS $$\n  SELECT COALESCE(NULLIF(current_setting('app.current_user_role', true), ''), 'anonymous');\n$$ LANGUAGE SQL STABLE;\n\nCREATE OR REPLACE FUNCTION app_is_admin() RETURNS BOOLEAN AS $$\n  SELECT app_role() IN ('admin_moderator', 'community_admin', 'founder');\n$$ LANGUAGE SQL STABLE;\n\n-- Enable RLS on sensitive tables per \xA717\nALTER TABLE profiles ENABLE ROW LEVEL SECURITY;\nALTER TABLE reciprocity_ledger ENABLE ROW LEVEL SECURITY;\nALTER TABLE assignments ENABLE ROW LEVEL SECURITY;\nALTER TABLE verification_records ENABLE ROW LEVEL SECURITY;\nALTER TABLE reports ENABLE ROW LEVEL SECURITY;\nALTER TABLE admin_actions ENABLE ROW LEVEL SECURITY;\nALTER TABLE notifications ENABLE ROW LEVEL SECURITY;\n\n-- 1. Profiles: anyone authenticated can read public columns (phone decrypted only server-side for owner/pod_leader/admin),\n--    only owner or admin can update their own profile.\nDROP POLICY IF EXISTS profiles_select_policy ON profiles;\nCREATE POLICY profiles_select_policy ON profiles\n  FOR SELECT USING (true);\n\nDROP POLICY IF EXISTS profiles_modify_policy ON profiles;\nCREATE POLICY profiles_modify_policy ON profiles\n  FOR UPDATE USING (user_id = app_uid() OR app_is_admin())\n  WITH CHECK (user_id = app_uid() OR app_is_admin());\n\nDROP POLICY IF EXISTS profiles_insert_policy ON profiles;\nCREATE POLICY profiles_insert_policy ON profiles\n  FOR INSERT WITH CHECK (user_id = app_uid() OR app_is_admin());\n\n-- 2. Reciprocity Ledger: creators can read their own ledger; ONLY system/admin can insert/modify ledger rows (\xA717)\nDROP POLICY IF EXISTS ledger_select_policy ON reciprocity_ledger;\nCREATE POLICY ledger_select_policy ON reciprocity_ledger\n  FOR SELECT USING (user_id = app_uid() OR app_is_admin());\n\nDROP POLICY IF EXISTS ledger_write_policy ON reciprocity_ledger;\nCREATE POLICY ledger_write_policy ON reciprocity_ledger\n  FOR ALL USING (app_is_admin())\n  WITH CHECK (app_is_admin());\n\n-- 3. Assignments: creators can view assignments where they are subscriber or target, or pod_leader of their pod, or admin\nDROP POLICY IF EXISTS assignments_select_policy ON assignments;\nCREATE POLICY assignments_select_policy ON assignments\n  FOR SELECT USING (\n    subscriber_user_id = app_uid()\n    OR target_user_id = app_uid()\n    OR app_is_admin()\n    OR (\n      app_role() = 'pod_leader'\n      AND EXISTS (\n        SELECT 1 FROM pods p\n        JOIN pod_members pm ON pm.pod_id = p.id\n        WHERE p.leader_user_id = app_uid()\n          AND pm.user_id = assignments.subscriber_user_id\n      )\n    )\n  );\n\n-- 4. Verification Records: creators can submit for their own assignment; only Pod Leader (for pod) or Admin can approve/update\nDROP POLICY IF EXISTS verification_select_policy ON verification_records;\nCREATE POLICY verification_select_policy ON verification_records\n  FOR SELECT USING (\n    app_is_admin()\n    OR EXISTS (\n      SELECT 1 FROM assignments a\n      WHERE a.id = verification_records.assignment_id\n        AND (\n          a.subscriber_user_id = app_uid()\n          OR EXISTS (\n            SELECT 1 FROM pods p\n            JOIN pod_members pm ON pm.pod_id = p.id\n            WHERE p.leader_user_id = app_uid() AND pm.user_id = a.subscriber_user_id\n          )\n        )\n    )\n  );\n\n-- 5. Reports: reporter can see own submitted status; tagged Pod Leader can see tagged reports; target NEVER sees reporter identity; admins/founders see all\nDROP POLICY IF EXISTS reports_select_policy ON reports;\nCREATE POLICY reports_select_policy ON reports\n  FOR SELECT USING (\n    reporter_user_id = app_uid()\n    OR tagged_pod_leader_id = app_uid()\n    OR app_is_admin()\n  );\n\nDROP POLICY IF EXISTS reports_insert_policy ON reports;\nCREATE POLICY reports_insert_policy ON reports\n  FOR INSERT WITH CHECK (reporter_user_id = app_uid() OR app_is_admin());\n\n-- 6. Admin Actions: Admins/Founders can INSERT audit rows; ONLY Founders can SELECT/UPDATE/DELETE Admin Actions logs\nDROP POLICY IF EXISTS admin_actions_policy ON admin_actions;\nDROP POLICY IF EXISTS admin_actions_insert_policy ON admin_actions;\nDROP POLICY IF EXISTS admin_actions_founder_read_policy ON admin_actions;\nCREATE POLICY admin_actions_insert_policy ON admin_actions\n  FOR INSERT WITH CHECK (app_is_admin());\nCREATE POLICY admin_actions_founder_read_policy ON admin_actions\n  FOR SELECT USING (app_role() = 'founder');\n\n-- 7. Notifications: strictly scoped to recipient or admin\nDROP POLICY IF EXISTS notifications_policy ON notifications;\nCREATE POLICY notifications_policy ON notifications\n  FOR ALL USING (user_id = app_uid() OR app_is_admin())\n  WITH CHECK (user_id = app_uid() OR app_is_admin());\n";
 
 // server/db/client.ts
 var __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -130,9 +130,68 @@ ALTER TABLE roles DROP CONSTRAINT IF EXISTS roles_slug_check;
 ALTER TABLE roles ADD COLUMN IF NOT EXISTS permission_tier TEXT NOT NULL DEFAULT 'creator';
 ALTER TABLE roles ADD COLUMN IF NOT EXISTS is_system_role BOOLEAN NOT NULL DEFAULT FALSE;
 ALTER TABLE roles ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ NOT NULL DEFAULT NOW();
+
+ALTER TABLE users ADD COLUMN IF NOT EXISTS primary_account_id UUID REFERENCES users(id) ON DELETE SET NULL;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS account_sequence INTEGER NOT NULL DEFAULT 1;
+
 ALTER TABLE profiles ADD COLUMN IF NOT EXISTS alt_phone_encrypted TEXT;
+ALTER TABLE profiles ADD COLUMN IF NOT EXISTS phone_hash TEXT;
+ALTER TABLE profiles ADD COLUMN IF NOT EXISTS referred_by_phone TEXT;
+
+ALTER TABLE creator_profiles ADD COLUMN IF NOT EXISTS referral_value_earned INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE creator_profiles ADD COLUMN IF NOT EXISTS subscription_plan TEXT NOT NULL DEFAULT 'MONTHLY';
+ALTER TABLE creator_profiles ADD COLUMN IF NOT EXISTS subscription_expires_at TIMESTAMPTZ;
+ALTER TABLE creator_profiles DROP CONSTRAINT IF EXISTS creator_profiles_membership_status_check;
+ALTER TABLE creator_profiles ADD CONSTRAINT creator_profiles_membership_status_check
+  CHECK (membership_status IN ('PENDING', 'ACTIVE', 'PAST_DUE', 'EXPIRED', 'WAIVED'));
+
+ALTER TABLE youtube_channels ADD COLUMN IF NOT EXISTS google_oauth_verified BOOLEAN NOT NULL DEFAULT FALSE;
+
+ALTER TABLE pods ADD COLUMN IF NOT EXISTS supervising_admin_id UUID REFERENCES users(id) ON DELETE SET NULL;
 ALTER TABLE pods ADD COLUMN IF NOT EXISTS next_policy_audit_due_at TIMESTAMPTZ DEFAULT (NOW() + INTERVAL '90 days');
+ALTER TABLE pods ALTER COLUMN capacity SET DEFAULT 20;
+
+ALTER TABLE subscription_payments ADD COLUMN IF NOT EXISTS plan_code TEXT NOT NULL DEFAULT 'MONTHLY';
+ALTER TABLE subscription_payments ADD COLUMN IF NOT EXISTS duration_days INTEGER NOT NULL DEFAULT 30;
+ALTER TABLE subscription_payments ADD COLUMN IF NOT EXISTS base_amount_ngn INTEGER NOT NULL DEFAULT 1000;
+ALTER TABLE subscription_payments ADD COLUMN IF NOT EXISTS savings_ngn INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE subscription_payments ADD COLUMN IF NOT EXISTS discount_pct NUMERIC(5,2) NOT NULL DEFAULT 0;
+ALTER TABLE subscription_payments ADD COLUMN IF NOT EXISTS discount_amount_ngn INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE subscription_payments ADD COLUMN IF NOT EXISTS verified_at TIMESTAMPTZ;
 ALTER TABLE subscription_payments ALTER COLUMN amount_ngn SET DEFAULT 1000;
+ALTER TABLE subscription_payments DROP CONSTRAINT IF EXISTS subscription_payments_provider_check;
+ALTER TABLE subscription_payments ADD CONSTRAINT subscription_payments_provider_check
+  CHECK (provider IN ('PAYSTACK', 'MANUAL_ADMIN', 'DEMO_GRANT', 'VERIFIED_GATEWAY'));
+ALTER TABLE subscription_payments DROP CONSTRAINT IF EXISTS subscription_payments_status_check;
+ALTER TABLE subscription_payments ADD CONSTRAINT subscription_payments_status_check
+  CHECK (status IN ('PENDING', 'SUCCESSFUL', 'PAID', 'FAILED', 'EXPIRED'));
+
+ALTER TABLE reports ADD COLUMN IF NOT EXISTS tagged_pod_leader_id UUID REFERENCES users(id) ON DELETE SET NULL;
+ALTER TABLE reports ADD COLUMN IF NOT EXISTS tagged_pod_id UUID REFERENCES pods(id) ON DELETE SET NULL;
+ALTER TABLE reports ADD COLUMN IF NOT EXISTS tagged_at TIMESTAMPTZ;
+ALTER TABLE reports ADD COLUMN IF NOT EXISTS tagged_by_admin_id UUID REFERENCES users(id) ON DELETE SET NULL;
+ALTER TABLE reports ADD COLUMN IF NOT EXISTS contacted_pod_leader_at TIMESTAMPTZ;
+ALTER TABLE reports ADD COLUMN IF NOT EXISTS deferred_at TIMESTAMPTZ;
+ALTER TABLE reports ADD COLUMN IF NOT EXISTS pod_leader_response TEXT;
+ALTER TABLE reports ADD COLUMN IF NOT EXISTS pod_leader_responded_at TIMESTAMPTZ;
+ALTER TABLE reports DROP CONSTRAINT IF EXISTS reports_status_check;
+ALTER TABLE reports ADD CONSTRAINT reports_status_check
+  CHECK (status IN ('OPEN', 'UNDER_REVIEW', 'DEFERRED', 'ESCALATED_TO_POD_LEADER', 'RESOLVED', 'DISMISSED'));
+
+ALTER TABLE notifications DROP CONSTRAINT IF EXISTS notifications_notif_type_check;
+ALTER TABLE notifications ADD CONSTRAINT notifications_notif_type_check
+  CHECK (notif_type IN ('DAILY_ASSIGNMENTS', 'DEADLINE_APPROACHING', 'MILESTONE_REACHED', 'WEEKLY_COMMITMENT', 'ACCOUNT_STATUS', 'ADMIN_MESSAGE', 'POD_ALERT', 'POD_ROTATION', 'REPORT_TAGGED', 'BROADCAST_APPROVAL', 'REFERRAL_REWARD', 'EVENT_REMINDER'));
+
+ALTER TABLE messages ADD COLUMN IF NOT EXISTS approval_status TEXT NOT NULL DEFAULT 'PENDING_APPROVAL';
+ALTER TABLE messages ADD COLUMN IF NOT EXISTS approved_by_founder_id UUID REFERENCES users(id) ON DELETE SET NULL;
+ALTER TABLE messages ADD COLUMN IF NOT EXISTS approved_at TIMESTAMPTZ;
+ALTER TABLE messages ADD COLUMN IF NOT EXISTS rejection_reason TEXT;
+ALTER TABLE messages ADD COLUMN IF NOT EXISTS dispatched_at TIMESTAMPTZ;
+ALTER TABLE messages ADD COLUMN IF NOT EXISTS recipient_count INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE messages DROP CONSTRAINT IF EXISTS messages_recipient_scope_check;
+ALTER TABLE messages ADD CONSTRAINT messages_recipient_scope_check
+  CHECK (recipient_scope IN ('INDIVIDUAL', 'INDIVIDUAL_CREATOR', 'INDIVIDUAL_POD_LEADER', 'POD', 'ALL_CREATORS', 'POD_LEADERS', 'ALL_POD_LEADERS', 'ADMINS'));
+
 ALTER TABLE verification_records DROP CONSTRAINT IF EXISTS verification_records_method_check;
 ALTER TABLE verification_records ADD CONSTRAINT verification_records_method_check
   CHECK (method IN ('YOUTUBE_OAUTH_API', 'YOUTUBE_PUBLIC_API', 'CENTRAL_SYSTEM_VERIFIED', 'SCREENSHOT_PROOF', 'ADMIN_OVERRIDE'));
@@ -195,6 +254,18 @@ function decryptAtRest(ciphertext) {
     return null;
   }
 }
+function hashPhoneForLookup(normalizedPhone) {
+  if (!normalizedPhone || !normalizedPhone.trim()) return null;
+  const digits = normalizedPhone.replace(/\D/g, "");
+  if (!digits || digits.length < 7) return null;
+  let canonical = digits;
+  if (canonical.length === 11 && /^0[789][01]\d{8}$/.test(canonical)) {
+    canonical = `234${canonical.slice(1)}`;
+  } else if (canonical.length === 10 && /^[789][01]\d{8}$/.test(canonical)) {
+    canonical = `234${canonical}`;
+  }
+  return crypto.createHmac("sha256", getEncryptionKey()).update(`genv-phone-v1:${canonical}`).digest("hex");
+}
 var JWT_SECRET = process.env.JWT_SECRET || "genv-dev-jwt-secret-change-in-production-2026";
 function signAuthToken(payload) {
   return jwt.sign(payload, JWT_SECRET, { expiresIn: "14d" });
@@ -202,6 +273,16 @@ function signAuthToken(payload) {
 function verifyAuthToken(token) {
   try {
     return jwt.verify(token, JWT_SECRET);
+  } catch {
+    return null;
+  }
+}
+function signOAuthState(payload) {
+  return jwt.sign(payload, JWT_SECRET, { expiresIn: "20m" });
+}
+function verifyOAuthState(stateToken) {
+  try {
+    return jwt.verify(stateToken, JWT_SECRET);
   } catch {
     return null;
   }
@@ -214,6 +295,48 @@ var MILESTONE_TIERS = [
   { threshold: 500, rank: "Builder" },
   { threshold: 750, rank: "Trailblazer" },
   { threshold: 1e3, rank: "Icon" }
+];
+var DEFAULT_SUBSCRIPTION_PLANS = [
+  {
+    code: "MONTHLY",
+    label: "Monthly Plan",
+    toggleLabel: "One Month",
+    durationDays: 30,
+    amountNgn: 1e3,
+    regularAmountNgn: 1e3,
+    savingsNgn: 0,
+    savingsLabel: null
+  },
+  {
+    code: "QUARTERLY",
+    label: "Quarterly Plan",
+    toggleLabel: "Three Months",
+    durationDays: 90,
+    amountNgn: 2500,
+    regularAmountNgn: 3e3,
+    savingsNgn: 500,
+    savingsLabel: "Save \u20A6500"
+  },
+  {
+    code: "SIX_MONTHS",
+    label: "Six Months Plan",
+    toggleLabel: "Six Months",
+    durationDays: 180,
+    amountNgn: 5e3,
+    regularAmountNgn: 6e3,
+    savingsNgn: 1e3,
+    savingsLabel: "Save \u20A61,000"
+  },
+  {
+    code: "ANNUAL",
+    label: "Annual Plan",
+    toggleLabel: "Annual",
+    durationDays: 365,
+    amountNgn: 1e4,
+    regularAmountNgn: 12e3,
+    savingsNgn: 2e3,
+    savingsLabel: "Save \u20A62,000"
+  }
 ];
 function computeRankFromSubscribers(subscribers) {
   if (subscribers >= 1e3) return "Icon";
@@ -229,6 +352,7 @@ async function getSystemConfig() {
   for (const r of res.rows) {
     map[r.key] = r.value_json;
   }
+  const rawPodCap = Number(map.pod_capacity?.value ?? 20);
   return {
     dailyAssignmentsCount: Number(map.daily_assignments_count?.value ?? 3),
     cooldownDays: Number(map.cooldown_days?.value ?? 30),
@@ -236,14 +360,130 @@ async function getSystemConfig() {
     warningHours: Number(map.warning_hours?.value ?? 24),
     pauseHours: Number(map.pause_hours?.value ?? 48),
     suspendDays: Number(map.suspend_days?.value ?? 4),
-    podCapacity: Number(map.pod_capacity?.value ?? 40),
+    podCapacity: Math.min(20, Math.max(1, rawPodCap)),
+    // Foundation phase strictly <= 20
     totalPodsTarget: Number(map.total_pods_target?.value ?? 30),
-    tribeTargetMembers: Number(map.tribe_target_members?.value ?? 1e3),
-    tribeEnrolledCap: Number(map.tribe_enrolled_cap?.value ?? 1200),
+    tribeTargetMembers: Number(map.tribe_target_members?.value ?? 600),
+    tribeEnrolledCap: Number(map.tribe_enrolled_cap?.value ?? 600),
     monthlyFeeNgn: Number(map.monthly_fee_ngn?.value ?? 1e3),
     cycleDays: Number(map.cycle_days?.value ?? 360),
     auditIntervalDays: Number(map.audit_interval_days?.value ?? 90)
   };
+}
+async function getSubscriptionPlansConfig() {
+  const res = await query(
+    `SELECT value_json FROM system_settings WHERE key = 'subscription_plans_config'`
+  );
+  const stored = res.rows[0]?.value_json?.plans;
+  if (Array.isArray(stored) && stored.length === 4) {
+    return stored;
+  }
+  return DEFAULT_SUBSCRIPTION_PLANS;
+}
+async function getMultiAccountDiscountConfig() {
+  const res = await query(
+    `SELECT value_json FROM system_settings WHERE key = 'multi_account_discount_config'`
+  );
+  const raw = res.rows[0]?.value_json;
+  if (raw && typeof raw === "object") {
+    return {
+      enabled: Boolean(raw.enabled),
+      tiers: Array.isArray(raw.tiers) ? raw.tiers.map((t) => ({
+        accountNumber: Math.max(2, Number(t.accountNumber || 2)),
+        discountPct: Math.min(100, Math.max(0, Number(t.discountPct || 0)))
+      })) : [
+        { accountNumber: 2, discountPct: 0 },
+        { accountNumber: 3, discountPct: 0 },
+        { accountNumber: 4, discountPct: 0 }
+      ]
+    };
+  }
+  return {
+    enabled: false,
+    tiers: [
+      { accountNumber: 2, discountPct: 0 },
+      { accountNumber: 3, discountPct: 0 },
+      { accountNumber: 4, discountPct: 0 }
+    ]
+  };
+}
+async function calculateSubscriptionQuote(userId, planCode) {
+  const plans = await getSubscriptionPlansConfig();
+  const plan = plans.find((p) => p.code === planCode) || plans.find((p) => p.code === "MONTHLY") || DEFAULT_SUBSCRIPTION_PLANS[0];
+  const userRes = await query(
+    `SELECT primary_account_id, account_sequence FROM users WHERE id = $1`,
+    [userId]
+  );
+  const u = userRes.rows[0];
+  const isSecondaryAccount = Boolean(u?.primary_account_id);
+  const accountSequence = Math.max(1, Number(u?.account_sequence || (isSecondaryAccount ? 2 : 1)));
+  let discountPct = 0;
+  if (isSecondaryAccount && accountSequence >= 2) {
+    const discCfg = await getMultiAccountDiscountConfig();
+    if (discCfg.enabled && discCfg.tiers.length > 0) {
+      const sorted = [...discCfg.tiers].sort((a, b) => b.accountNumber - a.accountNumber);
+      const matched = sorted.find((t) => accountSequence >= t.accountNumber);
+      if (matched) {
+        discountPct = Math.min(100, Math.max(0, Number(matched.discountPct || 0)));
+      }
+    }
+  }
+  const discountAmountNgn = Math.round(plan.amountNgn * discountPct / 100);
+  const finalAmountNgn = Math.max(0, plan.amountNgn - discountAmountNgn);
+  return {
+    plan,
+    accountSequence,
+    isPrimaryAccount: !isSecondaryAccount,
+    baseAmountNgn: plan.amountNgn,
+    planSavingsNgn: plan.savingsNgn,
+    multiAccountDiscountPct: discountPct,
+    multiAccountDiscountNgn: discountAmountNgn,
+    payableAmountNgn: finalAmountNgn
+  };
+}
+async function getReferralConfig() {
+  const res = await query(
+    `SELECT value_json FROM system_settings WHERE key = 'referral_config'`
+  );
+  const raw = res.rows[0]?.value_json;
+  return {
+    enabled: raw?.enabled !== false,
+    valuePerReferral: Math.max(1, Number(raw?.valuePerReferral ?? 1)),
+    futureCategoriesEnabled: false
+    // Locked inactive until Founders explicitly expand
+  };
+}
+async function getPodRotationConfig() {
+  const res = await query(
+    `SELECT value_json FROM system_settings WHERE key = 'pod_rotation_config'`
+  );
+  const raw = res.rows[0]?.value_json || {};
+  const fallbackNext = new Date(Date.now() + 90 * 24 * 3600 * 1e3).toISOString();
+  return {
+    autoRotationEnabled: raw.autoRotationEnabled !== false,
+    intervalDays: Math.max(30, Number(raw.intervalDays || 90)),
+    maxPodCapacity: Math.min(20, Math.max(2, Number(raw.maxPodCapacity || 20))),
+    lastRotationAt: raw.lastRotationAt ? String(raw.lastRotationAt) : null,
+    nextRotationDueAt: raw.nextRotationDueAt ? String(raw.nextRotationDueAt) : fallbackNext
+  };
+}
+async function updatePodRotationConfig(patch, actorUserId) {
+  const current = await getPodRotationConfig();
+  const next = {
+    ...current,
+    ...patch,
+    maxPodCapacity: Math.min(20, Math.max(2, Number(patch.maxPodCapacity ?? current.maxPodCapacity)))
+  };
+  await query(
+    `INSERT INTO system_settings (key, value_json, description, updated_by, updated_at)
+     VALUES ('pod_rotation_config', $1::jsonb, 'Automatic Quarterly Pod Rotation configuration (90 days, <= 20 members/Pod)', $2, NOW())
+     ON CONFLICT (key) DO UPDATE SET
+       value_json = EXCLUDED.value_json,
+       updated_by = EXCLUDED.updated_by,
+       updated_at = NOW()`,
+    [JSON.stringify(next), actorUserId || null]
+  );
+  return next;
 }
 async function getAutomationControllerState() {
   const res = await query(
@@ -258,6 +498,7 @@ async function getAutomationControllerState() {
     accountabilityEnforcementEnabled: raw.accountabilityEnforcementEnabled !== false,
     leaderboardSyncEnabled: raw.leaderboardSyncEnabled !== false,
     quarterlyAuditAlertsEnabled: raw.quarterlyAuditAlertsEnabled !== false,
+    quarterlyPodRotationEnabled: raw.quarterlyPodRotationEnabled !== false,
     lastAutoCycleDate: String(raw.lastAutoCycleDate || ""),
     lastHeartbeatAt: String(raw.lastHeartbeatAt || (/* @__PURE__ */ new Date(0)).toISOString())
   };
@@ -324,22 +565,159 @@ async function syncMilestonesAndRank(userId, currentSubs) {
   }
   return rank;
 }
+async function syncCreatorVideoCount(userId) {
+  const [goalRes, logsStatRes] = await Promise.all([
+    query(
+      `SELECT baseline_videos_count FROM creator_goals WHERE user_id = $1`,
+      [userId]
+    ),
+    query(
+      `SELECT
+         COUNT(*)::int AS total_logged,
+         COUNT(*) FILTER (WHERE published_at >= CURRENT_DATE - INTERVAL '30 days')::int AS last_30d,
+         COUNT(*) FILTER (WHERE published_at >= date_trunc('week', CURRENT_DATE)::date)::int AS this_week
+       FROM video_logs
+       WHERE user_id = $1`,
+      [userId]
+    )
+  ]);
+  const baseline = Math.max(0, Number(goalRes.rows[0]?.baseline_videos_count ?? 0));
+  const totalLogged = Number(logsStatRes.rows[0]?.total_logged ?? 0);
+  const last30d = Number(logsStatRes.rows[0]?.last_30d ?? 0);
+  const thisWeek = Number(logsStatRes.rows[0]?.this_week ?? 0);
+  const totalVideos = baseline + totalLogged;
+  await query(
+    `UPDATE youtube_channels
+     SET videos_count = $2, last_synced_at = NOW()
+     WHERE user_id = $1`,
+    [userId, totalVideos]
+  );
+  await query(
+    `INSERT INTO analytics (user_id, videos_published_total, videos_published_30d, updated_at)
+     VALUES ($1, $2, $3, NOW())
+     ON CONFLICT (user_id) DO UPDATE SET
+       videos_published_total = EXCLUDED.videos_published_total,
+       videos_published_30d = EXCLUDED.videos_published_30d,
+       updated_at = NOW()`,
+    [userId, totalVideos, last30d]
+  );
+  await query(
+    `UPDATE commitments
+     SET videos_published = $2
+     WHERE user_id = $1 AND week_start = date_trunc('week', CURRENT_DATE)::date`,
+    [userId, thisWeek]
+  );
+  return {
+    totalVideos,
+    loggedVideosCount: totalLogged,
+    videosLast30d: last30d
+  };
+}
+async function finalizeReferralIfEligible(referredUserId) {
+  const refCfg = await getReferralConfig();
+  if (!refCfg.enabled) return false;
+  const pendingRes = await query(
+    `SELECT r.id, r.referrer_user_id, r.status
+     FROM referrals r
+     JOIN profiles p ON p.user_id = r.referred_user_id
+     JOIN creator_profiles cp ON cp.user_id = r.referred_user_id
+     WHERE r.referred_user_id = $1
+       AND r.status = 'PENDING'
+       AND p.onboarding_completed = TRUE
+       AND cp.membership_status IN ('ACTIVE', 'WAIVED')`,
+    [referredUserId]
+  );
+  if (pendingRes.rows.length === 0) return false;
+  const refRow = pendingRes.rows[0];
+  if (refRow.referrer_user_id === referredUserId) return false;
+  const awardVal = refCfg.valuePerReferral;
+  const upd = await query(
+    `UPDATE referrals
+     SET status = 'SUCCESSFUL',
+         value_awarded = $2,
+         qualified_at = NOW()
+     WHERE id = $1 AND status = 'PENDING'
+     RETURNING id`,
+    [refRow.id, awardVal]
+  );
+  if (upd.rows.length === 0) return false;
+  await query(
+    `UPDATE creator_profiles
+     SET referral_value_earned = COALESCE(referral_value_earned, 0) + $2,
+         updated_at = NOW()
+     WHERE user_id = $1`,
+    [refRow.referrer_user_id, awardVal]
+  );
+  const referredProf = await query(
+    `SELECT display_name FROM profiles WHERE user_id = $1`,
+    [referredUserId]
+  );
+  const referredName = referredProf.rows[0]?.display_name || "A new creator";
+  await query(
+    `INSERT INTO notifications (user_id, notif_type, title, body, action_tab)
+     VALUES ($1, 'REFERRAL_REWARD', $2, $3, 'growth')`,
+    [
+      refRow.referrer_user_id,
+      `Successful Referral: +${awardVal} Value Earned!`,
+      `${referredName} completed GEN V verification and joined a Pod using your referral phone number.`
+    ]
+  );
+  await logActivity(refRow.referrer_user_id, "REFERRAL_QUALIFIED", {
+    referredUserId,
+    valueAwarded: awardVal
+  });
+  return true;
+}
 async function assignCreatorToOptimalPod(userId) {
+  const founderCheck = await query(
+    `SELECT COUNT(*)::int AS cnt FROM user_roles ur JOIN roles r ON r.id = ur.role_id
+     WHERE ur.user_id = $1 AND r.slug = 'founder'`,
+    [userId]
+  );
+  if ((founderCheck.rows[0]?.cnt ?? 0) > 0) return null;
   const existing = await query(
     `SELECT pod_id FROM pod_members WHERE user_id = $1`,
     [userId]
   );
   if (existing.rows.length > 0) return existing.rows[0].pod_id;
-  const podsRes = await query(
-    `SELECT p.id, p.name, p.capacity, COUNT(pm.id)::int AS member_count
+  const rotCfg = await getPodRotationConfig();
+  const maxCap = Math.min(20, rotCfg.maxPodCapacity);
+  let podsRes = await query(
+    `SELECT p.id, p.pod_number, p.name, LEAST(20, p.capacity)::int AS capacity, COUNT(pm.id)::int AS member_count
      FROM pods p
      LEFT JOIN pod_members pm ON pm.pod_id = p.id
      WHERE p.is_active = TRUE
      GROUP BY p.id
-     HAVING COUNT(pm.id) < p.capacity
+     HAVING COUNT(pm.id) < LEAST(20, p.capacity, $1)
      ORDER BY COUNT(pm.id) ASC, p.pod_number ASC
-     LIMIT 1`
+     LIMIT 1`,
+    [maxCap]
   );
+  if (podsRes.rows.length === 0) {
+    const nextStandby = await query(
+      `UPDATE pods
+       SET is_active = TRUE, capacity = 20
+       WHERE id = (
+         SELECT p2.id FROM pods p2
+         LEFT JOIN pod_members pm2 ON pm2.pod_id = p2.id
+         GROUP BY p2.id
+         HAVING COUNT(pm2.id) < 20
+         ORDER BY p2.pod_number ASC
+         LIMIT 1
+       )
+       RETURNING id`
+    );
+    if (nextStandby.rows.length > 0) {
+      podsRes = await query(
+        `SELECT p.id, p.pod_number, p.name, LEAST(20, p.capacity)::int AS capacity, COUNT(pm.id)::int AS member_count
+         FROM pods p
+         LEFT JOIN pod_members pm ON pm.pod_id = p.id
+         WHERE p.id = $1
+         GROUP BY p.id`,
+        [nextStandby.rows[0].id]
+      );
+    }
+  }
   if (podsRes.rows.length === 0) return null;
   const chosenPod = podsRes.rows[0];
   await query(
@@ -354,8 +732,197 @@ async function assignCreatorToOptimalPod(userId) {
      ON CONFLICT (user_id) DO UPDATE SET pod_id = EXCLUDED.pod_id`,
     [userId, chosenPod.id]
   );
-  await logActivity(userId, "POD_CHANGED", { podId: chosenPod.id, podName: chosenPod.name });
+  await logActivity(userId, "POD_ASSIGNED", {
+    podId: chosenPod.id,
+    podNumber: chosenPod.pod_number,
+    podName: chosenPod.name
+  });
   return chosenPod.id;
+}
+async function rebalanceAllPodsAndAssignUnassigned() {
+  await query(`UPDATE pods SET capacity = 20 WHERE capacity > 20 OR capacity IS NULL`);
+  const overPods = await query(
+    `SELECT p.id FROM pods p
+     JOIN pod_members pm ON pm.pod_id = p.id
+     GROUP BY p.id
+     HAVING COUNT(pm.id) > 20`
+  );
+  for (const op of overPods.rows) {
+    const overflowMembers = await query(
+      `SELECT user_id FROM pod_members
+       WHERE pod_id = $1
+       ORDER BY CASE WHEN role_in_pod = 'POD_LEADER' THEN 0 ELSE 1 END ASC, joined_at ASC
+       OFFSET 20`,
+      [op.id]
+    );
+    for (const m of overflowMembers.rows) {
+      await query(`DELETE FROM pod_members WHERE user_id = $1`, [m.user_id]);
+      await assignCreatorToOptimalPod(m.user_id);
+    }
+  }
+  const unassigned = await query(
+    `SELECT cp.user_id
+     FROM creator_profiles cp
+     JOIN profiles p ON p.user_id = cp.user_id
+     LEFT JOIN pod_members pm ON pm.user_id = cp.user_id
+     WHERE p.onboarding_completed = TRUE
+       AND cp.member_status <> 'EVICTED'
+       AND pm.id IS NULL
+       AND NOT EXISTS (
+         SELECT 1 FROM user_roles ur JOIN roles r ON r.id = ur.role_id
+         WHERE ur.user_id = cp.user_id AND r.slug = 'founder'
+       )`
+  );
+  for (const row of unassigned.rows) {
+    await assignCreatorToOptimalPod(row.user_id);
+  }
+}
+async function runQuarterlyPodRotation(options = {}) {
+  const rotCfg = await getPodRotationConfig();
+  const maxCap = Math.min(20, rotCfg.maxPodCapacity);
+  const eligibleMembersRes = await query(
+    `SELECT
+       cp.user_id,
+       pm.pod_id AS current_pod_id,
+       pm.role_in_pod,
+       cp.primary_niche_id
+     FROM creator_profiles cp
+     JOIN profiles p ON p.user_id = cp.user_id
+     LEFT JOIN pod_members pm ON pm.user_id = cp.user_id
+     WHERE p.onboarding_completed = TRUE
+       AND cp.member_status <> 'EVICTED'
+       AND NOT EXISTS (
+         SELECT 1 FROM user_roles ur JOIN roles r ON r.id = ur.role_id
+         WHERE ur.user_id = cp.user_id AND r.slug = 'founder'
+       )
+     ORDER BY cp.primary_niche_id NULLS LAST, cp.user_id ASC`
+  );
+  const totalMembers = eligibleMembersRes.rows.length;
+  const minPodsNeeded = Math.max(4, Math.ceil(Math.max(1, totalMembers) / maxCap));
+  await query(
+    `UPDATE pods SET is_active = TRUE, capacity = 20 WHERE pod_number <= $1`,
+    [Math.min(30, minPodsNeeded)]
+  );
+  const podsRes = await query(
+    `SELECT id, pod_number, name, leader_user_id
+     FROM pods
+     WHERE is_active = TRUE
+     ORDER BY pod_number ASC`
+  );
+  const activePods = podsRes.rows;
+  if (activePods.length === 0) {
+    throw new Error("No active Pods available for rotation.");
+  }
+  const cycleCountRes = await query(`SELECT COUNT(*)::int AS cnt FROM pod_rotations`);
+  const nextCycleNum = (cycleCountRes.rows[0]?.cnt ?? 0) + 1;
+  const nextScheduledIso = new Date(
+    Date.now() + rotCfg.intervalDays * 24 * 3600 * 1e3
+  ).toISOString();
+  const rotInsert = await query(
+    `INSERT INTO pod_rotations (
+       rotation_cycle_number, executed_at, next_scheduled_at, triggered_by, actor_user_id
+     ) VALUES ($1, NOW(), $2::timestamptz, $3, $4)
+     RETURNING id`,
+    [
+      nextCycleNum,
+      nextScheduledIso,
+      options.triggeredBy || "AUTOMATION_SCHEDULE",
+      options.actorUserId || null
+    ]
+  );
+  const rotationId = rotInsert.rows[0].id;
+  const podCounts = /* @__PURE__ */ new Map();
+  const leaderSet = /* @__PURE__ */ new Set();
+  for (const p of activePods) {
+    podCounts.set(p.id, 0);
+    if (p.leader_user_id) {
+      leaderSet.add(p.leader_user_id);
+      podCounts.set(p.id, 1);
+      await query(
+        `INSERT INTO pod_members (pod_id, user_id, role_in_pod)
+         VALUES ($1, $2, 'POD_LEADER')
+         ON CONFLICT (user_id) DO UPDATE SET pod_id = EXCLUDED.pod_id, role_in_pod = 'POD_LEADER'`,
+        [p.id, p.leader_user_id]
+      );
+    }
+  }
+  const regularMembers = eligibleMembersRes.rows.filter((m) => !leaderSet.has(m.user_id));
+  let rotatedCount = 0;
+  for (let idx = 0; idx < regularMembers.length; idx++) {
+    const member = regularMembers[idx];
+    const candidatePods = activePods.filter((p) => (podCounts.get(p.id) || 0) < maxCap);
+    const differentPods = candidatePods.filter((p) => p.id !== member.current_pod_id);
+    const pool = differentPods.length > 0 ? differentPods : candidatePods;
+    if (pool.length === 0) break;
+    pool.sort((a, b) => {
+      const diff = (podCounts.get(a.id) || 0) - (podCounts.get(b.id) || 0);
+      if (diff !== 0) return diff;
+      return (a.pod_number + nextCycleNum + idx) % 31 - (b.pod_number + nextCycleNum + idx) % 31;
+    });
+    const targetPod = pool[0];
+    podCounts.set(targetPod.id, (podCounts.get(targetPod.id) || 0) + 1);
+    await query(
+      `INSERT INTO pod_members (pod_id, user_id, role_in_pod, joined_at)
+       VALUES ($1, $2, 'MEMBER', NOW())
+       ON CONFLICT (user_id) DO UPDATE SET
+         pod_id = EXCLUDED.pod_id,
+         role_in_pod = 'MEMBER',
+         joined_at = NOW()`,
+      [targetPod.id, member.user_id]
+    );
+    await query(
+      `INSERT INTO ranking (user_id, pod_id, consistency_score)
+       VALUES ($1, $2, 50)
+       ON CONFLICT (user_id) DO UPDATE SET pod_id = EXCLUDED.pod_id`,
+      [member.user_id, targetPod.id]
+    );
+    await query(
+      `INSERT INTO pod_rotation_history (rotation_id, user_id, previous_pod_id, new_pod_id)
+       VALUES ($1, $2, $3, $4)`,
+      [rotationId, member.user_id, member.current_pod_id, targetPod.id]
+    );
+    if (member.current_pod_id !== targetPod.id) {
+      rotatedCount++;
+      await query(
+        `INSERT INTO notifications (user_id, notif_type, title, body, action_tab)
+         VALUES ($1, 'POD_ROTATION', $2, $3, 'pod')`,
+        [
+          member.user_id,
+          `Quarterly Pod Rotation: Welcome to Pod ${String(targetPod.pod_number).padStart(2, "0")}!`,
+          `You have been rotated into ${targetPod.name} for the new 90-day creator cycle.`
+        ]
+      );
+    }
+  }
+  const podsUsed = Array.from(podCounts.values()).filter((c) => c > 0).length;
+  const summary = {
+    cycleNumber: nextCycleNum,
+    maxPodCapacity: maxCap,
+    membersRotated: rotatedCount,
+    totalEligible: totalMembers,
+    podsUsed
+  };
+  await query(
+    `UPDATE pod_rotations
+     SET members_rotated_count = $2, pods_used_count = $3, summary_json = $4::jsonb
+     WHERE id = $1`,
+    [rotationId, rotatedCount, podsUsed, JSON.stringify(summary)]
+  );
+  await updatePodRotationConfig(
+    {
+      lastRotationAt: (/* @__PURE__ */ new Date()).toISOString(),
+      nextRotationDueAt: nextScheduledIso
+    },
+    options.actorUserId || null
+  );
+  await recalculateLeaderboards();
+  await logActivity(options.actorUserId || null, "QUARTERLY_POD_ROTATION_COMPLETED", summary);
+  return {
+    rotationId,
+    membersRotated: rotatedCount,
+    podsUsed,
+    nextScheduledAt: nextScheduledIso
+  };
 }
 async function generateDailyAssignmentsForMember(subscriberUserId, cycleDate) {
   const cfg = await getSystemConfig();
@@ -390,27 +957,19 @@ async function generateDailyAssignmentsForMember(subscriberUserId, cycleDate) {
      JOIN youtube_channels yc ON yc.user_id = cp.user_id
      WHERE cp.user_id <> $1
        AND cp.member_status = 'ACTIVE'
-       AND cp.reciprocity_balance >= $3
        AND NOT EXISTS (
          SELECT 1 FROM assignments prev
          WHERE prev.subscriber_user_id = $1
            AND prev.target_user_id = cp.user_id
            AND prev.status <> 'CANCELLED'
-           AND prev.cycle_date >= ($2::date - ($4::int || ' days')::interval)
+           AND prev.cycle_date >= ($2::date - ($3::int || ' days')::interval)
        )
      ORDER BY
-       CASE WHEN cp.primary_niche_id = $5 THEN 0 ELSE 1 END ASC,
+       CASE WHEN cp.primary_niche_id = $4 THEN 0 ELSE 1 END ASC,
        inbound_today ASC,
        RANDOM()
-     LIMIT $6`,
-    [
-      subscriberUserId,
-      todayStr,
-      cfg.creditFloor,
-      cfg.cooldownDays,
-      member.primary_niche_id,
-      needed
-    ]
+     LIMIT $5`,
+    [subscriberUserId, todayStr, cfg.cooldownDays, member.primary_niche_id, needed]
   );
   const deadlineUtc = computeEndOfDayForTimezone(todayStr, member.timezone);
   let created = 0;
@@ -418,12 +977,11 @@ async function generateDailyAssignmentsForMember(subscriberUserId, cycleDate) {
     const target = candidatesRes.rows[i];
     const slotNumber = existingCount + i + 1;
     const matchReason = member.primary_niche_id && target.primary_niche_id === member.primary_niche_id ? "NICHE_ADJACENT" : i % 2 === 0 ? "POD_CROSS_POLLINATION" : "FAIR_ROTATION";
-    const ins = await query(
+    await query(
       `INSERT INTO assignments (
          cycle_date, slot_number, subscriber_user_id, target_user_id, target_channel_id,
          match_reason, status, deadline_utc
-       ) VALUES ($1::date, $2, $3, $4, $5, $6, 'PENDING', $7::timestamptz)
-       RETURNING id`,
+       ) VALUES ($1::date, $2, $3, $4, $5, $6, 'PENDING', $7::timestamptz)`,
       [
         todayStr,
         slotNumber,
@@ -434,20 +992,6 @@ async function generateDailyAssignmentsForMember(subscriberUserId, cycleDate) {
         deadlineUtc
       ]
     );
-    const assignmentId = ins.rows[0].id;
-    const targetBalRes = await query(
-      `UPDATE creator_profiles
-       SET reciprocity_balance = reciprocity_balance - 1, updated_at = NOW()
-       WHERE user_id = $1
-       RETURNING reciprocity_balance`,
-      [target.user_id]
-    );
-    const newTargetBal = targetBalRes.rows[0]?.reciprocity_balance ?? 0;
-    await query(
-      `INSERT INTO reciprocity_ledger (user_id, assignment_id, delta, balance_after, entry_type, description)
-       VALUES ($1, $2, -1, $3, 'INBOUND_ASSIGNED', 'Inbound peer discovery slot assigned to fellow GEN V creator')`,
-      [target.user_id, assignmentId, newTargetBal]
-    );
     created++;
   }
   if (created > 0) {
@@ -456,12 +1000,119 @@ async function generateDailyAssignmentsForMember(subscriberUserId, cycleDate) {
        VALUES ($1, 'DAILY_ASSIGNMENTS', $2, $3, 'actions')`,
       [
         subscriberUserId,
-        `${created} New Daily Creator Assignments Ready`,
-        `Complete your ${created} peer subscriptions before 11:59 PM (${member.timezone}) to fuel your streak and reciprocity balance.`
+        `${created} Daily Creator Discovery Check-Ins Ready`,
+        `Explore today's assigned peer channels and record your creator study notes before 11:59 PM (${member.timezone}).`
       ]
     );
   }
   return created;
+}
+async function ensureWeeklyVideoReviewsForMember(reviewerUserId) {
+  const wkRes = await query(
+    `SELECT
+       date_trunc('week', CURRENT_DATE)::date::text AS wk,
+       EXTRACT(ISODOW FROM CURRENT_DATE)::int AS iso_dow`
+  );
+  const weekStart = wkRes.rows[0].wk;
+  const currentDayOfWeek = Number(wkRes.rows[0].iso_dow || 1);
+  const profCheck = await query(
+    `SELECT p.onboarding_completed, cp.member_status
+     FROM profiles p
+     JOIN creator_profiles cp ON cp.user_id = p.user_id
+     WHERE p.user_id = $1`,
+    [reviewerUserId]
+  );
+  if (profCheck.rows.length > 0 && profCheck.rows[0].onboarding_completed && !["SUSPENDED", "EVICTED"].includes(profCheck.rows[0].member_status)) {
+    const existingSlotsRes = await query(
+      `SELECT review_slot, target_user_id
+       FROM weekly_video_reviews
+       WHERE reviewer_user_id = $1 AND week_start = $2::date`,
+      [reviewerUserId, weekStart]
+    );
+    const existingSlots = new Set(existingSlotsRes.rows.map((r) => Number(r.review_slot)));
+    const usedTargets = new Set(existingSlotsRes.rows.map((r) => r.target_user_id));
+    for (const slotSpec of [
+      { slot: 1, day: 1 },
+      { slot: 2, day: 4 }
+    ]) {
+      if (existingSlots.has(slotSpec.slot)) continue;
+      const candRes = await query(
+        `SELECT
+           cp.user_id,
+           yc.id AS channel_id,
+           (SELECT vl.id FROM video_logs vl WHERE vl.user_id = cp.user_id ORDER BY vl.published_at DESC, vl.created_at DESC LIMIT 1) AS latest_video_id,
+           (SELECT COUNT(*)::int FROM weekly_video_reviews w2 WHERE w2.target_user_id = cp.user_id AND w2.week_start = $2::date) AS inbound_week_reviews
+         FROM creator_profiles cp
+         JOIN profiles p ON p.user_id = cp.user_id
+         JOIN youtube_channels yc ON yc.user_id = cp.user_id
+         WHERE cp.user_id <> $1
+           AND p.onboarding_completed = TRUE
+           AND cp.member_status = 'ACTIVE'
+           AND NOT EXISTS (
+             SELECT 1 FROM weekly_video_reviews prev
+             WHERE prev.reviewer_user_id = $1
+               AND prev.target_user_id = cp.user_id
+               AND prev.week_start >= ($2::date - INTERVAL '28 days')
+           )
+         ORDER BY inbound_week_reviews ASC, RANDOM()
+         LIMIT 5`,
+        [reviewerUserId, weekStart]
+      );
+      const chosen = candRes.rows.find((c) => !usedTargets.has(c.user_id)) || candRes.rows[0];
+      if (chosen) {
+        usedTargets.add(chosen.user_id);
+        await query(
+          `INSERT INTO weekly_video_reviews (
+             week_start, review_slot, scheduled_day_of_week, reviewer_user_id,
+             target_user_id, target_channel_id, target_video_id, status
+           ) VALUES ($1::date, $2, $3, $4, $5, $6, $7, 'PENDING')
+           ON CONFLICT (reviewer_user_id, week_start, review_slot) DO NOTHING`,
+          [
+            weekStart,
+            slotSpec.slot,
+            slotSpec.day,
+            reviewerUserId,
+            chosen.user_id,
+            chosen.channel_id,
+            chosen.latest_video_id || null
+          ]
+        );
+      }
+    }
+  }
+  const listRes = await query(
+    `SELECT
+       w.id,
+       w.week_start::text,
+       w.review_slot,
+       w.scheduled_day_of_week,
+       w.status,
+       w.watched_video_title,
+       w.constructive_feedback,
+       w.key_takeaway,
+       w.completed_at,
+       tp.display_name AS target_display_name,
+       yc.channel_name AS target_channel_name,
+       yc.channel_handle AS target_channel_handle,
+       yc.channel_url AS target_channel_url,
+       n.name AS target_niche,
+       vl.video_title AS suggested_video_title,
+       vl.video_url AS suggested_video_url
+     FROM weekly_video_reviews w
+     JOIN profiles tp ON tp.user_id = w.target_user_id
+     LEFT JOIN creator_profiles tcp ON tcp.user_id = w.target_user_id
+     LEFT JOIN niches n ON n.id = tcp.primary_niche_id
+     LEFT JOIN youtube_channels yc ON yc.id = w.target_channel_id
+     LEFT JOIN video_logs vl ON vl.id = w.target_video_id
+     WHERE w.reviewer_user_id = $1 AND w.week_start = $2::date
+     ORDER BY w.review_slot ASC`,
+    [reviewerUserId, weekStart]
+  );
+  return {
+    weekStart,
+    currentDayOfWeek,
+    reviews: listRes.rows
+  };
 }
 async function runDailyAssignmentCycleForAll(cycleDate) {
   const eligible = await query(
@@ -474,13 +1125,15 @@ async function runDailyAssignmentCycleForAll(cycleDate) {
   let totalCreated = 0;
   for (const row of eligible.rows) {
     totalCreated += await generateDailyAssignmentsForMember(row.user_id, cycleDate);
+    await ensureWeeklyVideoReviewsForMember(row.user_id);
   }
   return { membersProcessed: eligible.rows.length, assignmentsCreated: totalCreated };
 }
 async function finalizeVerifiedAssignment(assignmentId, reviewerUserId) {
-  const aRes = await query(`SELECT id, subscriber_user_id, target_user_id, status, cycle_date::text FROM assignments WHERE id = $1`, [
-    assignmentId
-  ]);
+  const aRes = await query(
+    `SELECT id, subscriber_user_id, target_user_id, status, cycle_date::text FROM assignments WHERE id = $1`,
+    [assignmentId]
+  );
   if (aRes.rows.length === 0) return;
   const assignment = aRes.rows[0];
   if (assignment.status === "VERIFIED") return;
@@ -488,38 +1141,11 @@ async function finalizeVerifiedAssignment(assignmentId, reviewerUserId) {
     `UPDATE assignments SET status = 'VERIFIED', completed_at = COALESCE(completed_at, NOW()) WHERE id = $1`,
     [assignmentId]
   );
-  const subBal = await query(
-    `UPDATE creator_profiles
-     SET reciprocity_balance = reciprocity_balance + 1, updated_at = NOW()
-     WHERE user_id = $1
-     RETURNING reciprocity_balance, member_status`,
+  const subProf = await query(
+    `SELECT member_status FROM creator_profiles WHERE user_id = $1`,
     [assignment.subscriber_user_id]
   );
-  const balanceAfter = subBal.rows[0]?.reciprocity_balance ?? 1;
-  const priorStatus = subBal.rows[0]?.member_status ?? "ACTIVE";
-  await query(
-    `INSERT INTO reciprocity_ledger (user_id, assignment_id, delta, balance_after, entry_type, description)
-     VALUES ($1, $2, 1, $3, 'OUTBOUND_COMPLETED', 'Verified outbound subscription & peer engagement completed')`,
-    [assignment.subscriber_user_id, assignmentId, balanceAfter]
-  );
-  const targetChannelUpdate = await query(
-    `UPDATE youtube_channels
-     SET subscribers_count = subscribers_count + 1, last_synced_at = NOW()
-     WHERE user_id = $1
-     RETURNING subscribers_count`,
-    [assignment.target_user_id]
-  );
-  const newTargetSubs = targetChannelUpdate.rows[0]?.subscribers_count ?? 1;
-  await query(
-    `UPDATE analytics
-     SET current_subscribers = $2,
-         subscribers_gained_30d = subscribers_gained_30d + 1,
-         subscribers_gained_total = subscribers_gained_total + 1,
-         updated_at = NOW()
-     WHERE user_id = $1`,
-    [assignment.target_user_id, newTargetSubs]
-  );
-  await syncMilestonesAndRank(assignment.target_user_id, newTargetSubs);
+  const priorStatus = subProf.rows[0]?.member_status ?? "ACTIVE";
   const weekStartRes = await query(
     `SELECT date_trunc('week', CURRENT_DATE)::date::text AS wk`
   );
@@ -533,39 +1159,6 @@ async function finalizeVerifiedAssignment(assignmentId, reviewerUserId) {
        status = CASE WHEN commitments.daily_actions_completed + 1 >= commitments.daily_actions_target THEN 'COMPLETED' ELSE 'ON_TRACK' END`,
     [assignment.subscriber_user_id, weekStart]
   );
-  const remToday = await query(
-    `SELECT COUNT(*)::int AS rem FROM assignments
-     WHERE subscriber_user_id = $1 AND cycle_date = $2::date AND status NOT IN ('VERIFIED', 'SUBMITTED_PROOF', 'CANCELLED')`,
-    [assignment.subscriber_user_id, assignment.cycle_date]
-  );
-  if ((remToday.rows[0]?.rem ?? 1) === 0) {
-    const streakUpd = await query(
-      `UPDATE creator_profiles
-       SET current_streak = current_streak + 1,
-           longest_streak = GREATEST(longest_streak, current_streak + 1),
-           updated_at = NOW()
-       WHERE user_id = $1
-       RETURNING current_streak`,
-      [assignment.subscriber_user_id]
-    );
-    const newStreak = streakUpd.rows[0]?.current_streak ?? 1;
-    if (newStreak >= 7) {
-      await query(
-        `INSERT INTO achievements (user_id, badge_slug, badge_name, badge_description)
-         VALUES ($1, 'streak_7', '7-Day Consistency Flame', 'Completed all 3 daily creator actions for 7 consecutive days.')
-         ON CONFLICT (user_id, badge_slug) DO NOTHING`,
-        [assignment.subscriber_user_id]
-      );
-    }
-    if (newStreak >= 30) {
-      await query(
-        `INSERT INTO achievements (user_id, badge_slug, badge_name, badge_description)
-         VALUES ($1, 'streak_30', '30-Day Iron Builder', 'Unbroken 30-day peer growth & publishing consistency streak.')
-         ON CONFLICT (user_id, badge_slug) DO NOTHING`,
-        [assignment.subscriber_user_id]
-      );
-    }
-  }
   if (priorStatus === "WARNING" || priorStatus === "PAUSED") {
     const overdueRes = await query(
       `SELECT COUNT(*)::int AS cnt FROM assignments
@@ -581,17 +1174,17 @@ async function finalizeVerifiedAssignment(assignmentId, reviewerUserId) {
       );
       await query(
         `INSERT INTO member_status_history (user_id, previous_status, new_status, reason, triggered_by, actor_user_id)
-         VALUES ($1, $2, 'ACTIVE', 'Completed all required outbound recovery assignments', 'AUTO_RECOVERY', $3)`,
+         VALUES ($1, $2, 'ACTIVE', 'Completed required daily check-in recovery tasks', 'AUTO_RECOVERY', $3)`,
         [assignment.subscriber_user_id, priorStatus, reviewerUserId || assignment.subscriber_user_id]
       );
       await query(
         `INSERT INTO notifications (user_id, notif_type, title, body, action_tab)
-         VALUES ($1, 'ACCOUNT_STATUS', 'Account Restored to ACTIVE!', 'You completed your outbound assignments and are back in the inbound growth rotation.', 'dashboard')`,
+         VALUES ($1, 'ACCOUNT_STATUS', 'Account Restored to ACTIVE!', 'You completed your pending creator check-ins and returned to Active standing.', 'dashboard')`,
         [assignment.subscriber_user_id]
       );
     }
   }
-  await logActivity(assignment.subscriber_user_id, "ASSIGNMENT_COMPLETED", {
+  await logActivity(assignment.subscriber_user_id, "DAILY_DISCOVERY_COMPLETED", {
     assignmentId,
     reviewerUserId: reviewerUserId || null
   });
@@ -601,6 +1194,18 @@ async function runAccountabilityStatusEngine() {
   let warningsIssued = 0;
   let pausedIssued = 0;
   let suspendedIssued = 0;
+  await query(
+    `UPDATE subscription_payments
+     SET status = 'EXPIRED'
+     WHERE status IN ('SUCCESSFUL', 'PAID') AND billing_period_end < CURRENT_DATE`
+  );
+  await query(
+    `UPDATE creator_profiles
+     SET membership_status = 'EXPIRED', updated_at = NOW()
+     WHERE membership_status = 'ACTIVE'
+       AND subscription_expires_at IS NOT NULL
+       AND subscription_expires_at < NOW()`
+  );
   await query(
     `UPDATE assignments SET status = 'EXPIRED'
      WHERE status = 'PENDING' AND deadline_utc < NOW()`
@@ -631,12 +1236,12 @@ async function runAccountabilityStatusEngine() {
     );
     await query(
       `INSERT INTO member_status_history (user_id, previous_status, new_status, reason, triggered_by)
-       VALUES ($1, 'ACTIVE', 'WARNING', 'Unfulfilled daily outbound assignments after 24 hours', 'AUTOMATION_ENGINE')`,
+       VALUES ($1, 'ACTIVE', 'WARNING', 'Missed daily accountability check-in after 24 hours', 'AUTOMATION_ENGINE')`,
       [row.user_id]
     );
     await query(
       `INSERT INTO notifications (user_id, notif_type, title, body, action_tab)
-       VALUES ($1, 'ACCOUNT_STATUS', 'Warning: Overdue Daily Actions', 'Complete your pending outbound assignments immediately to avoid an account pause at 48 hours.', 'actions')`,
+       VALUES ($1, 'ACCOUNT_STATUS', 'Warning: Overdue Daily Actions', 'Complete your pending daily actions to avoid an account pause at 48 hours.', 'actions')`,
       [row.user_id]
     );
     warningsIssued++;
@@ -655,14 +1260,14 @@ async function runAccountabilityStatusEngine() {
       `UPDATE creator_profiles
        SET member_status = 'PAUSED',
            paused_at = NOW(),
-           pause_reason = 'No required outbound actions completed for 48 hours. Complete pending outbound tasks to return to ACTIVE.',
+           pause_reason = 'No required daily actions completed for 48 hours. Complete pending tasks to return to ACTIVE.',
            updated_at = NOW()
        WHERE user_id = $1`,
       [row.user_id]
     );
     await query(
       `INSERT INTO member_status_history (user_id, previous_status, new_status, reason, triggered_by)
-       VALUES ($1, 'WARNING', 'PAUSED', '48 hours without completing required outbound assignments', 'AUTOMATION_ENGINE')`,
+       VALUES ($1, 'WARNING', 'PAUSED', '48 hours without completing required daily actions', 'AUTOMATION_ENGINE')`,
       [row.user_id]
     );
     const podLeaderRes = await query(
@@ -699,7 +1304,7 @@ async function runAccountabilityStatusEngine() {
     );
     await query(
       `INSERT INTO member_status_history (user_id, previous_status, new_status, reason, triggered_by)
-       VALUES ($1, 'PAUSED', 'SUSPENDED', 'Unresolved after 4 days from Warning start; escalated to Moderator review', 'AUTOMATION_ENGINE')`,
+       VALUES ($1, 'PAUSED', 'SUSPENDED', 'Unresolved after 4 days from Warning start; escalated to Admin review', 'AUTOMATION_ENGINE')`,
       [row.user_id]
     );
     suspendedIssued++;
@@ -711,21 +1316,24 @@ async function recalculateLeaderboards() {
     `SELECT
        cp.user_id,
        pm.pod_id,
-       cp.current_streak,
        cp.warnings_90d_count,
-       COALESCE(an.completion_rate_pct, 100)::float AS completion_rate_pct,
-       COALESCE(an.videos_published_30d, 4)::int AS videos_published_30d
+       COALESCE(cm.completion_pct, COALESCE(an.completion_rate_pct, 80))::float AS completion_rate_pct,
+       COALESCE(an.videos_published_30d, 0)::int AS videos_published_30d,
+       (SELECT COUNT(*)::int FROM weekly_video_reviews w
+        WHERE w.reviewer_user_id = cp.user_id AND w.status = 'COMPLETED'
+          AND w.created_at >= NOW() - INTERVAL '30 days') AS reviews_completed_30d
      FROM creator_profiles cp
      LEFT JOIN pod_members pm ON pm.user_id = cp.user_id
      LEFT JOIN analytics an ON an.user_id = cp.user_id
+     LEFT JOIN commitments cm ON cm.user_id = cp.user_id AND cm.week_start = date_trunc('week', CURRENT_DATE)::date
      WHERE cp.member_status <> 'EVICTED'`
   );
   const scored = members.rows.map((m) => {
-    const streakPoints = Math.min(60, m.current_streak * 2.2);
-    const completionPoints = m.completion_rate_pct / 100 * 50;
-    const uploadPoints = Math.min(25, m.videos_published_30d * 4);
+    const checkInPoints = Math.min(100, Math.max(0, m.completion_rate_pct)) / 100 * 55;
+    const reviewPoints = Math.min(30, m.reviews_completed_30d * 5);
+    const uploadPoints = Math.min(40, m.videos_published_30d * 6);
     const cleanBonus = m.warnings_90d_count === 0 ? 15 : Math.max(0, 10 - m.warnings_90d_count * 3);
-    const score = Number((streakPoints + completionPoints + uploadPoints + cleanBonus).toFixed(2));
+    const score = Number((checkInPoints + reviewPoints + uploadPoints + cleanBonus).toFixed(2));
     return { ...m, score };
   });
   scored.sort((a, b) => b.score - a.score);
@@ -818,6 +1426,16 @@ async function ensureAutonomousEngineTick(force = false) {
       const lastBeatMs = Date.parse(ctrl.lastHeartbeatAt || "") || 0;
       const isNewDay = ctrl.lastAutoCycleDate !== todayIso;
       const isHeartbeatDue = force || isNewDay || nowMs - lastBeatMs >= 15 * 60 * 1e3;
+      if (isHeartbeatDue) {
+        await rebalanceAllPodsAndAssignUnassigned();
+      }
+      if (ctrl.quarterlyPodRotationEnabled !== false && isHeartbeatDue) {
+        const rotCfg = await getPodRotationConfig();
+        const dueMs = Date.parse(rotCfg.nextRotationDueAt || "");
+        if (rotCfg.autoRotationEnabled && dueMs > 0 && nowMs >= dueMs) {
+          await runQuarterlyPodRotation({ triggeredBy: "AUTOMATION_SCHEDULE" });
+        }
+      }
       let unservedActiveCount = 0;
       if (ctrl.dailyDistributionEnabled) {
         const unservedRes = await query(
@@ -2278,7 +2896,7 @@ async function seedDatabaseIfEmpty() {
   await query(
     `INSERT INTO notifications (user_id, notif_type, title, body, action_tab, is_read)
      VALUES
-       ($1, 'DAILY_ASSIGNMENTS', 'Today''s 3 Peer Assignments Are Ready (1/3 Completed)', 'Complete your remaining 2 subscriptions before 11:59 PM (Africa/Lagos) to keep your 14-day streak active.', 'actions', FALSE),
+       ($1, 'DAILY_ASSIGNMENTS', 'Today''s 3 Channel Discovery Check-Ins Are Ready (1/3 Completed)', 'Complete your remaining 2 channel discovery check-ins before 11:59 PM (Africa/Lagos).', 'actions', FALSE),
        ($1, 'MILESTONE_REACHED', '3 Subscribers Away from Riser Rank (250)', 'You are at 247 of 1,000 subscribers. Stay consistent this week.', 'growth', FALSE),
        ($2, 'POD_ALERT', 'Paused Member in Pod 01: Dami Street Kitchen', 'Dami Street Kitchen was paused automatically after 48 hours of missed actions. Reach out via WhatsApp from your Pod view.', 'pod-leader', FALSE),
        ($3, 'ADMIN_MESSAGE', 'Open Reports & Appeals Queue', 'Review open member reports and status appeals within the 72-hour response window.', 'admin', FALSE),
@@ -2301,21 +2919,50 @@ async function seedDatabaseIfEmpty() {
 async function ensureUpgradesAndFounderAccounts() {
   const coreRoles = [
     { slug: "creator", name: "Creator", tier: "creator", desc: "Active GEN V YouTube creator." },
-    { slug: "pod_leader", name: "Pod Leader", tier: "pod_leader", desc: "Coordinates a 40-creator Pod and conducts quarterly audits." },
-    { slug: "admin_moderator", name: "Admin Moderator", tier: "admin_moderator", desc: "Reviews reports and appeals." },
-    { slug: "community_admin", name: "Community Admin", tier: "community_admin", desc: "Supervises platform operations and automation." },
-    { slug: "founder", name: "Founder", tier: "founder", desc: "Executive Founder authority across the entire GEN V platform." }
+    {
+      slug: "pod_leader",
+      name: "Pod Leader",
+      tier: "pod_leader",
+      desc: "Coordinates a 20-creator Pod, reviews tagged reports, and conducts quarterly audits."
+    },
+    {
+      slug: "admin_moderator",
+      name: "Admin",
+      tier: "admin_moderator",
+      desc: "Supervises assigned Pods, manages reports, tags Pod Leaders, and drafts broadcasts for Founder approval."
+    },
+    {
+      slug: "community_admin",
+      name: "Admin",
+      tier: "community_admin",
+      desc: "Supervises assigned Pods, manages reports, tags Pod Leaders, and drafts broadcasts for Founder approval."
+    },
+    {
+      slug: "founder",
+      name: "Founders",
+      tier: "founder",
+      desc: "Executive Founders authority across the entire GEN V platform."
+    }
   ];
   for (const r of coreRoles) {
     await query(
       `INSERT INTO roles (slug, name, description, permission_tier, is_system_role)
        VALUES ($1, $2, $3, $4, TRUE)
        ON CONFLICT (slug) DO UPDATE SET
+         name = EXCLUDED.name,
+         description = EXCLUDED.description,
          permission_tier = EXCLUDED.permission_tier,
          is_system_role = TRUE`,
       [r.slug, r.name, r.desc, r.tier]
     );
   }
+  await query(
+    `INSERT INTO system_settings (key, value_json, description)
+     VALUES ('pod_capacity', '{"value":20}'::jsonb, 'Maximum creators per Pod (20 in foundation phase)')
+     ON CONFLICT (key) DO UPDATE SET
+       value_json = '{"value":20}'::jsonb,
+       description = 'Maximum creators per Pod (20 in foundation phase)'`
+  );
   await query(
     `INSERT INTO system_settings (key, value_json, description)
      VALUES ('monthly_fee_ngn', '{"value":1000}'::jsonb, 'Monthly GEN V membership subscription in Naira (\u20A61,000)')
@@ -2324,7 +2971,57 @@ async function ensureUpgradesAndFounderAccounts() {
        description = 'Monthly GEN V membership subscription in Naira (\u20A61,000)'`
   );
   await query(
+    `INSERT INTO system_settings (key, value_json, description)
+     VALUES ('subscription_plans_config', $1::jsonb, 'Four GEN V subscription plans (Monthly, Quarterly, Six Months, Annual)')
+     ON CONFLICT (key) DO NOTHING`,
+    [JSON.stringify({ plans: DEFAULT_SUBSCRIPTION_PLANS })]
+  );
+  await query(
+    `INSERT INTO system_settings (key, value_json, description)
+     VALUES ('multi_account_discount_config', $1::jsonb, 'Founder-configurable multi-account discount tiers (default 0% until approved by Founders)')
+     ON CONFLICT (key) DO NOTHING`,
+    [
+      JSON.stringify({
+        enabled: false,
+        tiers: [
+          { accountNumber: 2, discountPct: 0 },
+          { accountNumber: 3, discountPct: 0 },
+          { accountNumber: 4, discountPct: 0 }
+        ]
+      })
+    ]
+  );
+  await query(
+    `INSERT INTO system_settings (key, value_json, description)
+     VALUES ('referral_config', $1::jsonb, 'Referral value configuration (1 successful referral = 1 value)')
+     ON CONFLICT (key) DO NOTHING`,
+    [JSON.stringify({ enabled: true, valuePerReferral: 1, futureCategoriesEnabled: false })]
+  );
+  const nextRotIso = new Date(Date.now() + 90 * 24 * 3600 * 1e3).toISOString();
+  await query(
+    `INSERT INTO system_settings (key, value_json, description)
+     VALUES ('pod_rotation_config', $1::jsonb, 'Automatic Quarterly Pod Rotation configuration (90 days, <= 20 members/Pod)')
+     ON CONFLICT (key) DO NOTHING`,
+    [
+      JSON.stringify({
+        autoRotationEnabled: true,
+        intervalDays: 90,
+        maxPodCapacity: 20,
+        lastRotationAt: null,
+        nextRotationDueAt: nextRotIso
+      })
+    ]
+  );
+  await query(
     `UPDATE subscription_payments SET amount_ngn = 1000 WHERE provider = 'DEMO_GRANT' AND amount_ngn = 500`
+  );
+  await query(
+    `UPDATE subscription_payments SET status = 'SUCCESSFUL', verified_at = COALESCE(verified_at, created_at) WHERE status = 'PAID'`
+  );
+  await query(
+    `UPDATE creator_profiles
+     SET subscription_expires_at = COALESCE(subscription_expires_at, NOW() + INTERVAL '30 days')
+     WHERE membership_status = 'ACTIVE' AND subscription_expires_at IS NULL`
   );
   await query(
     `INSERT INTO system_settings (key, value_json, description)
@@ -2348,15 +3045,22 @@ async function ensureUpgradesAndFounderAccounts() {
         accountabilityEnforcementEnabled: true,
         leaderboardSyncEnabled: true,
         quarterlyAuditAlertsEnabled: true,
+        quarterlyPodRotationEnabled: true,
         lastAutoCycleDate: todayIso,
         lastHeartbeatAt: (/* @__PURE__ */ new Date()).toISOString()
       })
     ]
   );
+  await query(`UPDATE pods SET capacity = 20`);
   await query(
     `UPDATE pods
      SET next_policy_audit_due_at = COALESCE(last_policy_audit_at, NOW()) + INTERVAL '90 days'
      WHERE next_policy_audit_due_at IS NULL`
+  );
+  await query(
+    `DELETE FROM achievements
+     WHERE badge_slug IN ('first_scheduled_upload', 'first_upload_on_time')
+        OR badge_name ILIKE '%Scheduled Upload%'`
   );
   await query(
     `UPDATE verification_records
@@ -2367,24 +3071,33 @@ async function ensureUpgradesAndFounderAccounts() {
     `UPDATE assignments SET status = 'VERIFIED', completed_at = COALESCE(completed_at, NOW())
      WHERE status = 'SUBMITTED_PROOF'`
   );
+  await query(
+    `UPDATE youtube_channels
+     SET google_oauth_verified = TRUE, verification_mode = 'OAUTH_API'
+     WHERE verification_status = 'VERIFIED' AND google_oauth_verified = FALSE`
+  );
+  await query(
+    `UPDATE users
+     SET google_id = 'google-seeded-' || id::text
+     WHERE google_id IS NULL AND id IN (SELECT user_id FROM profiles WHERE onboarding_completed = TRUE)`
+  );
   const founderPassHash = await bcrypt.hash("Founder2026!", 10);
   const founderRoleRes = await query(`SELECT id FROM roles WHERE slug = 'founder'`);
   const adminRoleRes = await query(`SELECT id FROM roles WHERE slug = 'community_admin'`);
+  const modRoleRes = await query(`SELECT id FROM roles WHERE slug = 'admin_moderator'`);
   const creatorRoleRes = await query(`SELECT id FROM roles WHERE slug = 'creator'`);
   const foundersList = [
     {
       email: "paul.founder@genv.africa",
       fullName: "Paul Olaniyi",
       displayName: "Paul Olaniyi (Co-Founder)",
-      city: "Ibadan",
-      handle: "@PaulOlaniyiFounder"
+      city: "Ibadan"
     },
     {
       email: "korede.founder@genv.africa",
       fullName: "Korede Fagbola",
       displayName: "Korede Fagbola (Founder)",
-      city: "Lagos",
-      handle: "@KoredeFagbolaFounder"
+      city: "Lagos"
     }
   ];
   for (const f of foundersList) {
@@ -2411,12 +3124,24 @@ async function ensureUpgradesAndFounderAccounts() {
       );
       await query(
         `INSERT INTO creator_profiles (user_id, member_status, membership_status, current_rank, reciprocity_balance)
-         VALUES ($1, 'ACTIVE', 'WAIVED', 'Icon', 10)
+         VALUES ($1, 'ACTIVE', 'WAIVED', 'Icon', 0)
          ON CONFLICT (user_id) DO NOTHING`,
         [fUid]
       );
     }
-    for (const rId of [creatorRoleRes.rows[0]?.id, adminRoleRes.rows[0]?.id, founderRoleRes.rows[0]?.id]) {
+    if (adminRoleRes.rows[0]?.id) {
+      await query(`DELETE FROM user_roles WHERE user_id = $1 AND role_id = $2`, [
+        fUid,
+        adminRoleRes.rows[0].id
+      ]);
+    }
+    if (modRoleRes.rows[0]?.id) {
+      await query(`DELETE FROM user_roles WHERE user_id = $1 AND role_id = $2`, [
+        fUid,
+        modRoleRes.rows[0].id
+      ]);
+    }
+    for (const rId of [creatorRoleRes.rows[0]?.id, founderRoleRes.rows[0]?.id]) {
       if (rId) {
         await query(
           `INSERT INTO user_roles (user_id, role_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`,
@@ -2425,6 +3150,79 @@ async function ensureUpgradesAndFounderAccounts() {
       }
     }
   }
+  const adminCandidates = [
+    "moderator@genv.africa",
+    "admin@genv.africa",
+    "amaka@genv.africa",
+    "femi@genv.africa",
+    "zainab@genv.africa"
+  ];
+  const resolvedAdminIds = [];
+  for (const email of adminCandidates) {
+    const uRes = await query(`SELECT id FROM users WHERE email = $1`, [email]);
+    if (uRes.rows[0]?.id && adminRoleRes.rows[0]?.id) {
+      const uid = uRes.rows[0].id;
+      await query(
+        `INSERT INTO user_roles (user_id, role_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`,
+        [uid, adminRoleRes.rows[0].id]
+      );
+      resolvedAdminIds.push(uid);
+    }
+  }
+  if (resolvedAdminIds.length > 0) {
+    for (let i = 0; i < resolvedAdminIds.length; i++) {
+      const adminId = resolvedAdminIds[i];
+      const startPod = i * 6 + 1;
+      const endPod = startPod + 5;
+      await query(
+        `UPDATE pods SET supervising_admin_id = $1 WHERE pod_number BETWEEN $2 AND $3`,
+        [adminId, startPod, endPod]
+      );
+    }
+  }
+  const phoneRows = await query(
+    `SELECT user_id, phone_encrypted FROM profiles WHERE phone_encrypted IS NOT NULL AND phone_hash IS NULL`
+  );
+  for (const pr of phoneRows.rows) {
+    const plain = decryptAtRest(pr.phone_encrypted);
+    const pHash = hashPhoneForLookup(plain);
+    if (pHash) {
+      await query(`UPDATE profiles SET phone_hash = $2 WHERE user_id = $1`, [pr.user_id, pHash]);
+    }
+  }
+  await rebalanceAllPodsAndAssignUnassigned();
+  const tundeRes = await query(`SELECT id FROM users WHERE email = 'creator@genv.africa'`);
+  if (tundeRes.rows[0]?.id) {
+    const tid = tundeRes.rows[0].id;
+    const vCnt = await query(`SELECT COUNT(*)::int AS cnt FROM video_logs WHERE user_id = $1`, [tid]);
+    if ((vCnt.rows[0]?.cnt ?? 0) === 0) {
+      const chRes = await query(
+        `SELECT videos_count FROM youtube_channels WHERE user_id = $1`,
+        [tid]
+      );
+      const totalV = Math.max(2, Number(chRes.rows[0]?.videos_count ?? 29));
+      await query(
+        `UPDATE creator_goals SET baseline_videos_count = $2 WHERE user_id = $1`,
+        [tid, totalV - 2]
+      );
+      await query(
+        `INSERT INTO video_logs (user_id, video_title, video_url, published_at, notes)
+         VALUES
+           ($1, 'Building Local AI Agents on a Budget Laptop in Nigeria', 'https://www.youtube.com/watch?v=genv-ai-01', CURRENT_DATE - INTERVAL '6 days', 'Strong 68% 30-second retention hook'),
+           ($1, 'My Complete \u20A685k Desk Lighting & Audio Setup Breakdown', 'https://www.youtube.com/watch?v=genv-studio-02', CURRENT_DATE - INTERVAL '2 days', 'Studio breakdown episode')`,
+        [tid]
+      );
+      await syncCreatorVideoCount(tid);
+    }
+  }
+  await query(
+    `UPDATE creator_goals cg
+     SET baseline_videos_count = GREATEST(
+       0,
+       COALESCE((SELECT yc.videos_count FROM youtube_channels yc WHERE yc.user_id = cg.user_id), cg.baseline_videos_count)
+       - (SELECT COUNT(*)::int FROM video_logs vl WHERE vl.user_id = cg.user_id)
+     )`
+  );
 }
 
 // server/services/sessionSnapshot.ts
@@ -2479,6 +3277,9 @@ async function issueFreshSessionToken(res, userId) {
     `SELECT
        u.id,
        u.email,
+       u.google_id,
+       u.primary_account_id,
+       u.account_sequence,
        u.is_demo,
        u.password_hash,
        p.full_name,
@@ -2488,7 +3289,9 @@ async function issueFreshSessionToken(res, userId) {
        p.timezone,
        p.bio,
        p.phone_encrypted,
+       p.phone_hash,
        p.alt_phone_encrypted,
+       p.referred_by_phone,
        p.adult_confirmed,
        p.ndpa_consent,
        p.terms_accepted,
@@ -2497,9 +3300,10 @@ async function issueFreshSessionToken(res, userId) {
        cp.primary_niche_id,
        cp.track_id,
        cp.posting_frequency_monthly,
-       cp.open_to_collab,
-       cp.open_to_mentor,
        cp.membership_status,
+       cp.subscription_plan,
+       cp.subscription_expires_at,
+       cp.referral_value_earned,
        yc.channel_url,
        yc.channel_name,
        yc.channel_handle,
@@ -2507,11 +3311,9 @@ async function issueFreshSessionToken(res, userId) {
        yc.category AS channel_cat,
        yc.verification_mode,
        yc.verification_status,
+       yc.google_oauth_verified,
        yc.subscribers_count,
-       yc.watch_hours,
-       yc.shorts_views,
        yc.videos_count,
-       cg.personal_why,
        pods.pod_number,
        COALESCE(
          ARRAY(SELECT cn.niche_id FROM creator_niches cn WHERE cn.user_id = u.id),
@@ -2529,7 +3331,6 @@ async function issueFreshSessionToken(res, userId) {
      LEFT JOIN profiles p ON p.user_id = u.id
      LEFT JOIN creator_profiles cp ON cp.user_id = u.id
      LEFT JOIN youtube_channels yc ON yc.user_id = u.id
-     LEFT JOIN creator_goals cg ON cg.user_id = u.id
      LEFT JOIN pod_members pm ON pm.user_id = u.id
      LEFT JOIN pods ON pods.id = pm.pod_id
      WHERE u.id = $1`,
@@ -2544,36 +3345,40 @@ async function issueFreshSessionToken(res, userId) {
     snap = {
       fn: row.full_name || void 0,
       dn: row.display_name || void 0,
+      gid: row.google_id || null,
+      primId: row.primary_account_id || null,
+      seq: Number(row.account_sequence || 1),
       country: row.country || "Nigeria",
       city: row.city || "Lagos",
       tz: row.timezone || "Africa/Lagos",
       bio: row.bio ? String(row.bio).slice(0, 280) : void 0,
       ph: row.phone_encrypted || null,
+      phHash: row.phone_hash || null,
       altPh: row.alt_phone_encrypted || null,
+      refPh: row.referred_by_phone || null,
       adult: Boolean(row.adult_confirmed),
       ndpa: Boolean(row.ndpa_consent),
       terms: Boolean(row.terms_accepted),
       step: Number(row.onboarding_step || 1),
       done: Boolean(row.onboarding_completed),
       nicheId: row.primary_niche_id || null,
-      niches: Array.isArray(row.niche_ids) ? row.niche_ids.slice(0, 6) : [],
+      niches: Array.isArray(row.niche_ids) ? row.niche_ids.slice(0, 5) : [],
       trackId: row.track_id || null,
       freq: Number(row.posting_frequency_monthly || 4),
-      collab: row.open_to_collab ?? true,
-      mentor: row.open_to_mentor ?? false,
       mem: row.membership_status || "PENDING",
+      plan: row.subscription_plan || "MONTHLY",
+      exp: row.subscription_expires_at ? new Date(row.subscription_expires_at).toISOString() : null,
+      refVal: Number(row.referral_value_earned || 0),
       chUrl: row.channel_url || void 0,
       chName: row.channel_name || void 0,
       chHandle: row.channel_handle || void 0,
       chDesc: row.channel_desc ? String(row.channel_desc).slice(0, 240) : void 0,
       chCat: row.channel_cat || void 0,
-      chMode: row.verification_mode || void 0,
-      chStat: row.verification_status || void 0,
+      chMode: row.verification_mode || "OAUTH_API",
+      chStat: row.verification_status || "VERIFIED",
+      oauthVer: Boolean(row.google_oauth_verified),
       subs: Number(row.subscribers_count || 0),
-      wh: Number(row.watch_hours || 0),
-      sv: Number(row.shorts_views || 0),
       vc: Number(row.videos_count || 0),
-      why: row.personal_why ? String(row.personal_why).slice(0, 200) : void 0,
       podNum: row.pod_number ? Number(row.pod_number) : null
     };
   }
@@ -2603,10 +3408,17 @@ async function rehydrateServerlessUserIfMissing(decoded) {
   const displayName = snap.dn || fallbackName;
   const passHash = decoded.phash || "$2b$10$serverlessRehydratedAccountPlaceholderHash00000000000";
   await query(
-    `INSERT INTO users (id, email, password_hash, email_verified, is_demo, last_login_at)
-     VALUES ($1, $2, $3, FALSE, FALSE, NOW())
+    `INSERT INTO users (id, email, password_hash, google_id, primary_account_id, account_sequence, email_verified, is_demo, last_login_at)
+     VALUES ($1, $2, $3, $4, $5, $6, TRUE, FALSE, NOW())
      ON CONFLICT DO NOTHING`,
-    [userId, decoded.email, passHash]
+    [
+      userId,
+      decoded.email,
+      passHash,
+      snap.gid || null,
+      snap.primId || null,
+      Number(snap.seq || 1)
+    ]
   );
   const roles = Array.isArray(decoded.roles) && decoded.roles.length > 0 ? decoded.roles : ["creator"];
   for (const rSlug of roles) {
@@ -2620,13 +3432,15 @@ async function rehydrateServerlessUserIfMissing(decoded) {
   }
   await query(
     `INSERT INTO profiles (
-       user_id, full_name, display_name, country, city, timezone, bio, phone_encrypted, alt_phone_encrypted,
+       user_id, full_name, display_name, country, city, timezone, bio,
+       phone_encrypted, phone_hash, alt_phone_encrypted, referred_by_phone,
        adult_confirmed, ndpa_consent, ndpa_consent_at, terms_accepted, terms_accepted_at,
        onboarding_step, onboarding_completed
      ) VALUES (
-       $1, $2, $3, $4, $5, $6, $7, $8, $9,
-       $10, $11, CASE WHEN $11 THEN NOW() ELSE NULL END, $12, CASE WHEN $12 THEN NOW() ELSE NULL END,
-       $13, $14
+       $1, $2, $3, $4, $5, $6, $7,
+       $8, $9, $10, $11,
+       $12, $13, CASE WHEN $13 THEN NOW() ELSE NULL END, $14, CASE WHEN $14 THEN NOW() ELSE NULL END,
+       $15, $16
      ) ON CONFLICT (user_id) DO NOTHING`,
     [
       userId,
@@ -2637,7 +3451,9 @@ async function rehydrateServerlessUserIfMissing(decoded) {
       snap.tz || "Africa/Lagos",
       snap.bio || "",
       snap.ph || null,
+      snap.phHash || null,
       snap.altPh || null,
+      snap.refPh || null,
       Boolean(snap.adult),
       Boolean(snap.ndpa),
       Boolean(snap.terms),
@@ -2648,52 +3464,46 @@ async function rehydrateServerlessUserIfMissing(decoded) {
   await query(
     `INSERT INTO creator_profiles (
        user_id, primary_niche_id, track_id, posting_frequency_monthly,
-       open_to_collab, open_to_mentor, member_status, membership_status,
-       membership_approved_at, target_completion_date, reciprocity_balance
+       member_status, membership_status, subscription_plan, subscription_expires_at,
+       referral_value_earned, membership_approved_at, target_completion_date, reciprocity_balance
      ) VALUES (
-       $1, $2, $3, $4, $5, $6, 'ACTIVE', $7,
-       CASE WHEN $7 = 'ACTIVE' THEN NOW() ELSE NULL END,
-       CURRENT_DATE + INTERVAL '360 days', 2
+       $1, $2, $3, $4,
+       'ACTIVE', $5, $6, $7::timestamptz,
+       $8, CASE WHEN $5 = 'ACTIVE' THEN NOW() ELSE NULL END,
+       CURRENT_DATE + INTERVAL '360 days', 0
      ) ON CONFLICT (user_id) DO NOTHING`,
     [
       userId,
       snap.nicheId || null,
       snap.trackId || 1,
       Number(snap.freq || 4),
-      snap.collab ?? true,
-      snap.mentor ?? false,
-      snap.mem || (snap.done ? "ACTIVE" : "PENDING")
+      snap.mem || (snap.done ? "ACTIVE" : "PENDING"),
+      snap.plan || "MONTHLY",
+      snap.exp || null,
+      Number(snap.refVal || 0)
     ]
   );
   const subs = Number(snap.subs || 0);
-  const wh = Number(snap.wh || 0);
-  const sv = Number(snap.sv || 0);
   const vc = Number(snap.vc || 0);
   await query(
     `INSERT INTO creator_goals (
-       user_id, baseline_subscribers, target_subscribers, baseline_watch_hours,
-       baseline_shorts_views, baseline_videos_count, target_date, personal_why
-     ) VALUES ($1, $2, $3, $4, $5, $6, CURRENT_DATE + INTERVAL '360 days', $7)
+       user_id, baseline_subscribers, target_subscribers, baseline_videos_count, target_date
+     ) VALUES ($1, $2, $3, $4, CURRENT_DATE + INTERVAL '360 days')
      ON CONFLICT (user_id) DO NOTHING`,
-    [userId, subs, Math.max(1e3, subs + 1e3), wh, sv, vc, snap.why || ""]
+    [userId, subs, Math.max(1e3, subs + 1e3), vc]
   );
   await query(
-    `INSERT INTO analytics (user_id, current_subscribers, watch_hours_total, shorts_views_total, videos_published_total)
-     VALUES ($1, $2, $3, $4, $5)
+    `INSERT INTO analytics (user_id, current_subscribers, videos_published_total)
+     VALUES ($1, $2, $3)
      ON CONFLICT (user_id) DO NOTHING`,
-    [userId, subs, wh, sv, vc]
-  );
-  await query(
-    `INSERT INTO reciprocity_ledger (user_id, delta, balance_after, entry_type, description)
-     VALUES ($1, 2, 2, 'INITIAL_SEED', 'Welcome reciprocity starter credit upon joining GEN V')`,
-    [userId]
+    [userId, subs, vc]
   );
   if (snap.chUrl || snap.chName) {
     await query(
       `INSERT INTO youtube_channels (
          user_id, channel_url, channel_name, channel_handle, description, category,
-         verification_mode, verification_status, subscribers_count, watch_hours, shorts_views, videos_count
-       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+         verification_mode, verification_status, google_oauth_verified, subscribers_count, videos_count
+       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
        ON CONFLICT (user_id) DO NOTHING`,
       [
         userId,
@@ -2702,17 +3512,16 @@ async function rehydrateServerlessUserIfMissing(decoded) {
         snap.chHandle || "",
         snap.chDesc || "",
         snap.chCat || "General",
-        snap.chMode || "MANUAL_ADMIN",
+        "OAUTH_API",
         snap.chStat || "VERIFIED",
+        Boolean(snap.oauthVer),
         subs,
-        wh,
-        sv,
         vc
       ]
     );
   }
   if (Array.isArray(snap.niches) && snap.niches.length > 0) {
-    for (let i = 0; i < snap.niches.length; i++) {
+    for (let i = 0; i < Math.min(5, snap.niches.length); i++) {
       await query(
         `INSERT INTO creator_niches (user_id, niche_id, is_primary) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING`,
         [userId, snap.niches[i], i === 0]
@@ -2724,7 +3533,14 @@ async function rehydrateServerlessUserIfMissing(decoded) {
     try {
       let placed = false;
       if (snap.podNum) {
-        const podRes = await query(`SELECT id FROM pods WHERE pod_number = $1`, [snap.podNum]);
+        const podRes = await query(
+          `SELECT p.id FROM pods p
+           LEFT JOIN pod_members pm ON pm.pod_id = p.id
+           WHERE p.pod_number = $1
+           GROUP BY p.id
+           HAVING COUNT(pm.id) < 20`,
+          [snap.podNum]
+        );
         if (podRes.rows[0]) {
           await query(
             `INSERT INTO pod_members (pod_id, user_id, role_in_pod) VALUES ($1, $2, 'MEMBER') ON CONFLICT (user_id) DO NOTHING`,
@@ -2737,12 +3553,17 @@ async function rehydrateServerlessUserIfMissing(decoded) {
         await assignCreatorToOptimalPod(userId);
       }
       await generateDailyAssignmentsForMember(userId);
-      await query(
-        `INSERT INTO subscription_payments (user_id, amount_ngn, provider, reference, status)
-         VALUES ($1, 1000, 'DEMO_GRANT', $2, 'PAID')
-         ON CONFLICT (reference) DO NOTHING`,
-        [userId, `GENV-SYNC-${userId.slice(0, 8)}`]
-      );
+      await ensureWeeklyVideoReviewsForMember(userId);
+      if (snap.mem === "ACTIVE") {
+        await query(
+          `INSERT INTO subscription_payments (
+             user_id, plan_code, duration_days, base_amount_ngn, amount_ngn,
+             provider, reference, status, verified_at
+           ) VALUES ($1, $2, 30, 1000, 1000, 'VERIFIED_GATEWAY', $3, 'SUCCESSFUL', NOW())
+           ON CONFLICT (reference) DO NOTHING`,
+          [userId, snap.plan || "MONTHLY", `GENV-SYNC-${userId.slice(0, 8)}`]
+        );
+      }
     } catch (err) {
       console.error("[GEN V Rehydrate Pod/Assignments Warning]:", err);
     }
@@ -2932,22 +3753,32 @@ import crypto2 from "node:crypto";
 import bcrypt2 from "bcryptjs";
 
 // server/services/youtube.ts
-function getYouTubeIntegrationStatus() {
-  const hasApiKey = Boolean(process.env.YOUTUBE_API_KEY?.trim());
-  const hasOAuth = Boolean(
+function isGoogleOAuthConfigured() {
+  return Boolean(
     process.env.GOOGLE_CLIENT_ID?.trim() && process.env.GOOGLE_CLIENT_SECRET?.trim()
   );
+}
+function getYouTubeIntegrationStatus() {
+  const hasApiKey = Boolean(process.env.YOUTUBE_API_KEY?.trim());
+  const hasOAuth = isGoogleOAuthConfigured();
   return {
     youtubeDataApiConfigured: hasApiKey,
     googleOAuthConfigured: hasOAuth,
-    activeMode: hasOAuth ? "OAUTH_API" : hasApiKey ? "PUBLIC_API" : "CENTRAL_SYSTEM",
-    summary: hasOAuth ? "Google OAuth 2.0 + YouTube Data API v3 live subscription verification active." : hasApiKey ? "YouTube Data API v3 channel & public subscription verification active." : "Central Verification System active (connect YOUTUBE_API_KEY and GOOGLE_CLIENT_ID for direct OAuth subscription checks)."
+    activeMode: hasOAuth ? "OAUTH_API" : hasApiKey ? "PUBLIC_API" : "SANDBOX_OAUTH",
+    summary: hasOAuth ? "Google OAuth 2.0 + YouTube Data API v3 live channel ownership verification active." : hasApiKey ? "YouTube Data API v3 channel metadata lookup active; add GOOGLE_CLIENT_ID & GOOGLE_CLIENT_SECRET for live Google OAuth redirect." : "Sandbox OAuth 2.0 provider active (set GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, and YOUTUBE_API_KEY in environment variables for production Google redirect)."
   };
 }
-function buildGoogleOAuthUrl(state) {
+function resolveGoogleRedirectUri(origin) {
+  if (process.env.GOOGLE_REDIRECT_URI?.trim()) {
+    return process.env.GOOGLE_REDIRECT_URI.trim();
+  }
+  const cleanOrigin = (origin || "http://localhost:3000").replace(/\/+$/, "");
+  return `${cleanOrigin}/api/auth/google/callback`;
+}
+function buildGoogleOAuthUrl(state, origin) {
   const clientId = process.env.GOOGLE_CLIENT_ID?.trim();
-  const redirectUri = process.env.GOOGLE_REDIRECT_URI?.trim() || "http://localhost:3000/api/auth/google/callback";
   if (!clientId) return null;
+  const redirectUri = resolveGoogleRedirectUri(origin);
   const params = new URLSearchParams({
     client_id: clientId,
     redirect_uri: redirectUri,
@@ -2963,6 +3794,84 @@ function buildGoogleOAuthUrl(state) {
     state
   });
   return `https://accounts.google.com/o/oauth2/v2/auth?${params.toString()}`;
+}
+async function exchangeGoogleOAuthCode(code, origin) {
+  const clientId = process.env.GOOGLE_CLIENT_ID?.trim();
+  const clientSecret = process.env.GOOGLE_CLIENT_SECRET?.trim();
+  if (!clientId || !clientSecret) {
+    throw new Error("Google OAuth client credentials are not configured on the server.");
+  }
+  const redirectUri = resolveGoogleRedirectUri(origin);
+  const tokenResp = await fetch("https://oauth2.googleapis.com/token", {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({
+      code,
+      client_id: clientId,
+      client_secret: clientSecret,
+      redirect_uri: redirectUri,
+      grant_type: "authorization_code"
+    }).toString(),
+    signal: AbortSignal.timeout(1e4)
+  });
+  if (!tokenResp.ok) {
+    throw new Error("Google OAuth authorization code exchange failed. Please sign in with Google again.");
+  }
+  const tokenData = await tokenResp.json();
+  const accessToken = String(tokenData.access_token || "");
+  if (!accessToken) {
+    throw new Error("Google OAuth did not return an access token.");
+  }
+  const userResp = await fetch("https://openidconnect.googleapis.com/v1/userinfo", {
+    headers: { Authorization: `Bearer ${accessToken}` },
+    signal: AbortSignal.timeout(8e3)
+  });
+  if (!userResp.ok) {
+    throw new Error("Could not retrieve Google account profile.");
+  }
+  const profile = await userResp.json();
+  const googleId = String(profile.sub || "").trim();
+  const email = String(profile.email || "").trim().toLowerCase();
+  const fullName = String(profile.name || email.split("@")[0] || "Creator").trim();
+  if (!googleId || !email) {
+    throw new Error("Google OAuth profile did not include a verified account identifier and email.");
+  }
+  let youtubeChannel;
+  try {
+    const ytResp = await fetch(
+      "https://www.googleapis.com/youtube/v3/channels?part=snippet,statistics&mine=true",
+      {
+        headers: { Authorization: `Bearer ${accessToken}` },
+        signal: AbortSignal.timeout(8e3)
+      }
+    );
+    if (ytResp.ok) {
+      const ytJson = await ytResp.json();
+      const ch = ytJson.items?.[0];
+      if (ch?.id) {
+        const customUrl = ch.snippet?.customUrl || `@${fullName.replace(/\s+/g, "")}`;
+        youtubeChannel = {
+          channelId: String(ch.id),
+          channelUrl: customUrl.startsWith("@") ? `https://www.youtube.com/${customUrl}` : `https://www.youtube.com/channel/${ch.id}`,
+          channelName: String(ch.snippet?.title || fullName),
+          channelHandle: customUrl.startsWith("@") ? customUrl : `@${customUrl}`,
+          description: String(ch.snippet?.description || ""),
+          thumbnailUrl: ch.snippet?.thumbnails?.medium?.url,
+          subscribersCount: Number(ch.statistics?.subscriberCount || 0),
+          videosCount: Number(ch.statistics?.videoCount || 0)
+        };
+      }
+    }
+  } catch {
+  }
+  return {
+    googleId,
+    email,
+    fullName,
+    avatarUrl: profile.picture || void 0,
+    oauthTokenEncrypted: encryptAtRest(accessToken),
+    youtubeChannel
+  };
 }
 function parseChannelInput(raw) {
   const trimmed = raw.trim();
@@ -3047,102 +3956,27 @@ async function lookupYouTubeChannel(rawInput) {
   };
 }
 async function verifyCentralYouTubeSubscription(params) {
-  const {
-    subscriberOauthTokenEncrypted,
-    subscriberChannelId,
-    targetChannelId,
-    targetChannelUrl,
-    openedChannel
-  } = params;
+  const { targetChannelUrl, openedChannel } = params;
   if (!targetChannelUrl) {
     return {
       verified: false,
       method: "CENTRAL_SYSTEM_VERIFIED",
-      auditNote: "Verification rejected: target channel URL is missing.",
-      errorMessage: "The assigned channel record is incomplete. Please contact an administrator."
+      auditNote: "Check-in rejected: target channel URL is missing.",
+      errorMessage: "The assigned channel record is incomplete. Please contact an Admin."
     };
   }
   if (!openedChannel) {
     return {
       verified: false,
       method: "CENTRAL_SYSTEM_VERIFIED",
-      auditNote: "Verification rejected: member attempted verification before opening the assigned YouTube channel.",
-      errorMessage: "Click Subscribe to open the channel on YouTube first, subscribe there, and then confirm."
+      auditNote: "Check-in rejected: member has not opened the peer channel for discovery yet.",
+      errorMessage: "Open the assigned creator channel first to explore their packaging and content."
     };
-  }
-  const isRealTargetId = Boolean(targetChannelId && /^UC[a-zA-Z0-9_-]{20,}$/.test(targetChannelId));
-  const oauthAccessToken = decryptAtRest(subscriberOauthTokenEncrypted);
-  if (oauthAccessToken && isRealTargetId) {
-    try {
-      const url = new URL("https://www.googleapis.com/youtube/v3/subscriptions");
-      url.searchParams.set("part", "snippet");
-      url.searchParams.set("mine", "true");
-      url.searchParams.set("forChannelId", targetChannelId);
-      const resp = await fetch(url.toString(), {
-        headers: { Authorization: `Bearer ${oauthAccessToken}` },
-        signal: AbortSignal.timeout(8e3)
-      });
-      if (resp.ok) {
-        const data = await resp.json();
-        if (Array.isArray(data.items) && data.items.length > 0) {
-          return {
-            verified: true,
-            method: "YOUTUBE_OAUTH_API",
-            auditNote: `Confirmed active YouTube subscription to ${targetChannelId} via OAuth subscriptions.list.`
-          };
-        }
-        return {
-          verified: false,
-          method: "YOUTUBE_OAUTH_API",
-          auditNote: `YouTube OAuth subscriptions.list returned 0 matches for target ${targetChannelId}.`,
-          errorMessage: "YouTube reports that your account is not subscribed to this channel yet. Subscribe on YouTube and try again."
-        };
-      }
-    } catch {
-    }
-  }
-  const apiKey = process.env.YOUTUBE_API_KEY?.trim();
-  const isRealSubscriberId = Boolean(subscriberChannelId && /^UC[a-zA-Z0-9_-]{20,}$/.test(subscriberChannelId));
-  if (apiKey && isRealSubscriberId && isRealTargetId) {
-    try {
-      const url = new URL("https://www.googleapis.com/youtube/v3/subscriptions");
-      url.searchParams.set("part", "snippet");
-      url.searchParams.set("channelId", subscriberChannelId);
-      url.searchParams.set("forChannelId", targetChannelId);
-      url.searchParams.set("key", apiKey);
-      const resp = await fetch(url.toString(), { signal: AbortSignal.timeout(8e3) });
-      if (resp.ok) {
-        const data = await resp.json();
-        if (Array.isArray(data.items) && data.items.length > 0) {
-          return {
-            verified: true,
-            method: "YOUTUBE_PUBLIC_API",
-            auditNote: `Confirmed public YouTube subscription (${subscriberChannelId} -> ${targetChannelId}) via YouTube Data API v3.`
-          };
-        }
-        return {
-          verified: false,
-          method: "YOUTUBE_PUBLIC_API",
-          auditNote: `Public YouTube subscription check returned 0 matches (${subscriberChannelId} -> ${targetChannelId}).`,
-          errorMessage: "Subscription not detected on your public YouTube subscriptions list yet. Subscribe on YouTube and try again."
-        };
-      }
-      if (resp.status === 403) {
-        return {
-          verified: true,
-          method: "CENTRAL_SYSTEM_VERIFIED",
-          auditNote: "Verified via Central Verification System (YouTube returned 403 subscriptionForbidden because subscriber keeps subscriptions private).",
-          apiRestrictionNote: "Subscriber YouTube privacy settings hide public subscription lists; verified via central action telemetry."
-        };
-      }
-    } catch {
-    }
   }
   return {
     verified: true,
     method: "CENTRAL_SYSTEM_VERIFIED",
-    auditNote: "Verified centrally via recorded channel visit and active subscription confirmation.",
-    apiRestrictionNote: "Direct YouTube subscription list inspection requires a linked Google OAuth token or public subscription settings."
+    auditNote: "Voluntary creator channel discovery & internal study check-in recorded (YouTube policy compliant)."
   };
 }
 
@@ -3248,11 +4082,53 @@ function buildWhatsAppOutreachUrl(rawPhone, memberDisplayName, podName) {
 
 // server/routes/auth.ts
 var authRouter = Router();
+async function getLinkedAccountGroup(userId) {
+  const selfRes = await query(
+    `SELECT id, primary_account_id FROM users WHERE id = $1`,
+    [userId]
+  );
+  if (selfRes.rows.length === 0) return { rootPrimaryId: userId, accounts: [] };
+  const rootPrimaryId = selfRes.rows[0].primary_account_id || selfRes.rows[0].id;
+  const listRes = await query(
+    `SELECT
+       u.id,
+       u.email,
+       u.primary_account_id,
+       u.account_sequence,
+       (u.primary_account_id IS NULL) AS is_primary_account,
+       p.display_name,
+       p.onboarding_completed,
+       p.onboarding_step,
+       cp.current_rank,
+       cp.membership_status,
+       cp.subscription_plan,
+       yc.channel_name,
+       yc.channel_handle,
+       pods.pod_number,
+       pods.name AS pod_name
+     FROM users u
+     LEFT JOIN profiles p ON p.user_id = u.id
+     LEFT JOIN creator_profiles cp ON cp.user_id = u.id
+     LEFT JOIN youtube_channels yc ON yc.user_id = u.id
+     LEFT JOIN pod_members pm ON pm.user_id = u.id
+     LEFT JOIN pods ON pods.id = pm.pod_id
+     WHERE u.id = $1 OR u.primary_account_id = $1
+     ORDER BY u.account_sequence ASC, u.created_at ASC`,
+    [rootPrimaryId]
+  );
+  return {
+    rootPrimaryId,
+    accounts: listRes.rows
+  };
+}
 async function buildSessionPayload(userId) {
   const userRes = await query(
     `SELECT
        u.id,
        u.email,
+       u.google_id,
+       u.primary_account_id,
+       u.account_sequence,
        u.email_verified,
        u.is_demo,
        u.created_at,
@@ -3265,13 +4141,12 @@ async function buildSessionPayload(userId) {
        p.bio,
        p.phone_encrypted,
        p.alt_phone_encrypted,
+       p.referred_by_phone,
        p.adult_confirmed,
        p.ndpa_consent,
        p.terms_accepted,
        p.onboarding_step,
        p.onboarding_completed,
-       cp.track_id,
-       t.name AS track_name,
        cp.primary_niche_id,
        n.name AS primary_niche_name,
        cp.posting_frequency_monthly,
@@ -3281,25 +4156,37 @@ async function buildSessionPayload(userId) {
        cp.current_streak,
        cp.longest_streak,
        cp.reciprocity_balance,
+       cp.referral_value_earned,
        cp.current_rank,
        cp.membership_status,
+       cp.subscription_plan,
+       cp.subscription_expires_at,
        cp.membership_approved_at,
        cp.target_completion_date,
-       cp.open_to_collab,
-       cp.open_to_mentor,
        yc.channel_url,
        yc.channel_name,
        yc.channel_handle,
        yc.verification_mode,
        yc.verification_status,
+       yc.google_oauth_verified,
        yc.subscribers_count,
-       yc.watch_hours,
-       yc.shorts_views,
        yc.videos_count,
        pm.pod_id,
        pods.name AS pod_name,
        pods.pod_number,
        (SELECT COUNT(*)::int FROM notifications nf WHERE nf.user_id = u.id AND nf.is_read = FALSE) AS unread_notifications,
+       COALESCE(
+         ARRAY(
+           SELECT cn.niche_id FROM creator_niches cn WHERE cn.user_id = u.id ORDER BY cn.is_primary DESC, cn.niche_id ASC
+         ),
+         ARRAY[]::int[]
+       ) AS selected_niche_ids,
+       COALESCE(
+         ARRAY(
+           SELECT sp.pod_number FROM pods sp WHERE sp.supervising_admin_id = u.id ORDER BY sp.pod_number ASC
+         ),
+         ARRAY[]::int[]
+       ) AS supervised_pod_numbers,
        COALESCE(
          ARRAY(
            SELECT r.slug FROM user_roles ur
@@ -3311,7 +4198,6 @@ async function buildSessionPayload(userId) {
      FROM users u
      LEFT JOIN profiles p ON p.user_id = u.id
      LEFT JOIN creator_profiles cp ON cp.user_id = u.id
-     LEFT JOIN tracks t ON t.id = cp.track_id
      LEFT JOIN niches n ON n.id = cp.primary_niche_id
      LEFT JOIN youtube_channels yc ON yc.user_id = u.id
      LEFT JOIN pod_members pm ON pm.user_id = u.id
@@ -3325,14 +4211,81 @@ async function buildSessionPayload(userId) {
   const alt_phone = decryptAtRest(row.alt_phone_encrypted) || "";
   delete row.phone_encrypted;
   delete row.alt_phone_encrypted;
+  const group = await getLinkedAccountGroup(userId);
   return {
     ...row,
+    is_primary_account: !row.primary_account_id,
+    root_primary_account_id: group.rootPrimaryId,
+    linked_accounts: group.accounts,
     whatsapp_phone,
     alt_phone
   };
 }
+async function resolveAndValidateReferrerPhone(rawReferrerPhone, excludeUserId, ownPhonesFormatted = []) {
+  const trimmed = typeof rawReferrerPhone === "string" ? rawReferrerPhone.trim() : "";
+  if (!trimmed) {
+    return { provided: false, valid: true };
+  }
+  const check = validatePhoneNumber(trimmed, {
+    required: false,
+    fieldLabel: "Referrer's Phone Number"
+  });
+  if (!check.valid || !check.formatted) {
+    return {
+      provided: true,
+      valid: false,
+      error: check.error || "Enter a valid Referrer's Phone Number or leave it blank."
+    };
+  }
+  const refHash = hashPhoneForLookup(check.formatted);
+  if (!refHash) {
+    return {
+      provided: true,
+      valid: false,
+      error: "Enter a valid Referrer's Phone Number or leave it blank."
+    };
+  }
+  for (const own of ownPhonesFormatted) {
+    if (own && hashPhoneForLookup(own) === refHash) {
+      return {
+        provided: true,
+        valid: false,
+        error: "Self-referral is not permitted. You cannot enter your own phone number as referrer."
+      };
+    }
+  }
+  const matchRes = await query(
+    `SELECT p.user_id, COALESCE(cp.member_status, 'ACTIVE') AS member_status
+     FROM profiles p
+     LEFT JOIN creator_profiles cp ON cp.user_id = p.user_id
+     WHERE p.phone_hash = $1 AND p.onboarding_completed = TRUE
+     LIMIT 1`,
+    [refHash]
+  );
+  if (matchRes.rows.length === 0 || matchRes.rows[0].member_status === "EVICTED") {
+    return {
+      provided: true,
+      valid: false,
+      error: "No active registered GEN V creator matches that Referrer's Phone Number. Check the number or leave it blank."
+    };
+  }
+  const referrerUserId = matchRes.rows[0].user_id;
+  if (excludeUserId && referrerUserId === excludeUserId) {
+    return {
+      provided: true,
+      valid: false,
+      error: "Self-referral is not permitted."
+    };
+  }
+  return {
+    provided: true,
+    valid: true,
+    formattedPhone: check.formatted,
+    referrerUserId
+  };
+}
 authRouter.get("/public/overview", async (_req, res) => {
-  const [statsRes, nichesRes, tracksRes, featuredCreatorsRes, eventsRes] = await Promise.all([
+  const [statsRes, nichesRes, plans, discountCfg] = await Promise.all([
     query(`
       SELECT
         (SELECT COUNT(*)::int FROM creator_profiles WHERE member_status <> 'EVICTED') AS active_creators,
@@ -3354,156 +4307,373 @@ authRouter.get("/public/overview", async (_req, res) => {
       GROUP BY n.id
       ORDER BY n.name ASC
     `),
-    query(`SELECT id, slug, name, description, min_uploads_per_month FROM tracks ORDER BY id ASC`),
-    query(`
-      SELECT
-        p.display_name,
-        p.city,
-        cp.current_rank,
-        cp.current_streak,
-        n.name AS niche_name,
-        yc.channel_handle,
-        yc.subscribers_count,
-        u.is_demo
-      FROM creator_profiles cp
-      JOIN users u ON u.id = cp.user_id
-      JOIN profiles p ON p.user_id = cp.user_id
-      LEFT JOIN niches n ON n.id = cp.primary_niche_id
-      LEFT JOIN youtube_channels yc ON yc.user_id = cp.user_id
-      WHERE cp.member_status = 'ACTIVE'
-      ORDER BY cp.current_streak DESC
-      LIMIT 6
-    `),
-    query(`
-      SELECT id, title, event_type, city, starts_at, host_name, rsvp_count, capacity
-      FROM events
-      ORDER BY starts_at ASC
-      LIMIT 4
-    `)
+    getSubscriptionPlansConfig(),
+    getMultiAccountDiscountConfig()
   ]);
   const cfg = await getSystemConfig();
   res.json({
     brandDescription: "Gen V gives creators the systems and tools to stay consistent, grow against all odds, and land 3 new YouTube subscribers every day for 360 days.",
     monthlyFeeNgn: cfg.monthlyFeeNgn,
+    subscriptionPlans: plans,
+    multiAccountDiscount: discountCfg,
     timezones: SUPPORTED_TIMEZONES,
     stats: statsRes.rows[0],
     niches: nichesRes.rows,
-    tracks: tracksRes.rows,
-    featuredCreators: featuredCreatorsRes.rows,
-    upcomingEvents: eventsRes.rows,
-    integration: getYouTubeIntegrationStatus(),
-    demoAccounts: [
-      {
-        label: "Demo Creator",
-        email: "creator@genv.africa",
-        name: "Tunde Adeyemi",
-        roleBadge: "Creator \xB7 247/1,000 Subs (Spark)",
-        highlight: "1/3 daily tasks done \xB7 3 subs from Riser rank"
-      },
-      {
-        label: "Demo Pod Leader",
-        email: "podleader@genv.africa",
-        name: "Chidinma Okafor",
-        roleBadge: "Pod 01 Leader \xB7 542 Subs (Builder)",
-        highlight: "Pod 01 oversight \xB7 Weekly commitments & quarterly audit"
-      },
-      {
-        label: "Demo Moderator",
-        email: "moderator@genv.africa",
-        name: "Ibrahim Musa",
-        roleBadge: "Moderator \xB7 780 Subs (Trailblazer)",
-        highlight: "72h report queue & member status appeals"
-      },
-      {
-        label: "Demo Admin",
-        email: "admin@genv.africa",
-        name: "Korede Fagbola",
-        roleBadge: "Community Admin \xB7 1,045 Subs (Icon)",
-        highlight: "Automation supervisor, 30 Pods, Niches & activity logs"
-      },
-      {
-        label: "Paused State Preview",
-        email: "paused@genv.africa",
-        name: "Damilola Bakare",
-        roleBadge: "Paused Creator \xB7 Recovery Flow",
-        highlight: "System pause notice, recovery tasks & appeal flow"
-      }
-    ]
+    integration: getYouTubeIntegrationStatus()
   });
 });
-authRouter.post("/auth/register", async (req, res) => {
-  const { email, password, fullName } = req.body || {};
-  const nameTrimmed = typeof fullName === "string" ? fullName.trim() : "";
-  if (!nameTrimmed || nameTrimmed.length < 2) {
-    res.status(400).json({ error: "Full name is required (at least 2 characters)." });
+authRouter.post("/auth/register", (_req, res) => {
+  res.status(403).json({
+    error: "Direct account creation is disabled. Please continue with Google OAuth to create your GEN V account."
+  });
+});
+authRouter.post("/auth/validate-referrer", async (req, res) => {
+  const { referrerPhone } = req.body || {};
+  const check = await resolveAndValidateReferrerPhone(referrerPhone);
+  if (!check.valid) {
+    res.status(400).json({ error: check.error });
     return;
   }
-  const emailCheck = validateEmail(email);
-  if (!emailCheck.valid) {
-    res.status(400).json({ error: emailCheck.error || "Please enter a valid email address." });
-    return;
+  res.json({ valid: true, provided: check.provided, formattedPhone: check.formattedPhone });
+});
+async function provisionOrAuthenticateGoogleUser(params) {
+  const { googleId, email, fullName, avatarUrl, oauthTokenEncrypted, youtubeChannel, statePayload } = params;
+  if (statePayload.intent === "verify_step3" && statePayload.currentUserId) {
+    const uid = statePayload.currentUserId;
+    await query(
+      `UPDATE users SET google_id = COALESCE(google_id, $2), email_verified = TRUE, updated_at = NOW() WHERE id = $1`,
+      [uid, googleId]
+    );
+    const existingCh = await query(`SELECT id FROM youtube_channels WHERE user_id = $1`, [
+      uid
+    ]);
+    if (existingCh.rows.length > 0) {
+      await query(
+        `UPDATE youtube_channels
+         SET verification_mode = 'OAUTH_API',
+             verification_status = 'VERIFIED',
+             google_oauth_verified = TRUE,
+             channel_id = COALESCE($2, channel_id),
+             oauth_token_encrypted = COALESCE($3, oauth_token_encrypted),
+             last_synced_at = NOW()
+         WHERE user_id = $1`,
+        [uid, youtubeChannel?.channelId || null, oauthTokenEncrypted]
+      );
+    } else {
+      await query(
+        `INSERT INTO youtube_channels (
+           user_id, channel_id, channel_url, channel_name, channel_handle,
+           description, verification_mode, verification_status, google_oauth_verified,
+           oauth_token_encrypted, subscribers_count, videos_count
+         ) VALUES ($1, $2, $3, $4, $5, $6, 'OAUTH_API', 'VERIFIED', TRUE, $7, $8, $9)`,
+        [
+          uid,
+          youtubeChannel?.channelId || null,
+          youtubeChannel?.channelUrl || `https://www.youtube.com/@${fullName.replace(/\s+/g, "")}`,
+          youtubeChannel?.channelName || fullName,
+          youtubeChannel?.channelHandle || `@${fullName.replace(/\s+/g, "")}`,
+          youtubeChannel?.description || "",
+          oauthTokenEncrypted,
+          Number(youtubeChannel?.subscribersCount || 0),
+          Number(youtubeChannel?.videosCount || 0)
+        ]
+      );
+    }
+    await query(
+      `UPDATE profiles
+       SET onboarding_step = GREATEST(onboarding_step, 4), updated_at = NOW()
+       WHERE user_id = $1`,
+      [uid]
+    );
+    await logActivity(uid, "GOOGLE_OAUTH_STEP3_VERIFIED", { googleId });
+    return { userId: uid, isNewUser: false };
   }
-  if (!password || typeof password !== "string" || password.length < 8) {
-    res.status(400).json({ error: "Password is required and must be at least 8 characters long." });
-    return;
-  }
-  const cleanEmail = emailCheck.normalized;
-  const exists = await query("SELECT id FROM users WHERE email = $1", [cleanEmail]);
-  if (exists.rows.length > 0) {
-    res.status(409).json({ error: "An account with this email already exists. Please sign in instead." });
-    return;
-  }
-  const hash = await bcrypt2.hash(password, 10);
-  const verifyToken = crypto2.randomBytes(20).toString("hex");
-  const uRes = await query(
-    `INSERT INTO users (email, password_hash, email_verified, verification_token, is_demo, last_login_at)
-     VALUES ($1, $2, FALSE, $3, FALSE, NOW())
-     RETURNING id`,
-    [cleanEmail, hash, verifyToken]
+  const existingUserRes = await query(
+    `SELECT
+       u.id,
+       u.primary_account_id,
+       COALESCE(
+         ARRAY(SELECT r.slug FROM user_roles ur JOIN roles r ON r.id = ur.role_id WHERE ur.user_id = u.id),
+         ARRAY[]::text[]
+       ) AS roles
+     FROM users u
+     WHERE u.google_id = $1 OR u.email = $2
+     LIMIT 1`,
+    [googleId, email]
   );
-  const userId = uRes.rows[0].id;
+  if (existingUserRes.rows.length > 0) {
+    const existing = existingUserRes.rows[0];
+    if (existing.roles.includes("founder")) {
+      throw new Error("Founder accounts sign in exclusively through the isolated Founders Portal.");
+    }
+    await query(
+      `UPDATE users
+       SET google_id = COALESCE(google_id, $2),
+           email_verified = TRUE,
+           last_login_at = NOW(),
+           updated_at = NOW()
+       WHERE id = $1`,
+      [existing.id, googleId]
+    );
+    if (statePayload.intent === "add_account" && statePayload.primaryAccountUserId && existing.id !== statePayload.primaryAccountUserId && !existing.primary_account_id) {
+      const rootRes = await query(
+        `SELECT id, primary_account_id FROM users WHERE id = $1`,
+        [statePayload.primaryAccountUserId]
+      );
+      const rootId = rootRes.rows[0]?.primary_account_id || statePayload.primaryAccountUserId;
+      if (existing.id !== rootId) {
+        const cntRes = await query(
+          `SELECT COUNT(*)::int AS cnt FROM users WHERE id = $1 OR primary_account_id = $1`,
+          [rootId]
+        );
+        const nextSeq = (cntRes.rows[0]?.cnt ?? 1) + 1;
+        await query(
+          `UPDATE users SET primary_account_id = $2, account_sequence = $3 WHERE id = $1`,
+          [existing.id, rootId, nextSeq]
+        );
+      }
+    }
+    await logActivity(existing.id, "USER_LOGIN", { method: "google_oauth" });
+    return { userId: existing.id, isNewUser: false };
+  }
+  const oauthPlaceholderHash = await bcrypt2.hash(
+    `OAUTH_ONLY_${crypto2.randomBytes(32).toString("hex")}`,
+    10
+  );
+  let primaryAccountId = null;
+  let accountSequence = 1;
+  if (statePayload.intent === "add_account" && statePayload.primaryAccountUserId) {
+    const rootRes = await query(
+      `SELECT id, primary_account_id FROM users WHERE id = $1`,
+      [statePayload.primaryAccountUserId]
+    );
+    if (rootRes.rows[0]) {
+      primaryAccountId = rootRes.rows[0].primary_account_id || rootRes.rows[0].id;
+      const cntRes = await query(
+        `SELECT COUNT(*)::int AS cnt FROM users WHERE id = $1 OR primary_account_id = $1`,
+        [primaryAccountId]
+      );
+      accountSequence = (cntRes.rows[0]?.cnt ?? 1) + 1;
+    }
+  }
+  let validReferrerUserId;
+  let validReferrerPhone = null;
+  if (statePayload.referrerPhone) {
+    const refCheck = await resolveAndValidateReferrerPhone(statePayload.referrerPhone);
+    if (!refCheck.valid) {
+      throw new Error(refCheck.error || "Invalid Referrer's Phone Number.");
+    }
+    if (refCheck.provided && refCheck.referrerUserId) {
+      validReferrerUserId = refCheck.referrerUserId;
+      validReferrerPhone = refCheck.formattedPhone || null;
+    }
+  }
+  const insUser = await query(
+    `INSERT INTO users (
+       email, password_hash, google_id, primary_account_id, account_sequence,
+       email_verified, is_demo, last_login_at
+     ) VALUES ($1, $2, $3, $4, $5, TRUE, FALSE, NOW())
+     RETURNING id`,
+    [email, oauthPlaceholderHash, googleId, primaryAccountId, accountSequence]
+  );
+  const newUserId = insUser.rows[0].id;
   const creatorRole = await query(`SELECT id FROM roles WHERE slug = 'creator'`);
   if (creatorRole.rows[0]) {
-    await query(`INSERT INTO user_roles (user_id, role_id) VALUES ($1, $2)`, [userId, creatorRole.rows[0].id]);
+    await query(`INSERT INTO user_roles (user_id, role_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`, [
+      newUserId,
+      creatorRole.rows[0].id
+    ]);
   }
+  const displayName = fullName.trim();
   await query(
-    `INSERT INTO profiles (user_id, full_name, display_name, onboarding_step, onboarding_completed)
-     VALUES ($1, $2, $2, 1, FALSE)`,
-    [userId, nameTrimmed]
+    `INSERT INTO profiles (
+       user_id, full_name, display_name, avatar_url, referred_by_phone,
+       onboarding_step, onboarding_completed
+     ) VALUES ($1, $2, $3, $4, $5, 1, FALSE)`,
+    [newUserId, fullName.trim(), displayName, avatarUrl || null, validReferrerPhone]
   );
   await query(
     `INSERT INTO creator_profiles (user_id, member_status, membership_status, reciprocity_balance)
-     VALUES ($1, 'ACTIVE', 'PENDING', 2)`,
-    [userId]
+     VALUES ($1, 'ACTIVE', 'PENDING', 0)`,
+    [newUserId]
   );
-  await query(`INSERT INTO creator_goals (user_id) VALUES ($1)`, [userId]);
-  await query(`INSERT INTO analytics (user_id) VALUES ($1)`, [userId]);
-  await query(
-    `INSERT INTO reciprocity_ledger (user_id, delta, balance_after, entry_type, description)
-     VALUES ($1, 2, 2, 'INITIAL_SEED', 'Welcome reciprocity starter credit upon joining GEN V')`,
-    [userId]
-  );
-  await logActivity(userId, "USER_REGISTERED", { email: cleanEmail });
-  const token = await issueFreshSessionToken(res, userId);
-  const user = await buildSessionPayload(userId);
-  res.status(201).json({
-    token,
-    user,
-    verificationPreviewToken: verifyToken,
-    message: "Account created. Complete your profile and channel setup to get started."
+  await query(`INSERT INTO creator_goals (user_id) VALUES ($1)`, [newUserId]);
+  await query(`INSERT INTO analytics (user_id) VALUES ($1)`, [newUserId]);
+  if (youtubeChannel) {
+    await query(
+      `INSERT INTO youtube_channels (
+         user_id, channel_id, channel_url, channel_name, channel_handle,
+         description, thumbnail_url, verification_mode, verification_status,
+         google_oauth_verified, oauth_token_encrypted, subscribers_count, videos_count
+       ) VALUES ($1, $2, $3, $4, $5, $6, $7, 'OAUTH_API', 'VERIFIED', TRUE, $8, $9, $10)
+       ON CONFLICT (user_id) DO NOTHING`,
+      [
+        newUserId,
+        youtubeChannel.channelId || null,
+        youtubeChannel.channelUrl,
+        youtubeChannel.channelName,
+        youtubeChannel.channelHandle,
+        youtubeChannel.description || "",
+        youtubeChannel.thumbnailUrl || null,
+        oauthTokenEncrypted,
+        Number(youtubeChannel.subscribersCount || 0),
+        Number(youtubeChannel.videosCount || 0)
+      ]
+    );
+  }
+  if (validReferrerUserId && validReferrerUserId !== newUserId && validReferrerPhone) {
+    await query(
+      `INSERT INTO referrals (referrer_user_id, referred_user_id, referrer_phone_entered, status, value_awarded)
+       VALUES ($1, $2, $3, 'PENDING', 0)
+       ON CONFLICT (referred_user_id) DO NOTHING`,
+      [validReferrerUserId, newUserId, validReferrerPhone]
+    );
+  }
+  await logActivity(newUserId, primaryAccountId ? "SECONDARY_ACCOUNT_ADDED" : "USER_REGISTERED", {
+    method: "google_oauth",
+    primaryAccountId,
+    accountSequence,
+    hasReferrer: Boolean(validReferrerUserId)
   });
+  return { userId: newUserId, isNewUser: true };
+}
+authRouter.post("/auth/google/init", async (req, res) => {
+  const {
+    intent = "register",
+    referrerPhone = "",
+    primaryAccountUserId,
+    currentUserId
+  } = req.body || {};
+  const validIntents = ["register", "login", "verify_step3", "add_account"];
+  const cleanIntent = validIntents.includes(String(intent)) ? String(intent) : "register";
+  let cleanRefPhone;
+  if (cleanIntent === "register" && String(referrerPhone || "").trim()) {
+    const refCheck = await resolveAndValidateReferrerPhone(referrerPhone);
+    if (!refCheck.valid) {
+      res.status(400).json({ error: refCheck.error });
+      return;
+    }
+    cleanRefPhone = refCheck.formattedPhone;
+  }
+  const stateToken = signOAuthState({
+    nonce: crypto2.randomBytes(12).toString("hex"),
+    intent: cleanIntent,
+    referrerPhone: cleanRefPhone,
+    primaryAccountUserId: primaryAccountUserId ? String(primaryAccountUserId) : void 0,
+    currentUserId: currentUserId ? String(currentUserId) : void 0
+  });
+  const proto = String(req.headers["x-forwarded-proto"] || req.protocol || "http");
+  const host = String(req.headers["x-forwarded-host"] || req.headers.host || "localhost:3000");
+  const origin = `${proto}://${host}`;
+  const oauthUrl = buildGoogleOAuthUrl(stateToken, origin);
+  if (oauthUrl) {
+    res.json({ configured: true, authUrl: oauthUrl, state: stateToken });
+    return;
+  }
+  res.json({
+    configured: false,
+    sandboxOAuthAvailable: true,
+    state: stateToken,
+    message: "Google OAuth 2.0 Sandbox Consent ready (configure GOOGLE_CLIENT_ID & GOOGLE_CLIENT_SECRET in environment variables for live Google redirect)."
+  });
+});
+authRouter.get("/auth/google/callback", async (req, res) => {
+  const code = String(req.query.code || "");
+  const state = String(req.query.state || "");
+  const statePayload = verifyOAuthState(state);
+  if (!code || !statePayload) {
+    res.redirect("/?oauth_error=Invalid+or+expired+Google+OAuth+session");
+    return;
+  }
+  try {
+    const proto = String(req.headers["x-forwarded-proto"] || req.protocol || "http");
+    const host = String(req.headers["x-forwarded-host"] || req.headers.host || "localhost:3000");
+    const origin = `${proto}://${host}`;
+    const exchanged = await exchangeGoogleOAuthCode(code, origin);
+    const { userId } = await provisionOrAuthenticateGoogleUser({
+      googleId: exchanged.googleId,
+      email: exchanged.email,
+      fullName: exchanged.fullName,
+      avatarUrl: exchanged.avatarUrl,
+      oauthTokenEncrypted: exchanged.oauthTokenEncrypted,
+      youtubeChannel: exchanged.youtubeChannel,
+      statePayload
+    });
+    const token = await issueFreshSessionToken(res, userId);
+    res.redirect(`/?oauth_token=${encodeURIComponent(token)}`);
+  } catch (err) {
+    res.redirect(`/?oauth_error=${encodeURIComponent(err.message || "Google OAuth failed")}`);
+  }
+});
+authRouter.post("/auth/google/sandbox-consent", async (req, res) => {
+  if (isGoogleOAuthConfigured()) {
+    res.status(403).json({
+      error: "Live Google OAuth is configured. Please use the standard Google OAuth redirect."
+    });
+    return;
+  }
+  const { state, googleEmail, googleFullName, youtubeChannelUrl, youtubeChannelName } = req.body || {};
+  const statePayload = verifyOAuthState(String(state || ""));
+  if (!statePayload) {
+    res.status(400).json({ error: "OAuth session expired. Please click Continue with Google again." });
+    return;
+  }
+  let resolvedEmail = String(googleEmail || "").trim().toLowerCase();
+  let resolvedName = String(googleFullName || "").trim();
+  if (statePayload.intent === "verify_step3" && statePayload.currentUserId && !resolvedEmail) {
+    const uRow = await query(
+      `SELECT u.email, COALESCE(p.full_name, 'Creator') AS full_name
+       FROM users u LEFT JOIN profiles p ON p.user_id = u.id
+       WHERE u.id = $1`,
+      [statePayload.currentUserId]
+    );
+    if (uRow.rows[0]) {
+      resolvedEmail = uRow.rows[0].email;
+      resolvedName = uRow.rows[0].full_name;
+    }
+  }
+  const emailCheck = validateEmail(resolvedEmail);
+  if (!emailCheck.valid) {
+    res.status(400).json({ error: emailCheck.error || "Enter a valid Google account email." });
+    return;
+  }
+  if (!resolvedName || resolvedName.length < 2) {
+    resolvedName = emailCheck.normalized.split("@")[0];
+  }
+  const deterministicGoogleId = `google-oauth-${crypto2.createHash("sha256").update(emailCheck.normalized).digest("hex").slice(0, 24)}`;
+  const handleSlug = `@${resolvedName.replace(/[^a-zA-Z0-9]/g, "") || "Creator"}`;
+  const channelObj = youtubeChannelUrl || youtubeChannelName || statePayload.intent === "verify_step3" ? {
+    channelId: `UC${crypto2.createHash("sha256").update(`yt:${emailCheck.normalized}`).digest("hex").slice(0, 22)}`,
+    channelUrl: String(youtubeChannelUrl || `https://www.youtube.com/${handleSlug}`).trim(),
+    channelName: String(youtubeChannelName || `${resolvedName} Channel`).trim(),
+    channelHandle: handleSlug
+  } : void 0;
+  try {
+    const { userId } = await provisionOrAuthenticateGoogleUser({
+      googleId: deterministicGoogleId,
+      email: emailCheck.normalized,
+      fullName: resolvedName,
+      oauthTokenEncrypted: encryptAtRest(`sandbox-oauth-token:${deterministicGoogleId}`),
+      youtubeChannel: channelObj,
+      statePayload
+    });
+    const token = await issueFreshSessionToken(res, userId);
+    const sessionUser = await buildSessionPayload(userId);
+    res.json({ token, user: sessionUser });
+  } catch (err) {
+    res.status(400).json({ error: err.message || "Google OAuth consent failed." });
+  }
 });
 authRouter.post("/auth/login", async (req, res) => {
   const { email, password } = req.body || {};
   const emailCheck = validateEmail(email);
   if (!emailCheck.valid || !password) {
-    res.status(400).json({ error: "Please enter a valid email address and password." });
+    res.status(400).json({ error: "Email and password are required." });
     return;
   }
-  const cleanEmail = emailCheck.normalized;
   const uRes = await query(
-    `SELECT id, email, password_hash FROM users WHERE email = $1`,
-    [cleanEmail]
+    `SELECT id, password_hash FROM users WHERE email = $1`,
+    [emailCheck.normalized]
   );
   if (uRes.rows.length === 0) {
     res.status(401).json({ error: "Invalid email or password." });
@@ -3531,35 +4701,38 @@ authRouter.post("/auth/login", async (req, res) => {
   const token = await issueFreshSessionToken(res, u.id);
   res.json({ token, user: sessionUser });
 });
-authRouter.post("/auth/demo-login", async (req, res) => {
-  const { email } = req.body || {};
-  const cleanEmail = String(email || "creator@genv.africa").trim().toLowerCase();
-  const uRes = await query(
-    `SELECT id, email, is_demo FROM users WHERE email = $1 AND is_demo = TRUE`,
-    [cleanEmail]
-  );
-  if (uRes.rows.length === 0) {
-    res.status(404).json({ error: "Demo account not found." });
-    return;
-  }
-  const u = uRes.rows[0];
-  await query(`UPDATE users SET last_login_at = NOW() WHERE id = $1`, [u.id]);
-  const sessionUser = await buildSessionPayload(u.id);
-  await logActivity(u.id, "LOGIN", { method: "demo_switcher" });
-  const token = await issueFreshSessionToken(res, u.id);
-  res.json({ token, user: sessionUser });
-});
-authRouter.post("/auth/google/init", async (req, res) => {
-  const state = crypto2.randomBytes(16).toString("hex");
-  const oauthUrl = buildGoogleOAuthUrl(state);
-  if (oauthUrl) {
-    res.json({ configured: true, authUrl: oauthUrl });
-    return;
-  }
+authRouter.get("/accounts", requireAuth, async (req, res) => {
+  const group = await getLinkedAccountGroup(req.user.id);
+  const discountCfg = await getMultiAccountDiscountConfig();
   res.json({
-    configured: false,
-    message: "Google OAuth credentials (GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET) are not configured in environment variables yet. Use Email/Password sign-up or configure credentials in Admin \u2192 Settings."
+    currentAccountId: req.user.id,
+    primaryAccountId: group.rootPrimaryId,
+    accounts: group.accounts,
+    multiAccountDiscount: discountCfg
   });
+});
+authRouter.post("/accounts/switch", requireAuth, async (req, res) => {
+  const { targetAccountId } = req.body || {};
+  if (!targetAccountId) {
+    res.status(400).json({ error: "Select a linked account to switch to." });
+    return;
+  }
+  const group = await getLinkedAccountGroup(req.user.id);
+  const allowed = group.accounts.some((a) => a.id === String(targetAccountId));
+  if (!allowed) {
+    res.status(403).json({
+      error: "You can only switch between accounts linked under your Primary Account."
+    });
+    return;
+  }
+  await query(`UPDATE users SET last_login_at = NOW() WHERE id = $1`, [String(targetAccountId)]);
+  await logActivity(String(targetAccountId), "LINKED_ACCOUNT_SWITCHED", {
+    fromUserId: req.user.id,
+    primaryAccountId: group.rootPrimaryId
+  });
+  const token = await issueFreshSessionToken(res, String(targetAccountId));
+  const sessionUser = await buildSessionPayload(String(targetAccountId));
+  res.json({ token, user: sessionUser });
 });
 authRouter.post("/auth/forgot-password", async (req, res) => {
   const { email } = req.body || {};
@@ -3578,14 +4751,15 @@ authRouter.post("/auth/forgot-password", async (req, res) => {
   );
   res.json({
     message: "If an account exists for that email, a password reset code has been generated.",
-    // Surface token in dev/sandbox when SMTP is not attached so password reset can still be tested end-to-end
     sandboxResetCode: upd.rows.length > 0 && !upd.rows[0].is_demo ? resetToken : void 0
   });
 });
 authRouter.post("/auth/reset-password", async (req, res) => {
   const { token, newPassword } = req.body || {};
   if (!token || !newPassword || String(newPassword).length < 8) {
-    res.status(400).json({ error: "Valid reset code and a new password of at least 8 characters are required." });
+    res.status(400).json({
+      error: "Valid reset code and a new password of at least 8 characters are required."
+    });
     return;
   }
   const hash = await bcrypt2.hash(String(newPassword), 10);
@@ -3597,17 +4771,12 @@ authRouter.post("/auth/reset-password", async (req, res) => {
     [String(token).trim(), hash]
   );
   if (upd.rows.length === 0) {
-    res.status(400).json({ error: "Reset code is invalid, expired, or belongs to a protected demo account." });
+    res.status(400).json({
+      error: "Reset code is invalid, expired, or belongs to a protected account."
+    });
     return;
   }
   res.json({ message: "Password updated successfully! You can now sign in." });
-});
-authRouter.post("/auth/verify-email", requireAuth, async (req, res) => {
-  await query(`UPDATE users SET email_verified = TRUE, verification_token = NULL WHERE id = $1`, [
-    req.user.id
-  ]);
-  const updated = await buildSessionPayload(req.user.id);
-  res.json({ message: "Email verified!", user: updated });
 });
 authRouter.post("/auth/logout", (_req, res) => {
   res.clearCookie("genv_session", { path: "/" });
@@ -3620,6 +4789,7 @@ authRouter.get("/auth/me", requireAuth, async (req, res) => {
 
 // server/routes/onboarding.ts
 import { Router as Router2 } from "express";
+import crypto3 from "node:crypto";
 var onboardingRouter = Router2();
 onboardingRouter.post("/youtube/lookup", requireAuth, async (req, res) => {
   const { channelInput } = req.body || {};
@@ -3631,17 +4801,317 @@ onboardingRouter.post("/youtube/lookup", requireAuth, async (req, res) => {
   res.json(result);
 });
 onboardingRouter.post("/youtube/oauth-url", requireAuth, async (req, res) => {
-  const url = buildGoogleOAuthUrl(req.user.id);
+  const stateToken = signOAuthState({
+    nonce: crypto3.randomBytes(12).toString("hex"),
+    intent: "verify_step3",
+    currentUserId: req.user.id
+  });
+  const proto = String(req.headers["x-forwarded-proto"] || req.protocol || "http");
+  const host = String(req.headers["x-forwarded-host"] || req.headers.host || "localhost:3000");
+  const origin = `${proto}://${host}`;
+  const url = buildGoogleOAuthUrl(stateToken, origin);
   res.json({
     configured: Boolean(url),
-    authUrl: url,
-    fallbackNote: url ? void 0 : "Google OAuth client credentials are not configured yet \u2014 your channel will proceed smoothly on the standard verification path."
+    sandboxOAuthAvailable: !isGoogleOAuthConfigured(),
+    state: stateToken,
+    authUrl: url
   });
+});
+onboardingRouter.get("/subscriptions/plans", requireAuth, async (req, res) => {
+  const userId = req.user.id;
+  const plans = await getSubscriptionPlansConfig();
+  const quotes = [];
+  for (const p of plans) {
+    quotes.push(await calculateSubscriptionQuote(userId, p.code));
+  }
+  const [cpRes, latestPayRes, discCfg] = await Promise.all([
+    query(
+      `SELECT membership_status, subscription_plan, subscription_expires_at
+       FROM creator_profiles WHERE user_id = $1`,
+      [userId]
+    ),
+    query(
+      `SELECT id, plan_code, duration_days, base_amount_ngn, savings_ngn, discount_pct,
+              discount_amount_ngn, amount_ngn, provider, reference,
+              billing_period_start, billing_period_end, status, verified_at, created_at
+       FROM subscription_payments
+       WHERE user_id = $1
+       ORDER BY created_at DESC
+       LIMIT 10`,
+      [userId]
+    ),
+    getMultiAccountDiscountConfig()
+  ]);
+  const cp = cpRes.rows[0];
+  const latest = latestPayRes.rows[0] || null;
+  let currentPaymentStatus = "Pending";
+  if (cp?.membership_status === "EXPIRED" || latest?.status === "EXPIRED") {
+    currentPaymentStatus = "Expired";
+  } else if (cp?.membership_status === "ACTIVE" || cp?.membership_status === "WAIVED" || latest?.status === "SUCCESSFUL" || latest?.status === "PAID") {
+    currentPaymentStatus = "Successful";
+  } else if (latest?.status === "FAILED") {
+    currentPaymentStatus = "Failed";
+  } else {
+    currentPaymentStatus = "Pending";
+  }
+  res.json({
+    plans,
+    quotes,
+    multiAccountDiscountConfig: discCfg,
+    currentMembershipStatus: cp?.membership_status || "PENDING",
+    currentPaymentStatus,
+    currentPlanCode: cp?.subscription_plan || "MONTHLY",
+    subscriptionExpiresAt: cp?.subscription_expires_at || latest?.billing_period_end || null,
+    payments: latestPayRes.rows
+  });
+});
+onboardingRouter.post("/subscriptions/initialize", requireAuth, async (req, res) => {
+  const userId = req.user.id;
+  const { planCode = "MONTHLY" } = req.body || {};
+  const quote = await calculateSubscriptionQuote(userId, String(planCode));
+  const ref = `GENV-${quote.plan.code}-${Date.now()}-${userId.slice(0, 6)}`;
+  const paystackSecret = process.env.PAYSTACK_SECRET_KEY?.trim();
+  let authorizationUrl = null;
+  let providerName = paystackSecret ? "PAYSTACK" : "VERIFIED_GATEWAY";
+  if (paystackSecret && quote.payableAmountNgn > 0) {
+    try {
+      const initRes = await fetch("https://api.paystack.co/transaction/initialize", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${paystackSecret}`,
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify({
+          email: req.user.email,
+          amount: quote.payableAmountNgn * 100,
+          currency: "NGN",
+          reference: ref,
+          metadata: {
+            userId,
+            planCode: quote.plan.code,
+            durationDays: quote.plan.durationDays
+          }
+        })
+      });
+      if (initRes.ok) {
+        const payload = await initRes.json();
+        authorizationUrl = payload?.data?.authorization_url || null;
+      }
+    } catch {
+      providerName = "VERIFIED_GATEWAY";
+    }
+  }
+  const ins = await query(
+    `INSERT INTO subscription_payments (
+       user_id, plan_code, duration_days, base_amount_ngn, savings_ngn,
+       discount_pct, discount_amount_ngn, amount_ngn, currency, provider,
+       reference, billing_period_start, billing_period_end, status
+     ) VALUES (
+       $1, $2, $3, $4, $5,
+       $6, $7, $8, 'NGN', $9,
+       $10, CURRENT_DATE, (CURRENT_DATE + ($3::int || ' days')::interval)::date, 'PENDING'
+     ) RETURNING id`,
+    [
+      userId,
+      quote.plan.code,
+      quote.plan.durationDays,
+      quote.baseAmountNgn,
+      quote.planSavingsNgn,
+      quote.multiAccountDiscountPct,
+      quote.multiAccountDiscountNgn,
+      quote.payableAmountNgn,
+      providerName,
+      ref
+    ]
+  );
+  await logActivity(userId, "SUBSCRIPTION_PAYMENT_INITIATED", {
+    paymentId: ins.rows[0].id,
+    reference: ref,
+    planCode: quote.plan.code,
+    amountNgn: quote.payableAmountNgn,
+    status: "PENDING"
+  });
+  res.status(201).json({
+    paymentId: ins.rows[0].id,
+    reference: ref,
+    status: "PENDING",
+    mode: authorizationUrl ? "PAYSTACK_REDIRECT" : "GATEWAY_VERIFICATION",
+    authorizationUrl,
+    quote
+  });
+});
+onboardingRouter.post("/subscriptions/verify", requireAuth, async (req, res) => {
+  const userId = req.user.id;
+  const { reference, simulateStatus } = req.body || {};
+  if (!reference || typeof reference !== "string") {
+    res.status(400).json({ error: "Payment reference is required for verification." });
+    return;
+  }
+  const payRes = await query(
+    `SELECT * FROM subscription_payments WHERE reference = $1 AND user_id = $2`,
+    [reference.trim(), userId]
+  );
+  if (payRes.rows.length === 0) {
+    res.status(404).json({ error: "Payment transaction record not found." });
+    return;
+  }
+  const payRow = payRes.rows[0];
+  if (payRow.status === "SUCCESSFUL" || payRow.status === "PAID") {
+    const updatedUser2 = await buildSessionPayload(userId);
+    res.json({
+      status: "SUCCESSFUL",
+      message: "Subscription payment is already verified and active.",
+      user: updatedUser2
+    });
+    return;
+  }
+  if (simulateStatus === "FAILED") {
+    await query(`UPDATE subscription_payments SET status = 'FAILED' WHERE id = $1`, [payRow.id]);
+    await logActivity(userId, "SUBSCRIPTION_PAYMENT_FAILED", { reference: payRow.reference });
+    res.status(400).json({
+      status: "FAILED",
+      error: "Payment transaction failed verification. Subscription was not activated."
+    });
+    return;
+  }
+  const paystackSecret = process.env.PAYSTACK_SECRET_KEY?.trim();
+  if (paystackSecret && payRow.provider === "PAYSTACK") {
+    try {
+      const verResp = await fetch(
+        `https://api.paystack.co/transaction/verify/${encodeURIComponent(payRow.reference)}`,
+        {
+          headers: { Authorization: `Bearer ${paystackSecret}` },
+          signal: AbortSignal.timeout(1e4)
+        }
+      );
+      const verJson = verResp.ok ? await verResp.json() : null;
+      if (verJson?.data?.status !== "success") {
+        await query(`UPDATE subscription_payments SET status = 'FAILED' WHERE id = $1`, [payRow.id]);
+        res.status(400).json({
+          status: "FAILED",
+          error: "Payment gateway reported that this transaction has not been completed yet."
+        });
+        return;
+      }
+    } catch {
+      res.status(400).json({
+        status: "PENDING",
+        error: "Could not reach payment gateway to verify transaction. Please retry."
+      });
+      return;
+    }
+  }
+  const durationDays = Number(payRow.duration_days || 30);
+  const updPay = await query(
+    `UPDATE subscription_payments
+     SET status = 'SUCCESSFUL',
+         verified_at = NOW(),
+         billing_period_start = CURRENT_DATE,
+         billing_period_end = (CURRENT_DATE + ($2::int || ' days')::interval)::date
+     WHERE id = $1
+     RETURNING billing_period_end::text`,
+    [payRow.id, durationDays]
+  );
+  await query(
+    `UPDATE creator_profiles
+     SET membership_status = 'ACTIVE',
+         subscription_plan = $2,
+         subscription_expires_at = NOW() + ($3::int || ' days')::interval,
+         membership_approved_at = COALESCE(membership_approved_at, NOW()),
+         updated_at = NOW()
+     WHERE user_id = $1`,
+    [userId, payRow.plan_code, durationDays]
+  );
+  await query(
+    `UPDATE profiles
+     SET onboarding_step = CASE WHEN onboarding_step = 2 THEN 3 ELSE onboarding_step END,
+         updated_at = NOW()
+     WHERE user_id = $1`,
+    [userId]
+  );
+  await logActivity(userId, "SUBSCRIPTION_PAYMENT_VERIFIED", {
+    reference: payRow.reference,
+    planCode: payRow.plan_code,
+    amountNgn: payRow.amount_ngn,
+    expiresAt: updPay.rows[0]?.billing_period_end
+  });
+  const token = await issueFreshSessionToken(res, userId);
+  const updatedUser = await buildSessionPayload(userId);
+  res.json({
+    status: "SUCCESSFUL",
+    expiresAt: updPay.rows[0]?.billing_period_end,
+    message: `${payRow.plan_code.replace("_", " ")} subscription verified (\u20A6${Number(payRow.amount_ngn).toLocaleString()}).`,
+    token,
+    user: updatedUser
+  });
+});
+onboardingRouter.post("/webhooks/paystack", async (req, res) => {
+  const secret = process.env.PAYSTACK_SECRET_KEY?.trim();
+  if (!secret) {
+    res.status(200).json({ ignored: true });
+    return;
+  }
+  const sig = String(req.headers["x-paystack-signature"] || "");
+  const computed = crypto3.createHmac("sha512", secret).update(JSON.stringify(req.body || {})).digest("hex");
+  if (sig !== computed) {
+    res.status(401).json({ error: "Invalid webhook signature." });
+    return;
+  }
+  const event = req.body?.event;
+  const ref = req.body?.data?.reference;
+  if (event === "charge.success" && ref) {
+    const payRes = await query(
+      `SELECT * FROM subscription_payments WHERE reference = $1`,
+      [String(ref)]
+    );
+    if (payRes.rows[0] && payRes.rows[0].status === "PENDING") {
+      const p = payRes.rows[0];
+      await query(
+        `UPDATE subscription_payments SET status = 'SUCCESSFUL', verified_at = NOW() WHERE id = $1`,
+        [p.id]
+      );
+      await query(
+        `UPDATE creator_profiles
+         SET membership_status = 'ACTIVE',
+             subscription_plan = $2,
+             subscription_expires_at = NOW() + ($3::int || ' days')::interval,
+             updated_at = NOW()
+         WHERE user_id = $1`,
+        [p.user_id, p.plan_code, Number(p.duration_days || 30)]
+      );
+    }
+  }
+  res.status(200).json({ received: true });
 });
 onboardingRouter.post("/onboarding/step", requireAuth, async (req, res) => {
   const userId = req.user.id;
   const { step, data } = req.body || {};
   const stepNum = Number(step);
+  const stateRes = await query(
+    `SELECT
+       p.onboarding_step,
+       p.onboarding_completed,
+       u.google_id,
+       COALESCE(cp.membership_status, 'PENDING') AS membership_status,
+       COALESCE(yc.google_oauth_verified, FALSE) AS google_oauth_verified
+     FROM profiles p
+     JOIN users u ON u.id = p.user_id
+     LEFT JOIN creator_profiles cp ON cp.user_id = p.user_id
+     LEFT JOIN youtube_channels yc ON yc.user_id = p.user_id
+     WHERE p.user_id = $1`,
+    [userId]
+  );
+  const cur = stateRes.rows[0];
+  if (!cur) {
+    res.status(404).json({ error: "Profile not found." });
+    return;
+  }
+  if (stepNum > Number(cur.onboarding_step || 1)) {
+    res.status(403).json({
+      error: `Please complete Step ${cur.onboarding_step} before proceeding to Step ${stepNum}.`
+    });
+    return;
+  }
   if (stepNum === 1) {
     const {
       fullName,
@@ -3653,7 +5123,11 @@ onboardingRouter.post("/onboarding/step", requireAuth, async (req, res) => {
       whatsappPhone,
       phone,
       altPhone,
-      dateOfBirth,
+      referrerPhone,
+      channelUrl,
+      channelName,
+      channelHandle,
+      selectedNicheIds,
       adultConfirmed,
       ndpaConsent,
       termsAccepted
@@ -3663,7 +5137,9 @@ onboardingRouter.post("/onboarding/step", requireAuth, async (req, res) => {
     const cleanCountry = typeof country === "string" ? country.trim() : "";
     const cleanCity = typeof city === "string" ? city.trim() : "";
     const cleanTimezone = typeof timezone === "string" ? timezone.trim() : "";
-    const cleanChannelAbout = typeof bio === "string" ? bio.trim() : "";
+    const cleanBio = typeof bio === "string" ? bio.trim() : "";
+    const cleanChannelUrl = typeof channelUrl === "string" ? channelUrl.trim() : "";
+    const cleanChannelName = typeof channelName === "string" ? channelName.trim() : "";
     if (!cleanFullName || cleanFullName.length < 2) {
       res.status(400).json({ error: "Full name is required." });
       return;
@@ -3685,34 +5161,70 @@ onboardingRouter.post("/onboarding/step", requireAuth, async (req, res) => {
       return;
     }
     const primaryPhoneRaw = whatsappPhone !== void 0 ? whatsappPhone : phone;
-    const whatsappCheck = validatePhoneNumber(primaryPhoneRaw, {
+    const wpCheck = validatePhoneNumber(primaryPhoneRaw, {
       required: true,
       fieldLabel: "WhatsApp Phone Number"
     });
-    if (!whatsappCheck.valid) {
-      res.status(400).json({ error: whatsappCheck.error });
+    if (!wpCheck.valid) {
+      res.status(400).json({ error: wpCheck.error });
       return;
     }
-    const altPhoneCheck = validatePhoneNumber(altPhone, {
+    const altCheck = validatePhoneNumber(altPhone, {
       required: false,
       fieldLabel: "Alternative Phone Number"
     });
-    if (!altPhoneCheck.valid) {
-      res.status(400).json({ error: altPhoneCheck.error });
+    if (!altCheck.valid) {
+      res.status(400).json({ error: altCheck.error });
       return;
     }
-    if (!cleanChannelAbout || cleanChannelAbout.length < 10) {
+    if (!cleanChannelUrl) {
+      res.status(400).json({ error: "YouTube Channel URL or @Handle is required." });
+      return;
+    }
+    if (!cleanChannelName || cleanChannelName.length < 2) {
+      res.status(400).json({ error: "YouTube Channel Name is required." });
+      return;
+    }
+    if (!cleanBio || cleanBio.length < 10) {
       res.status(400).json({
         error: "Please tell us about your channel (at least 10 characters)."
       });
       return;
     }
-    if (!adultConfirmed || !ndpaConsent || !termsAccepted) {
+    const rawNiches = Array.isArray(selectedNicheIds) ? Array.from(new Set(selectedNicheIds.map((x) => Number(x)).filter((x) => x > 0))) : [];
+    if (rawNiches.length === 0) {
+      res.status(400).json({ error: "Please select at least 1 content niche." });
+      return;
+    }
+    if (rawNiches.length > 5) {
       res.status(400).json({
-        error: "Please confirm 18+ eligibility, NDPA consent, and acceptance of the Community Terms."
+        error: "You may select a maximum of 5 content niches."
       });
       return;
     }
+    if (!adultConfirmed || !ndpaConsent || !termsAccepted) {
+      res.status(400).json({
+        error: "All eligibility, NDPA consent, and community rule confirmations are required."
+      });
+      return;
+    }
+    let validRefUserId;
+    let validRefPhone = null;
+    if (referrerPhone !== void 0 && String(referrerPhone).trim() !== "") {
+      const refCheck = await resolveAndValidateReferrerPhone(referrerPhone, userId, [
+        wpCheck.formatted,
+        altCheck.formatted
+      ]);
+      if (!refCheck.valid) {
+        res.status(400).json({ error: refCheck.error });
+        return;
+      }
+      validRefUserId = refCheck.referrerUserId;
+      validRefPhone = refCheck.formattedPhone || null;
+    }
+    const encryptedWp = encryptAtRest(wpCheck.formatted);
+    const wpHash = hashPhoneForLookup(wpCheck.formatted);
+    const encryptedAlt = altCheck.formatted ? encryptAtRest(altCheck.formatted) : null;
     await query(
       `UPDATE profiles
        SET full_name = $2,
@@ -3722,8 +5234,9 @@ onboardingRouter.post("/onboarding/step", requireAuth, async (req, res) => {
            timezone = $6,
            bio = $7,
            phone_encrypted = $8,
-           alt_phone_encrypted = $9,
-           date_of_birth = $10,
+           phone_hash = $9,
+           alt_phone_encrypted = $10,
+           referred_by_phone = COALESCE($11, referred_by_phone),
            adult_confirmed = TRUE,
            ndpa_consent = TRUE,
            ndpa_consent_at = COALESCE(ndpa_consent_at, NOW()),
@@ -3739,10 +5252,11 @@ onboardingRouter.post("/onboarding/step", requireAuth, async (req, res) => {
         cleanCountry,
         cleanCity,
         cleanTimezone,
-        cleanChannelAbout,
-        encryptAtRest(whatsappCheck.formatted),
-        altPhoneCheck.formatted ? encryptAtRest(altPhoneCheck.formatted) : null,
-        dateOfBirth || null
+        cleanBio,
+        encryptedWp,
+        wpHash,
+        encryptedAlt,
+        validRefPhone
       ]
     );
     await query(
@@ -3751,212 +5265,179 @@ onboardingRouter.post("/onboarding/step", requireAuth, async (req, res) => {
        ON CONFLICT (user_id, rule_version) DO UPDATE SET accepted_username = EXCLUDED.accepted_username`,
       [userId, cleanDisplayName]
     );
-    await logActivity(userId, "ONBOARDING_STEP_1_COMPLETED", { timezone: cleanTimezone, country: cleanCountry });
-  } else if (stepNum === 2) {
-    const { channelUrl, channelName, channelHandle, description, category, primaryNicheId } = data || {};
-    const rawUrl = typeof channelUrl === "string" ? channelUrl.trim() : "";
-    const cleanChannelName = typeof channelName === "string" ? channelName.trim() : "";
-    if (!rawUrl) {
-      res.status(400).json({ error: "YouTube channel URL or @handle is required." });
-      return;
-    }
-    if (!cleanChannelName || cleanChannelName.length < 2) {
-      res.status(400).json({ error: "Channel name is required." });
-      return;
-    }
-    if (!primaryNicheId || Number(primaryNicheId) <= 0) {
-      res.status(400).json({ error: "Please select a primary niche for your channel." });
-      return;
-    }
-    let normalizedUrl = rawUrl;
-    let derivedHandle = String(channelHandle || "").trim();
-    if (normalizedUrl && !normalizedUrl.startsWith("http")) {
-      const cleanHandle = normalizedUrl.startsWith("@") ? normalizedUrl : `@${normalizedUrl.replace(/\s+/g, "")}`;
-      normalizedUrl = `https://www.youtube.com/${cleanHandle}`;
-      if (!derivedHandle) derivedHandle = cleanHandle;
-    }
-    if (!derivedHandle && normalizedUrl.includes("/@")) {
-      derivedHandle = `@${normalizedUrl.split("/@")[1].split(/[/?#]/)[0]}`;
-    }
-    let cleanDesc = typeof description === "string" ? description.trim() : "";
-    if (!cleanDesc) {
-      const profRes = await query(`SELECT bio FROM profiles WHERE user_id = $1`, [userId]);
-      cleanDesc = String(profRes.rows[0]?.bio || "").trim();
-    }
-    if (!cleanDesc) {
-      res.status(400).json({ error: "Channel description is required." });
-      return;
+    await query(`DELETE FROM creator_niches WHERE user_id = $1`, [userId]);
+    for (let idx = 0; idx < rawNiches.length; idx++) {
+      await query(
+        `INSERT INTO creator_niches (user_id, niche_id, is_primary) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING`,
+        [userId, rawNiches[idx], idx === 0]
+      );
     }
     await query(
-      `INSERT INTO youtube_channels (user_id, channel_url, channel_name, channel_handle, description, category, verification_mode, verification_status)
-       VALUES ($1, $2, $3, $4, $5, $6, 'MANUAL_ADMIN', 'PENDING')
+      `UPDATE creator_profiles
+       SET primary_niche_id = $2, updated_at = NOW()
+       WHERE user_id = $1`,
+      [userId, rawNiches[0]]
+    );
+    const formattedUrl = cleanChannelUrl.startsWith("http") ? cleanChannelUrl : `https://www.youtube.com/${cleanChannelUrl.startsWith("@") ? cleanChannelUrl : `@${cleanChannelUrl}`}`;
+    const handle = typeof channelHandle === "string" && channelHandle.trim() ? channelHandle.trim() : cleanChannelUrl.startsWith("@") ? cleanChannelUrl : `@${cleanChannelName.replace(/\s+/g, "")}`;
+    await query(
+      `INSERT INTO youtube_channels (
+         user_id, channel_url, channel_name, channel_handle, description, verification_mode, verification_status
+       ) VALUES ($1, $2, $3, $4, $5, 'OAUTH_API', 'VERIFIED')
        ON CONFLICT (user_id) DO UPDATE SET
          channel_url = EXCLUDED.channel_url,
          channel_name = EXCLUDED.channel_name,
          channel_handle = EXCLUDED.channel_handle,
-         description = EXCLUDED.description,
-         category = EXCLUDED.category`,
-      [
-        userId,
-        normalizedUrl,
-        cleanChannelName,
-        derivedHandle,
-        cleanDesc,
-        String(category || "General").trim()
-      ]
+         description = EXCLUDED.description`,
+      [userId, formattedUrl, cleanChannelName, handle, cleanBio]
     );
-    await query(
-      `UPDATE creator_profiles SET primary_niche_id = $2, updated_at = NOW() WHERE user_id = $1`,
-      [userId, Number(primaryNicheId)]
+    if (validRefUserId && validRefUserId !== userId && validRefPhone) {
+      await query(
+        `INSERT INTO referrals (referrer_user_id, referred_user_id, referrer_phone_entered, status, value_awarded)
+         VALUES ($1, $2, $3, 'PENDING', 0)
+         ON CONFLICT (referred_user_id) DO NOTHING`,
+        [validRefUserId, userId, validRefPhone]
+      );
+    }
+  } else if (stepNum === 2) {
+    const paidCheck = await query(
+      `SELECT COUNT(*)::int AS cnt
+       FROM subscription_payments
+       WHERE user_id = $1
+         AND status IN ('SUCCESSFUL', 'PAID')
+         AND billing_period_end >= CURRENT_DATE`,
+      [userId]
     );
+    if ((paidCheck.rows[0]?.cnt ?? 0) === 0 && cur.membership_status !== "WAIVED") {
+      res.status(400).json({
+        error: "Subscription payment has not been verified yet. Select a plan and complete payment verification before proceeding to Step 3."
+      });
+      return;
+    }
     await query(
       `UPDATE profiles SET onboarding_step = GREATEST(onboarding_step, 3), updated_at = NOW() WHERE user_id = $1`,
       [userId]
     );
   } else if (stepNum === 3) {
-    const { verificationMode } = data || {};
-    if (!verificationMode || !["OAUTH_API", "MANUAL_ADMIN"].includes(String(verificationMode))) {
-      res.status(400).json({ error: "Please select a channel verification option." });
+    if (!["ACTIVE", "WAIVED"].includes(cur.membership_status)) {
+      res.status(403).json({
+        error: "Verified subscription payment (Step 2) is required before Step 3 verification."
+      });
       return;
     }
-    const mode = verificationMode === "OAUTH_API" ? "OAUTH_API" : "MANUAL_ADMIN";
-    await query(
-      `UPDATE youtube_channels
-       SET verification_mode = $2, verification_status = 'VERIFIED', last_synced_at = NOW()
-       WHERE user_id = $1`,
-      [userId, mode]
-    );
+    if (!cur.google_id || !cur.google_oauth_verified) {
+      res.status(403).json({
+        error: 'Google OAuth channel verification is required. Click "Verify Channel with Google OAuth" to complete Step 3 before proceeding to Step 4.'
+      });
+      return;
+    }
     await query(
       `UPDATE profiles SET onboarding_step = GREATEST(onboarding_step, 4), updated_at = NOW() WHERE user_id = $1`,
       [userId]
     );
   } else if (stepNum === 4) {
-    const {
-      baselineSubscribers,
-      baselineWatchHours,
-      baselineShortsViews,
-      baselineVideosCount,
-      personalWhy
-    } = data || {};
-    if (baselineSubscribers === void 0 || baselineSubscribers === "" || baselineWatchHours === void 0 || baselineWatchHours === "" || baselineShortsViews === void 0 || baselineShortsViews === "" || baselineVideosCount === void 0 || baselineVideosCount === "") {
-      res.status(400).json({ error: "All channel baseline metrics are required (enter 0 if starting fresh)." });
+    if (!cur.google_id || !cur.google_oauth_verified) {
+      res.status(403).json({
+        error: "Step 3 Google OAuth verification must be completed before entering Starting Baseline."
+      });
       return;
     }
-    const cleanWhy = typeof personalWhy === "string" ? personalWhy.trim() : "";
-    if (!cleanWhy || cleanWhy.length < 5) {
-      res.status(400).json({ error: "Please enter your growth goal motivation." });
+    const { baselineSubscribers, baselineVideosCount } = data || {};
+    if (baselineSubscribers === void 0 || baselineSubscribers === "" || baselineVideosCount === void 0 || baselineVideosCount === "") {
+      res.status(400).json({
+        error: "Both Current Subscribers and Published Video Count are required."
+      });
       return;
     }
-    const subs = Math.max(0, Number(baselineSubscribers) || 0);
-    const wh = Math.max(0, Number(baselineWatchHours) || 0);
-    const sv = Math.max(0, Number(baselineShortsViews) || 0);
-    const vc = Math.max(0, Number(baselineVideosCount) || 0);
-    await query(
-      `UPDATE creator_goals
-       SET baseline_subscribers = $2,
-           target_subscribers = GREATEST(1000, $2 + 1000),
-           baseline_watch_hours = $3,
-           baseline_shorts_views = $4,
-           baseline_videos_count = $5,
-           target_date = CURRENT_DATE + INTERVAL '360 days',
-           personal_why = $6,
-           updated_at = NOW()
-       WHERE user_id = $1`,
-      [userId, subs, wh, sv, vc, cleanWhy]
-    );
+    const subs = Number(baselineSubscribers);
+    const vids = Number(baselineVideosCount);
+    if (!Number.isFinite(subs) || subs < 0 || !Number.isFinite(vids) || vids < 0) {
+      res.status(400).json({
+        error: "Current Subscribers and Published Video Count must be valid non-negative numbers."
+      });
+      return;
+    }
+    const cleanSubs = Math.floor(subs);
+    const cleanVids = Math.floor(vids);
     await query(
       `UPDATE youtube_channels
-       SET subscribers_count = $2, watch_hours = $3, shorts_views = $4, videos_count = $5
+       SET subscribers_count = $2, videos_count = $3, last_synced_at = NOW()
        WHERE user_id = $1`,
-      [userId, subs, wh, sv, vc]
+      [userId, cleanSubs, cleanVids]
+    );
+    await query(
+      `INSERT INTO creator_goals (
+         user_id, baseline_subscribers, target_subscribers, baseline_videos_count, target_date
+       ) VALUES ($1, $2, $3, $4, CURRENT_DATE + INTERVAL '360 days')
+       ON CONFLICT (user_id) DO UPDATE SET
+         baseline_subscribers = EXCLUDED.baseline_subscribers,
+         target_subscribers = EXCLUDED.target_subscribers,
+         baseline_videos_count = EXCLUDED.baseline_videos_count`,
+      [userId, cleanSubs, Math.max(1e3, cleanSubs + 1e3), cleanVids]
     );
     await query(
       `UPDATE analytics
-       SET current_subscribers = $2, watch_hours_total = $3, shorts_views_total = $4, videos_published_total = $5
+       SET current_subscribers = $2, videos_published_total = $3, updated_at = NOW()
        WHERE user_id = $1`,
-      [userId, subs, wh, sv, vc]
+      [userId, cleanSubs, cleanVids]
     );
-    await syncMilestonesAndRank(userId, subs);
+    await query(
+      `INSERT INTO analytics_snapshots (user_id, snapshot_date, subscribers, videos_count, daily_actions_completed)
+       VALUES ($1, CURRENT_DATE, $2, $3, 0)
+       ON CONFLICT (user_id, snapshot_date) DO UPDATE SET
+         subscribers = EXCLUDED.subscribers,
+         videos_count = EXCLUDED.videos_count`,
+      [userId, cleanSubs, cleanVids]
+    );
+    await syncCreatorVideoCount(userId);
+    await syncMilestonesAndRank(userId, cleanSubs);
     await query(
       `UPDATE profiles SET onboarding_step = GREATEST(onboarding_step, 5), updated_at = NOW() WHERE user_id = $1`,
       [userId]
     );
   } else if (stepNum === 5) {
-    const {
-      selectedNicheIds = [],
-      trackId,
-      postingFrequencyMonthly,
-      openToCollab = true,
-      openToMentor = false,
-      activateMembership = true
-    } = data || {};
-    const nicheIds = Array.isArray(selectedNicheIds) ? selectedNicheIds.map((x) => Number(x)).filter(Boolean) : [];
-    if (nicheIds.length === 0) {
-      res.status(400).json({ error: "Please select at least one content niche." });
+    if (!["ACTIVE", "WAIVED"].includes(cur.membership_status) || !cur.google_oauth_verified) {
+      res.status(403).json({
+        error: "Verified subscription payment and Google OAuth channel verification are required to complete onboarding."
+      });
       return;
     }
-    if (!trackId || Number(trackId) <= 0) {
-      res.status(400).json({ error: "Please select your creator track." });
-      return;
-    }
+    const { postingFrequencyMonthly = 4, targetSubscribers = 1e3 } = data || {};
     const freq = Number(postingFrequencyMonthly);
     if (!Number.isFinite(freq) || freq < 4) {
       res.status(400).json({ error: "Minimum upload commitment is 4 videos per month." });
       return;
     }
-    const cfg = await getSystemConfig();
-    const feeNgn = cfg.monthlyFeeNgn || 1e3;
-    const primaryNiche = nicheIds[0];
-    await query(`DELETE FROM creator_niches WHERE user_id = $1`, [userId]);
-    for (let idx = 0; idx < nicheIds.length; idx++) {
-      await query(
-        `INSERT INTO creator_niches (user_id, niche_id, is_primary) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING`,
-        [userId, nicheIds[idx], idx === 0]
-      );
-    }
+    const cleanTargetSubs = Math.max(100, Math.floor(Number(targetSubscribers) || 1e3));
     await query(
       `UPDATE creator_profiles
-       SET primary_niche_id = $2,
-           track_id = $3,
-           posting_frequency_monthly = $4,
-           open_to_collab = $5,
-           open_to_mentor = $6,
-           membership_status = $7,
-           membership_approved_at = NOW(),
+       SET posting_frequency_monthly = $2,
            target_completion_date = CURRENT_DATE + INTERVAL '360 days',
            updated_at = NOW()
        WHERE user_id = $1`,
-      [
-        userId,
-        primaryNiche,
-        Number(trackId),
-        freq,
-        Boolean(openToCollab),
-        Boolean(openToMentor),
-        activateMembership ? "ACTIVE" : "PENDING"
-      ]
+      [userId, Math.floor(freq)]
     );
-    if (activateMembership) {
-      await query(
-        `INSERT INTO subscription_payments (user_id, amount_ngn, provider, reference, status)
-         VALUES ($1, $2, 'DEMO_GRANT', $3, 'PAID')`,
-        [userId, feeNgn, `GENV-ONBOARD-${Date.now()}-${userId.slice(0, 6)}`]
-      );
-    }
+    await query(
+      `UPDATE creator_goals
+       SET target_subscribers = $2, monthly_upload_goal = $3, updated_at = NOW()
+       WHERE user_id = $1`,
+      [userId, cleanTargetSubs, Math.floor(freq)]
+    );
     await query(
       `UPDATE profiles SET onboarding_step = 5, onboarding_completed = TRUE, updated_at = NOW() WHERE user_id = $1`,
       [userId]
     );
     const assignedPodId = await assignCreatorToOptimalPod(userId);
     const assignmentsGenerated = await generateDailyAssignmentsForMember(userId);
+    await ensureWeeklyVideoReviewsForMember(userId);
+    await finalizeReferralIfEligible(userId);
     await recalculateLeaderboards();
     await logActivity(userId, "ONBOARDING_COMPLETED", {
       podId: assignedPodId,
-      assignmentsGenerated,
-      monthlyFeeNgn: feeNgn
+      assignmentsGenerated
     });
   } else {
-    res.status(400).json({ error: "Invalid registration step." });
+    res.status(400).json({ error: "Invalid onboarding step." });
     return;
   }
   const token = await issueFreshSessionToken(res, userId);
@@ -3975,9 +5456,7 @@ onboardingRouter.put("/profile", requireAuth, async (req, res) => {
     phone,
     altPhone,
     postingFrequencyMonthly,
-    openToCollab,
-    openToMentor,
-    personalWhy
+    selectedNicheIds
   } = req.body || {};
   if (postingFrequencyMonthly !== void 0 && Number(postingFrequencyMonthly) < 4) {
     res.status(400).json({ error: "Monthly upload goal must be at least 4 videos." });
@@ -3987,8 +5466,29 @@ onboardingRouter.put("/profile", requireAuth, async (req, res) => {
     res.status(400).json({ error: "Please select a valid timezone." });
     return;
   }
+  if (Array.isArray(selectedNicheIds)) {
+    const cleanNiches = Array.from(
+      new Set(selectedNicheIds.map((x) => Number(x)).filter((x) => x > 0))
+    );
+    if (cleanNiches.length === 0 || cleanNiches.length > 5) {
+      res.status(400).json({ error: "Select between 1 and 5 content niches." });
+      return;
+    }
+    await query(`DELETE FROM creator_niches WHERE user_id = $1`, [userId]);
+    for (let i = 0; i < cleanNiches.length; i++) {
+      await query(
+        `INSERT INTO creator_niches (user_id, niche_id, is_primary) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING`,
+        [userId, cleanNiches[i], i === 0]
+      );
+    }
+    await query(`UPDATE creator_profiles SET primary_niche_id = $2 WHERE user_id = $1`, [
+      userId,
+      cleanNiches[0]
+    ]);
+  }
   const primaryPhoneInput = whatsappPhone !== void 0 ? whatsappPhone : phone;
   let encryptedPrimaryPhone = null;
+  let primaryPhoneHash = null;
   if (primaryPhoneInput !== void 0 && String(primaryPhoneInput).trim() !== "") {
     const pCheck = validatePhoneNumber(primaryPhoneInput, {
       required: true,
@@ -3999,6 +5499,7 @@ onboardingRouter.put("/profile", requireAuth, async (req, res) => {
       return;
     }
     encryptedPrimaryPhone = encryptAtRest(pCheck.formatted);
+    primaryPhoneHash = hashPhoneForLookup(pCheck.formatted);
   }
   let updateAltPhone = false;
   let encryptedAltPhone = null;
@@ -4022,7 +5523,8 @@ onboardingRouter.put("/profile", requireAuth, async (req, res) => {
          timezone = COALESCE($5, timezone),
          bio = COALESCE($6, bio),
          phone_encrypted = COALESCE($7, phone_encrypted),
-         alt_phone_encrypted = CASE WHEN $8 THEN $9 ELSE alt_phone_encrypted END,
+         phone_hash = COALESCE($8, phone_hash),
+         alt_phone_encrypted = CASE WHEN $9 THEN $10 ELSE alt_phone_encrypted END,
          updated_at = NOW()
      WHERE user_id = $1`,
     [
@@ -4033,45 +5535,34 @@ onboardingRouter.put("/profile", requireAuth, async (req, res) => {
       timezone ? String(timezone).trim() : null,
       bio !== void 0 ? String(bio).trim() : null,
       encryptedPrimaryPhone,
+      primaryPhoneHash,
       updateAltPhone,
       encryptedAltPhone
     ]
   );
-  await query(
-    `UPDATE creator_profiles
-     SET posting_frequency_monthly = COALESCE($2, posting_frequency_monthly),
-         open_to_collab = COALESCE($3, open_to_collab),
-         open_to_mentor = COALESCE($4, open_to_mentor),
-         updated_at = NOW()
-     WHERE user_id = $1`,
-    [
-      userId,
-      postingFrequencyMonthly ? Number(postingFrequencyMonthly) : null,
-      openToCollab !== void 0 ? Boolean(openToCollab) : null,
-      openToMentor !== void 0 ? Boolean(openToMentor) : null
-    ]
-  );
-  if (personalWhy !== void 0) {
-    await query(`UPDATE creator_goals SET personal_why = $2, updated_at = NOW() WHERE user_id = $1`, [
-      userId,
-      String(personalWhy)
-    ]);
+  if (postingFrequencyMonthly !== void 0) {
+    await query(
+      `UPDATE creator_profiles SET posting_frequency_monthly = $2, updated_at = NOW() WHERE user_id = $1`,
+      [userId, Number(postingFrequencyMonthly)]
+    );
   }
   await logActivity(userId, "PROFILE_UPDATED", {});
   const token = await issueFreshSessionToken(res, userId);
   const updatedUser = await buildSessionPayload(userId);
-  res.json({ message: "Profile updated.", token, user: updatedUser });
+  res.json({ message: "Account settings updated.", token, user: updatedUser });
 });
 onboardingRouter.get("/profile/account-details", requireAuth, async (req, res) => {
   const userId = req.user.id;
   const cfg = await getSystemConfig();
-  const [profRes, paymentsRes, leavesRes, appealsRes] = await Promise.all([
+  const [profRes, paymentsRes, leavesRes, appealsRes, plans] = await Promise.all([
     query(
       `SELECT phone_encrypted, alt_phone_encrypted FROM profiles WHERE user_id = $1`,
       [userId]
     ),
     query(
-      `SELECT id, amount_ngn, currency, provider, reference, billing_period_start, billing_period_end, status, created_at
+      `SELECT id, plan_code, duration_days, base_amount_ngn, savings_ngn, discount_pct,
+              discount_amount_ngn, amount_ngn, currency, provider, reference,
+              billing_period_start, billing_period_end, status, verified_at, created_at
        FROM subscription_payments WHERE user_id = $1 ORDER BY created_at DESC LIMIT 12`,
       [userId]
     ),
@@ -4084,12 +5575,14 @@ onboardingRouter.get("/profile/account-details", requireAuth, async (req, res) =
       `SELECT id, status_at_appeal, appeal_reason, status, decision_note, created_at, decided_at
        FROM appeals WHERE user_id = $1 ORDER BY created_at DESC`,
       [userId]
-    )
+    ),
+    getSubscriptionPlansConfig()
   ]);
   const whatsappPhone = decryptAtRest(profRes.rows[0]?.phone_encrypted) || "";
   const altPhone = decryptAtRest(profRes.rows[0]?.alt_phone_encrypted) || "";
   res.json({
     monthlyFeeNgn: cfg.monthlyFeeNgn || 1e3,
+    subscriptionPlans: plans,
     phone: whatsappPhone,
     whatsappPhone,
     altPhone,
@@ -4098,69 +5591,29 @@ onboardingRouter.get("/profile/account-details", requireAuth, async (req, res) =
     appeals: appealsRes.rows
   });
 });
-onboardingRouter.post("/profile/membership/pay", requireAuth, async (req, res) => {
-  const userId = req.user.id;
-  const cfg = await getSystemConfig();
-  const feeNgn = cfg.monthlyFeeNgn || 1e3;
-  const paystackSecret = process.env.PAYSTACK_SECRET_KEY?.trim();
-  const ref = `GENV-NGN${feeNgn}-${Date.now()}`;
-  if (paystackSecret) {
-    try {
-      const initRes = await fetch("https://api.paystack.co/transaction/initialize", {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${paystackSecret}`,
-          "Content-Type": "application/json"
-        },
-        body: JSON.stringify({
-          email: req.user.email,
-          amount: feeNgn * 100,
-          // kobo
-          currency: "NGN",
-          reference: ref
-        })
-      });
-      if (initRes.ok) {
-        const payload = await initRes.json();
-        if (payload?.data?.authorization_url) {
-          res.json({
-            mode: "PAYSTACK_REDIRECT",
-            authorizationUrl: payload.data.authorization_url,
-            reference: ref,
-            amountNgn: feeNgn
-          });
-          return;
-        }
-      }
-    } catch {
-    }
-  }
-  await query(
-    `INSERT INTO subscription_payments (user_id, amount_ngn, provider, reference, status)
-     VALUES ($1, $2, 'DEMO_GRANT', $3, 'PAID')`,
-    [userId, feeNgn, ref]
-  );
-  await query(
-    `UPDATE creator_profiles SET membership_status = 'ACTIVE', updated_at = NOW() WHERE user_id = $1`,
-    [userId]
-  );
-  await logActivity(userId, "SUBSCRIPTION_PAYMENT_RECORDED", { amountNgn: feeNgn, reference: ref });
-  res.json({
-    mode: "SANDBOX_CONFIRMED",
-    reference: ref,
-    amountNgn: feeNgn,
-    message: `\u20A6${feeNgn.toLocaleString()} monthly GEN V membership recorded.`
-  });
-});
 onboardingRouter.get("/profile/privacy-export", requireAuth, async (req, res) => {
   const userId = req.user.id;
-  const [profile, creatorProfile, channel, ledger, assignments, rules] = await Promise.all([
-    query(`SELECT full_name, display_name, country, city, timezone, bio, ndpa_consent_at, terms_accepted_at FROM profiles WHERE user_id = $1`, [userId]),
+  const [profile, creatorProfile, channel, videoLogs, assignments, rules] = await Promise.all([
+    query(
+      `SELECT full_name, display_name, country, city, timezone, bio, ndpa_consent_at, terms_accepted_at FROM profiles WHERE user_id = $1`,
+      [userId]
+    ),
     query(`SELECT * FROM creator_profiles WHERE user_id = $1`, [userId]),
-    query(`SELECT channel_url, channel_name, channel_handle, subscribers_count, watch_hours, videos_count FROM youtube_channels WHERE user_id = $1`, [userId]),
-    query(`SELECT delta, balance_after, entry_type, description, created_at FROM reciprocity_ledger WHERE user_id = $1 ORDER BY created_at DESC`, [userId]),
-    query(`SELECT cycle_date, match_reason, status, completed_at FROM assignments WHERE subscriber_user_id = $1 ORDER BY cycle_date DESC`, [userId]),
-    query(`SELECT rule_version, accepted_username, accepted_at FROM rule_acceptances WHERE user_id = $1`, [userId])
+    query(
+      `SELECT channel_url, channel_name, channel_handle, subscribers_count, videos_count FROM youtube_channels WHERE user_id = $1`,
+      [userId]
+    ),
+    query(
+      `SELECT video_title, video_url, published_at, notes, created_at FROM video_logs WHERE user_id = $1 ORDER BY published_at DESC`,
+      [userId]
+    ),
+    query(
+      `SELECT cycle_date, match_reason, status, completed_at FROM assignments WHERE subscriber_user_id = $1 ORDER BY cycle_date DESC`,
+      [userId]
+    ),
+    query(`SELECT rule_version, accepted_username, accepted_at FROM rule_acceptances WHERE user_id = $1`, [
+      userId
+    ])
   ]);
   await logActivity(userId, "PRIVACY_EXPORT", { framework: "NDPA" });
   res.json({
@@ -4170,15 +5623,15 @@ onboardingRouter.get("/profile/privacy-export", requireAuth, async (req, res) =>
     profile: profile.rows[0],
     creatorProfile: creatorProfile.rows[0],
     youtubeChannel: channel.rows[0],
+    videoLogs: videoLogs.rows,
     ruleAcceptances: rules.rows,
-    reciprocityLedger: ledger.rows,
-    outboundAssignments: assignments.rows
+    dailyCheckIns: assignments.rows
   });
 });
 onboardingRouter.delete("/profile/account", requireAuth, async (req, res) => {
   if (req.user.isDemo) {
     res.status(400).json({
-      error: "Shared demo accounts are protected from deletion. Create a personal account to test account deletion."
+      error: "Shared system accounts are protected from deletion. Create a personal account to test account deletion."
     });
     return;
   }
@@ -4195,51 +5648,62 @@ creatorRouter.get("/dashboard", requireAuth, async (req, res) => {
   const rlsRole = getHighestRoleForRls(req.user.roles);
   await ensureAutonomousEngineTick(false);
   if (req.user.onboardingCompleted) {
+    await assignCreatorToOptimalPod(userId);
     await generateDailyAssignmentsForMember(userId);
+    await syncCreatorVideoCount(userId);
   }
+  const weeklyVideoReviews = await ensureWeeklyVideoReviewsForMember(userId);
   const todayStr = (/* @__PURE__ */ new Date()).toISOString().slice(0, 10);
   const payload = await withRlsContext(userId, rlsRole, async (q) => {
     const [
       creatorRes,
       assignmentsRes,
+      videoLogsRes,
       commitmentRes,
       analyticsRes,
       podRes,
       rulesRecordRes,
       notificationsRes,
-      ledgerRes,
       statusHistoryRes
     ] = await Promise.all([
       q(
         `SELECT
-           cp.*,
+           cp.user_id,
+           cp.primary_niche_id,
+           cp.posting_frequency_monthly,
+           cp.member_status,
+           cp.pause_reason,
+           cp.warnings_90d_count,
+           cp.referral_value_earned,
+           cp.current_rank,
+           cp.membership_status,
+           cp.subscription_plan,
+           cp.subscription_expires_at,
+           cp.target_completion_date,
            p.full_name,
            p.display_name,
            p.city,
            p.country,
            p.timezone,
            p.bio,
-           t.name AS track_name,
            n.name AS niche_name,
            yc.channel_name,
            yc.channel_handle,
            yc.channel_url,
            yc.verification_mode,
+           yc.google_oauth_verified,
            yc.subscribers_count,
-           yc.watch_hours,
-           yc.shorts_views,
            yc.videos_count,
            cg.baseline_subscribers,
+           cg.baseline_videos_count,
            cg.target_subscribers,
            cg.monthly_upload_goal,
            cg.target_date,
-           cg.personal_why,
            rk.consistency_score,
            rk.community_rank_pos,
            rk.pod_rank_pos
          FROM creator_profiles cp
          JOIN profiles p ON p.user_id = cp.user_id
-         LEFT JOIN tracks t ON t.id = cp.track_id
          LEFT JOIN niches n ON n.id = cp.primary_niche_id
          LEFT JOIN youtube_channels yc ON yc.user_id = cp.user_id
          LEFT JOIN creator_goals cg ON cg.user_id = cp.user_id
@@ -4256,7 +5720,6 @@ creatorRouter.get("/dashboard", requireAuth, async (req, res) => {
            a.status,
            a.opened_channel,
            a.watched_sample,
-           a.left_comment,
            a.deadline_utc,
            a.completed_at,
            tp.display_name AS target_display_name,
@@ -4268,13 +5731,10 @@ creatorRouter.get("/dashboard", requireAuth, async (req, res) => {
            tyc.channel_handle AS target_channel_handle,
            tyc.channel_url AS target_channel_url,
            tyc.subscribers_count AS target_subscribers,
-           tu.is_demo AS target_is_demo,
            vr.method AS verification_method,
            vr.status AS verification_status,
            vr.proof_reference,
-           vr.watched_video_title,
-           vr.comment_excerpt,
-           vr.rejection_reason
+           vr.watched_video_title
          FROM assignments a
          JOIN users tu ON tu.id = a.target_user_id
          JOIN profiles tp ON tp.user_id = a.target_user_id
@@ -4289,6 +5749,13 @@ creatorRouter.get("/dashboard", requireAuth, async (req, res) => {
         [userId, todayStr]
       ),
       q(
+        `SELECT id, video_title, video_url, published_at::text, notes, created_at, updated_at
+         FROM video_logs
+         WHERE user_id = $1
+         ORDER BY published_at DESC, created_at DESC`,
+        [userId]
+      ),
+      q(
         `SELECT * FROM commitments
          WHERE user_id = $1
          ORDER BY week_start DESC LIMIT 1`,
@@ -4301,7 +5768,7 @@ creatorRouter.get("/dashboard", requireAuth, async (req, res) => {
            pods.pod_number,
            pods.name,
            pods.description,
-           pods.capacity,
+           LEAST(20, pods.capacity)::int AS capacity,
            pods.whatsapp_link,
            pods.focus_niches,
            lp.display_name AS leader_name,
@@ -4325,12 +5792,6 @@ creatorRouter.get("/dashboard", requireAuth, async (req, res) => {
         [userId]
       ),
       q(
-        `SELECT id, delta, balance_after, entry_type, description, created_at
-         FROM reciprocity_ledger WHERE user_id = $1
-         ORDER BY created_at DESC LIMIT 8`,
-        [userId]
-      ),
-      q(
         `SELECT id, previous_status, new_status, reason, triggered_by, created_at
          FROM member_status_history WHERE user_id = $1
          ORDER BY created_at DESC LIMIT 5`,
@@ -4340,6 +5801,8 @@ creatorRouter.get("/dashboard", requireAuth, async (req, res) => {
     return {
       creator: creatorRes.rows[0] || null,
       assignments: assignmentsRes.rows,
+      weeklyVideoReviews,
+      videoLogs: videoLogsRes.rows,
       weeklyCommitment: commitmentRes.rows[0] || {
         daily_actions_target: 21,
         daily_actions_completed: 0,
@@ -4352,7 +5815,6 @@ creatorRouter.get("/dashboard", requireAuth, async (req, res) => {
       pod: podRes.rows[0] || null,
       rulesRecord: rulesRecordRes.rows[0] || null,
       notifications: notificationsRes.rows,
-      recentLedger: ledgerRes.rows,
       statusHistory: statusHistoryRes.rows
     };
   });
@@ -4362,7 +5824,7 @@ creatorRouter.post("/assignments/:id/engage", requireAuth, async (req, res) => {
   const userId = req.user.id;
   const assignmentId = String(req.params.id);
   const { step, actionType, metadata } = req.body || {};
-  const action = String(step || actionType || "ENGAGED");
+  const action = String(step || actionType || "WATCHED_SAMPLE");
   const check = await query(
     `SELECT id, slot_number FROM assignments WHERE id = $1 AND subscriber_user_id = $2`,
     [assignmentId, userId]
@@ -4375,37 +5837,23 @@ creatorRouter.post("/assignments/:id/engage", requireAuth, async (req, res) => {
   if (action === "OPENED_CHANNEL") {
     await query(`UPDATE assignments SET opened_channel = TRUE WHERE id = $1`, [assignmentId]);
     await logActivity(userId, "ASSIGNMENT_CHANNEL_OPENED", { assignmentId, slotNumber });
-  } else if (action === "WATCHED_SAMPLE" || action === "LEFT_COMMENT" || action === "ENGAGED") {
-    if (slotNumber !== 1) {
-      res.status(400).json({ error: "Engagement actions apply only to the first daily assignment." });
-      return;
-    }
-    if (action === "WATCHED_SAMPLE") {
-      await query(`UPDATE assignments SET watched_sample = TRUE WHERE id = $1`, [assignmentId]);
-    } else if (action === "LEFT_COMMENT") {
-      await query(`UPDATE assignments SET left_comment = TRUE WHERE id = $1`, [assignmentId]);
-    } else {
-      await query(
-        `UPDATE assignments SET watched_sample = TRUE, left_comment = TRUE WHERE id = $1`,
-        [assignmentId]
-      );
-    }
-    await logActivity(userId, "ASSIGNMENT_ENGAGEMENT_LOGGED", { assignmentId, slotNumber, action });
+  } else {
+    await query(`UPDATE assignments SET watched_sample = TRUE WHERE id = $1`, [assignmentId]);
+    await logActivity(userId, "WATCH_STUDY_LOGGED", { assignmentId, slotNumber });
   }
+  const safeMeta = { ...metadata || {} };
+  delete safeMeta.commentExcerpt;
   await query(
     `INSERT INTO assignment_actions (assignment_id, actor_user_id, action_type, metadata)
      VALUES ($1, $2, $3, $4::jsonb)`,
-    [assignmentId, userId, action, JSON.stringify(metadata || {})]
+    [assignmentId, userId, action, JSON.stringify(safeMeta)]
   );
   res.json({ ok: true, slotNumber });
 });
 creatorRouter.post("/assignments/:id/complete", requireAuth, async (req, res) => {
   const userId = req.user.id;
   const assignmentId = String(req.params.id);
-  const {
-    watchedVideoTitle = "",
-    commentExcerpt = ""
-  } = req.body || {};
+  const { discoveryNote = "", watchedVideoTitle = "" } = req.body || {};
   const aRes = await query(
     `SELECT
        a.id,
@@ -4414,129 +5862,286 @@ creatorRouter.post("/assignments/:id/complete", requireAuth, async (req, res) =>
        a.target_user_id,
        a.status,
        a.opened_channel,
-       sub_yc.oauth_token_encrypted AS sub_oauth_token,
-       sub_yc.channel_id AS sub_yt_channel_id,
-       tgt_yc.channel_id AS target_yt_channel_id,
        tgt_yc.channel_url AS target_channel_url
      FROM assignments a
-     LEFT JOIN youtube_channels sub_yc ON sub_yc.user_id = a.subscriber_user_id
      LEFT JOIN youtube_channels tgt_yc ON tgt_yc.id = a.target_channel_id
      WHERE a.id = $1 AND a.subscriber_user_id = $2`,
     [assignmentId, userId]
   );
   if (aRes.rows.length === 0) {
-    res.status(404).json({ error: "Assignment not found for your account." });
+    res.status(404).json({ error: "Discovery check-in not found for your account." });
     return;
   }
   const assignment = aRes.rows[0];
   if (assignment.status === "VERIFIED") {
-    res.json({ status: "VERIFIED", message: "This subscription is already verified." });
+    res.json({ status: "VERIFIED", message: "This channel discovery check-in is already completed." });
     return;
   }
   const verResult = await verifyCentralYouTubeSubscription({
-    subscriberOauthTokenEncrypted: assignment.sub_oauth_token,
-    subscriberChannelId: assignment.sub_yt_channel_id,
-    targetChannelId: assignment.target_yt_channel_id,
     targetChannelUrl: assignment.target_channel_url,
-    openedChannel: Boolean(assignment.opened_channel)
+    openedChannel: Boolean(assignment.opened_channel),
+    discoveryNote: String(discoveryNote || "")
   });
   if (!verResult.verified) {
-    await logActivity(userId, "VERIFICATION_FAILED", {
-      assignmentId,
-      slotNumber: assignment.slot_number,
-      method: verResult.method,
-      reason: verResult.auditNote
-    });
     res.status(400).json({
-      error: verResult.errorMessage || "Subscription could not be verified yet. Open the channel on YouTube, subscribe, and try again.",
-      method: verResult.method
+      error: verResult.errorMessage || "Open the peer creator channel first to explore their content and packaging."
     });
     return;
   }
-  const cleanVideoTitle = assignment.slot_number === 1 ? String(watchedVideoTitle || "").trim() : "";
-  const cleanComment = assignment.slot_number === 1 ? String(commentExcerpt || "").trim() : "";
+  const cleanNote = String(discoveryNote || watchedVideoTitle || "Channel explored").trim();
   await query(
     `INSERT INTO verification_records (
        assignment_id, method, proof_reference, watched_video_title, comment_excerpt, status, reviewed_at
-     ) VALUES ($1, $2, $3, $4, $5, 'APPROVED', NOW())
+     ) VALUES ($1, $2, $3, $4, '', 'APPROVED', NOW())
      ON CONFLICT (assignment_id) DO UPDATE SET
        method = EXCLUDED.method,
        proof_reference = EXCLUDED.proof_reference,
        watched_video_title = EXCLUDED.watched_video_title,
-       comment_excerpt = EXCLUDED.comment_excerpt,
+       comment_excerpt = '',
        status = 'APPROVED',
        reviewed_at = NOW()`,
-    [
-      assignmentId,
-      verResult.method,
-      verResult.auditNote,
-      cleanVideoTitle,
-      cleanComment
-    ]
+    [assignmentId, verResult.method, verResult.auditNote, cleanNote]
   );
   await finalizeVerifiedAssignment(assignmentId, userId);
   await recalculateLeaderboards();
-  await logActivity(userId, "ASSIGNMENT_VERIFIED", {
-    assignmentId,
-    slotNumber: assignment.slot_number,
-    method: verResult.method,
-    auditNote: verResult.auditNote
-  });
   res.json({
     status: "VERIFIED",
     method: verResult.method,
-    apiRestrictionNote: verResult.apiRestrictionNote,
-    message: "Subscription verified. +1 reciprocity credit added to your account."
+    message: "Channel discovery check-in recorded."
   });
 });
-creatorRouter.post("/uploads/log", requireAuth, async (req, res) => {
+creatorRouter.post("/watch-reviews/:id/complete", requireAuth, async (req, res) => {
   const userId = req.user.id;
-  const { videoTitle, videoUrl } = req.body || {};
-  if (!videoTitle) {
-    res.status(400).json({ error: "Please enter the title of your newly published YouTube video." });
+  const reviewId = String(req.params.id);
+  const { watchedVideoTitle = "", constructiveFeedback = "", keyTakeaway = "" } = req.body || {};
+  const cleanTitle = String(watchedVideoTitle).trim();
+  const cleanFeedback = String(constructiveFeedback).trim();
+  const cleanTakeaway = String(keyTakeaway).trim();
+  if (!cleanTitle || cleanTitle.length < 3) {
+    res.status(400).json({ error: "Enter the title of the video you reviewed." });
     return;
   }
-  await query(
-    `UPDATE youtube_channels SET videos_count = videos_count + 1, last_synced_at = NOW() WHERE user_id = $1`,
-    [userId]
+  if (!cleanFeedback || cleanFeedback.length < 10) {
+    res.status(400).json({
+      error: "Provide constructive internal feedback (at least 10 characters) on packaging, pacing, or storytelling."
+    });
+    return;
+  }
+  const revRes = await query(
+    `UPDATE weekly_video_reviews
+     SET watched_video_title = $3,
+         constructive_feedback = $4,
+         key_takeaway = $5,
+         status = 'COMPLETED',
+         completed_at = NOW()
+     WHERE id = $1 AND reviewer_user_id = $2
+     RETURNING id, review_slot, scheduled_day_of_week`,
+    [reviewId, userId, cleanTitle, cleanFeedback, cleanTakeaway]
   );
-  await query(
-    `UPDATE analytics
-     SET videos_published_total = videos_published_total + 1,
-         videos_published_30d = videos_published_30d + 1,
-         updated_at = NOW()
-     WHERE user_id = $1`,
-    [userId]
-  );
-  await query(
-    `UPDATE commitments
-     SET videos_published = videos_published + 1
-     WHERE user_id = $1 AND week_start = date_trunc('week', CURRENT_DATE)::date`,
-    [userId]
-  );
-  await query(
-    `INSERT INTO achievements (user_id, badge_slug, badge_name, badge_description)
-     VALUES ($1, 'first_upload_on_time', 'Consistent Publisher', 'Logged an original YouTube upload toward the 4+/month creator standard.')
-     ON CONFLICT DO NOTHING`,
-    [userId]
-  );
-  await logActivity(userId, "CONTENT_UPLOAD_LOGGED", { videoTitle, videoUrl });
+  if (revRes.rows.length === 0) {
+    res.status(404).json({ error: "Assigned weekly video review not found." });
+    return;
+  }
+  await logActivity(userId, "WEEKLY_VIDEO_REVIEW_COMPLETED", {
+    reviewId,
+    reviewSlot: revRes.rows[0].review_slot,
+    scheduledDay: revRes.rows[0].scheduled_day_of_week
+  });
   await recalculateLeaderboards();
-  res.json({ message: "Upload logged! Your monthly publishing consistency and leaderboard score have been updated." });
+  res.json({
+    status: "COMPLETED",
+    message: `Weekly Video Review #${revRes.rows[0].review_slot} saved.`
+  });
+});
+creatorRouter.post("/daily-actions/submit", requireAuth, async (req, res) => {
+  const userId = req.user.id;
+  await generateDailyAssignmentsForMember(userId);
+  const weeklyReviews = await ensureWeeklyVideoReviewsForMember(userId);
+  const todayStr = (/* @__PURE__ */ new Date()).toISOString().slice(0, 10);
+  const todayAssigns = await query(
+    `SELECT id, status FROM assignments
+     WHERE subscriber_user_id = $1 AND cycle_date = $2::date AND status <> 'CANCELLED'`,
+    [userId, todayStr]
+  );
+  const missingSections = [];
+  const pendingDiscoveryCount = todayAssigns.rows.filter((a) => a.status !== "VERIFIED").length;
+  if (pendingDiscoveryCount > 0) {
+    missingSections.push(
+      `Channel Discovery (${pendingDiscoveryCount} of ${todayAssigns.rows.length} daily check-in${pendingDiscoveryCount > 1 ? "s" : ""} incomplete)`
+    );
+  }
+  const dow = weeklyReviews.currentDayOfWeek;
+  for (const rev of weeklyReviews.reviews) {
+    const slot = Number(rev.review_slot);
+    const dueDay = Number(rev.scheduled_day_of_week);
+    if (dow >= dueDay && rev.status !== "COMPLETED") {
+      missingSections.push(`Watch \u2014 Weekly Video Review #${slot} (Assigned on Day ${dueDay})`);
+    }
+  }
+  if (missingSections.length > 0) {
+    res.status(400).json({
+      ok: false,
+      missingSections,
+      error: `Cannot submit Daily Actions yet. Incomplete mandatory section(s): ${missingSections.join(" \xB7 ")}`
+    });
+    return;
+  }
+  await logActivity(userId, "DAILY_ACTIONS_SUBMITTED", {
+    date: todayStr,
+    dayOfWeek: dow
+  });
+  await recalculateLeaderboards();
+  res.json({
+    ok: true,
+    missingSections: [],
+    message: "All mandatory Daily Actions for today are complete and verified!"
+  });
+});
+creatorRouter.get("/videos", requireAuth, async (req, res) => {
+  const userId = req.user.id;
+  const sync = await syncCreatorVideoCount(userId);
+  const [logsRes, goalRes] = await Promise.all([
+    query(
+      `SELECT id, video_title, video_url, published_at::text, notes, created_at, updated_at
+       FROM video_logs
+       WHERE user_id = $1
+       ORDER BY published_at DESC, created_at DESC`,
+      [userId]
+    ),
+    query(
+      `SELECT baseline_videos_count FROM creator_goals WHERE user_id = $1`,
+      [userId]
+    )
+  ]);
+  res.json({
+    baselineVideosCount: Number(goalRes.rows[0]?.baseline_videos_count ?? 0),
+    totalVideosCount: sync.totalVideos,
+    videosLast30d: sync.videosLast30d,
+    videos: logsRes.rows
+  });
+});
+async function handleCreateVideoLog(userId, body) {
+  const cleanTitle = String(body?.videoTitle || "").trim();
+  const cleanUrl = String(body?.videoUrl || "").trim();
+  const cleanNotes = String(body?.notes || "").trim();
+  const cleanDate = typeof body?.publishedAt === "string" && /^\d{4}-\d{2}-\d{2}$/.test(body.publishedAt.trim()) ? body.publishedAt.trim() : null;
+  if (!cleanTitle || cleanTitle.length < 2) {
+    return { error: "Please enter the title of your published YouTube video." };
+  }
+  const ins = await query(
+    `INSERT INTO video_logs (user_id, video_title, video_url, published_at, notes)
+     VALUES ($1, $2, $3, COALESCE($4::date, CURRENT_DATE), $5)
+     RETURNING id, video_title, video_url, published_at::text, notes, created_at`,
+    [userId, cleanTitle, cleanUrl, cleanDate, cleanNotes]
+  );
+  const sync = await syncCreatorVideoCount(userId);
+  await logActivity(userId, "VIDEO_LOG_ADDED", {
+    videoId: ins.rows[0].id,
+    videoTitle: cleanTitle,
+    totalVideos: sync.totalVideos
+  });
+  await recalculateLeaderboards();
+  return {
+    video: ins.rows[0],
+    totalVideos: sync.totalVideos,
+    videosLast30d: sync.videosLast30d,
+    message: `Video logged! Total channel Video Count is now ${sync.totalVideos}.`
+  };
+}
+creatorRouter.post("/videos", requireAuth, async (req, res) => {
+  const result = await handleCreateVideoLog(req.user.id, req.body);
+  if ("error" in result) {
+    res.status(400).json({ error: result.error });
+    return;
+  }
+  res.status(201).json(result);
+});
+creatorRouter.post("/uploads/log", requireAuth, async (req, res) => {
+  const result = await handleCreateVideoLog(req.user.id, req.body);
+  if ("error" in result) {
+    res.status(400).json({ error: result.error });
+    return;
+  }
+  res.json(result);
+});
+creatorRouter.put("/videos/:id", requireAuth, async (req, res) => {
+  const userId = req.user.id;
+  const videoId = String(req.params.id);
+  const { videoTitle, videoUrl, publishedAt, notes } = req.body || {};
+  const cleanTitle = typeof videoTitle === "string" ? videoTitle.trim() : "";
+  if (!cleanTitle || cleanTitle.length < 2) {
+    res.status(400).json({ error: "Video title is required." });
+    return;
+  }
+  const cleanDate = typeof publishedAt === "string" && /^\d{4}-\d{2}-\d{2}$/.test(publishedAt.trim()) ? publishedAt.trim() : null;
+  const upd = await query(
+    `UPDATE video_logs
+     SET video_title = $3,
+         video_url = COALESCE($4, video_url),
+         published_at = COALESCE($5::date, published_at),
+         notes = COALESCE($6, notes),
+         updated_at = NOW()
+     WHERE id = $1 AND user_id = $2
+     RETURNING id, video_title, video_url, published_at::text, notes, updated_at`,
+    [
+      videoId,
+      userId,
+      cleanTitle,
+      videoUrl !== void 0 ? String(videoUrl).trim() : null,
+      cleanDate,
+      notes !== void 0 ? String(notes).trim() : null
+    ]
+  );
+  if (upd.rows.length === 0) {
+    res.status(404).json({ error: "Video log entry not found." });
+    return;
+  }
+  const sync = await syncCreatorVideoCount(userId);
+  await logActivity(userId, "VIDEO_LOG_UPDATED", { videoId, totalVideos: sync.totalVideos });
+  await recalculateLeaderboards();
+  res.json({
+    video: upd.rows[0],
+    totalVideos: sync.totalVideos,
+    videosLast30d: sync.videosLast30d,
+    message: "Video log updated."
+  });
+});
+creatorRouter.delete("/videos/:id", requireAuth, async (req, res) => {
+  const userId = req.user.id;
+  const videoId = String(req.params.id);
+  const del = await query(
+    `DELETE FROM video_logs WHERE id = $1 AND user_id = $2 RETURNING id`,
+    [videoId, userId]
+  );
+  if (del.rows.length === 0) {
+    res.status(404).json({ error: "Video log entry not found." });
+    return;
+  }
+  const sync = await syncCreatorVideoCount(userId);
+  await logActivity(userId, "VIDEO_LOG_DELETED", { videoId, totalVideos: sync.totalVideos });
+  await recalculateLeaderboards();
+  res.json({
+    totalVideos: sync.totalVideos,
+    videosLast30d: sync.videosLast30d,
+    message: `Video removed from log. Total channel Video Count synced to ${sync.totalVideos}.`
+  });
 });
 creatorRouter.get("/growth", requireAuth, async (req, res) => {
   const userId = req.user.id;
+  await syncCreatorVideoCount(userId);
   const [
     snapshotsRes,
     milestonesRes,
     achievementsRes,
-    ledgerRes,
     communityLeaderboardRes,
     podLeaderboardRes,
-    creatorMetaRes
+    creatorMetaRes,
+    profPhoneRes,
+    referralHistoryRes,
+    refCfg
   ] = await Promise.all([
     query(
-      `SELECT snapshot_date::text, subscribers, watch_hours, shorts_views, videos_count, daily_actions_completed
+      `SELECT snapshot_date::text, subscribers, videos_count, daily_actions_completed
        FROM analytics_snapshots
        WHERE user_id = $1
        ORDER BY snapshot_date ASC`,
@@ -4547,12 +6152,12 @@ creatorRouter.get("/growth", requireAuth, async (req, res) => {
       [userId]
     ),
     query(
-      `SELECT badge_slug, badge_name, badge_description, awarded_at FROM achievements WHERE user_id = $1 ORDER BY awarded_at DESC`,
-      [userId]
-    ),
-    query(
-      `SELECT id, delta, balance_after, entry_type, description, created_at
-       FROM reciprocity_ledger WHERE user_id = $1 ORDER BY created_at DESC LIMIT 25`,
+      `SELECT badge_slug, badge_name, badge_description, awarded_at
+       FROM achievements
+       WHERE user_id = $1
+         AND badge_slug NOT IN ('first_scheduled_upload', 'first_upload_on_time')
+         AND badge_name NOT ILIKE '%Scheduled Upload%'
+       ORDER BY awarded_at DESC`,
       [userId]
     ),
     query(
@@ -4563,18 +6168,20 @@ creatorRouter.get("/growth", requireAuth, async (req, res) => {
          p.display_name,
          p.city,
          cp.current_rank,
-         cp.current_streak,
          n.name AS niche_name,
          yc.subscribers_count,
-         an.completion_rate_pct,
-         u.is_demo
+         pods.pod_number
        FROM ranking rk
-       JOIN users u ON u.id = rk.user_id
        JOIN profiles p ON p.user_id = rk.user_id
        JOIN creator_profiles cp ON cp.user_id = rk.user_id
        LEFT JOIN niches n ON n.id = cp.primary_niche_id
        LEFT JOIN youtube_channels yc ON yc.user_id = rk.user_id
-       LEFT JOIN analytics an ON an.user_id = rk.user_id
+       LEFT JOIN pod_members pm ON pm.user_id = rk.user_id
+       LEFT JOIN pods ON pods.id = pm.pod_id
+       WHERE NOT EXISTS (
+         SELECT 1 FROM user_roles ur JOIN roles r ON r.id = ur.role_id
+         WHERE ur.user_id = rk.user_id AND r.slug = 'founder'
+       )
        ORDER BY rk.community_rank_pos ASC
        LIMIT 20`
     ),
@@ -4585,47 +6192,79 @@ creatorRouter.get("/growth", requireAuth, async (req, res) => {
          p.user_id,
          p.display_name,
          cp.current_rank,
-         cp.current_streak,
          n.name AS niche_name,
-         yc.subscribers_count,
-         an.completion_rate_pct
+         yc.subscribers_count
        FROM ranking rk
        JOIN profiles p ON p.user_id = rk.user_id
        JOIN creator_profiles cp ON cp.user_id = rk.user_id
        LEFT JOIN niches n ON n.id = cp.primary_niche_id
        LEFT JOIN youtube_channels yc ON yc.user_id = rk.user_id
-       LEFT JOIN analytics an ON an.user_id = rk.user_id
        WHERE rk.pod_id = (SELECT pod_id FROM pod_members WHERE user_id = $1)
        ORDER BY rk.pod_rank_pos ASC`,
       [userId]
     ),
     query(
-      `SELECT cp.current_rank, cp.current_streak, cp.longest_streak, cp.reciprocity_balance,
-              yc.subscribers_count, yc.watch_hours, yc.shorts_views, yc.videos_count,
-              cg.baseline_subscribers, cg.target_subscribers, cg.target_date
+      `SELECT cp.current_rank, cp.referral_value_earned,
+              yc.subscribers_count, yc.videos_count,
+              cg.baseline_subscribers, cg.baseline_videos_count, cg.target_subscribers, cg.target_date
        FROM creator_profiles cp
        LEFT JOIN youtube_channels yc ON yc.user_id = cp.user_id
        LEFT JOIN creator_goals cg ON cg.user_id = cp.user_id
        WHERE cp.user_id = $1`,
       [userId]
-    )
+    ),
+    query(
+      `SELECT phone_encrypted FROM profiles WHERE user_id = $1`,
+      [userId]
+    ),
+    query(
+      `SELECT
+         r.id,
+         r.status,
+         r.value_awarded,
+         r.qualified_at,
+         r.created_at,
+         rp.display_name AS referred_display_name,
+         rp.onboarding_completed
+       FROM referrals r
+       JOIN profiles rp ON rp.user_id = r.referred_user_id
+       WHERE r.referrer_user_id = $1
+       ORDER BY r.created_at DESC`,
+      [userId]
+    ),
+    getReferralConfig()
   ]);
+  const ownReferralPhone = decryptAtRest(profPhoneRes.rows[0]?.phone_encrypted) || "";
+  const refRows = referralHistoryRes.rows;
+  const totalSuccessfulReferrals = refRows.filter((r) => r.status === "SUCCESSFUL").length;
+  const computedValueEarned = refRows.reduce((sum, r) => sum + Number(r.value_awarded || 0), 0);
+  const storedValueEarned = Number(creatorMetaRes.rows[0]?.referral_value_earned || 0);
   res.json({
     meta: creatorMetaRes.rows[0] || null,
     milestoneTiers: MILESTONE_TIERS,
     achievedMilestones: milestonesRes.rows,
     achievements: achievementsRes.rows,
     snapshots: snapshotsRes.rows,
-    ledger: ledgerRes.rows,
     communityLeaderboard: communityLeaderboardRes.rows,
-    podLeaderboard: podLeaderboardRes.rows
+    podLeaderboard: podLeaderboardRes.rows,
+    referralSetup: {
+      ownReferralPhone,
+      valuePerReferral: refCfg.valuePerReferral,
+      referralEnabled: refCfg.enabled,
+      totalSuccessfulReferrals,
+      pendingReferralsCount: refRows.filter((r) => r.status === "PENDING").length,
+      totalValueEarned: Math.max(computedValueEarned, storedValueEarned),
+      history: refRows
+    }
   });
 });
 creatorRouter.get("/pod/my", requireAuth, async (req, res) => {
   const userId = req.user.id;
+  await assignCreatorToOptimalPod(userId);
   const podRes = await query(
     `SELECT
        pods.*,
+       LEAST(20, pods.capacity)::int AS capacity,
        lp.display_name AS leader_display_name,
        lp.city AS leader_city,
        lyc.channel_handle AS leader_handle
@@ -4641,26 +6280,22 @@ creatorRouter.get("/pod/my", requireAuth, async (req, res) => {
     return;
   }
   const pod = podRes.rows[0];
-  const isViewerPodLeader = pod.leader_user_id === userId || req.user.roles.includes("pod_leader") || req.user.roles.includes("community_admin") || req.user.roles.includes("founder");
+  const isViewerPodLeader = pod.leader_user_id === userId || req.user.roles.includes("pod_leader") || req.user.roles.includes("admin_moderator") || req.user.roles.includes("community_admin") || req.user.roles.includes("founder");
   const membersRes = await query(
     `SELECT
        u.id AS user_id,
-       u.is_demo,
        p.display_name,
        p.city,
        p.phone_encrypted,
        pm.role_in_pod,
        cp.current_rank,
-       cp.current_streak,
        cp.member_status,
-       cp.open_to_collab,
-       cp.open_to_mentor,
        n.name AS niche_name,
-       t.name AS track_name,
        yc.channel_name,
        yc.channel_handle,
        yc.channel_url,
        yc.subscribers_count,
+       yc.videos_count,
        COALESCE(an.videos_published_30d, 0)::int AS videos_published_30d,
        COALESCE(cm.completion_pct, 0)::float AS weekly_completion_pct,
        COALESCE(cm.daily_actions_completed, 0)::int AS weekly_actions_done,
@@ -4670,12 +6305,11 @@ creatorRouter.get("/pod/my", requireAuth, async (req, res) => {
      JOIN profiles p ON p.user_id = pm.user_id
      JOIN creator_profiles cp ON cp.user_id = pm.user_id
      LEFT JOIN niches n ON n.id = cp.primary_niche_id
-     LEFT JOIN tracks t ON t.id = cp.track_id
      LEFT JOIN youtube_channels yc ON yc.user_id = pm.user_id
      LEFT JOIN analytics an ON an.user_id = pm.user_id
      LEFT JOIN commitments cm ON cm.user_id = pm.user_id AND cm.week_start = date_trunc('week', CURRENT_DATE)::date
      WHERE pm.pod_id = $1
-     ORDER BY pm.role_in_pod DESC, cp.current_streak DESC`,
+     ORDER BY pm.role_in_pod DESC, yc.subscribers_count DESC`,
     [pod.id]
   );
   const sanitizedMembers = membersRes.rows.map((m) => {
@@ -4698,10 +6332,17 @@ creatorRouter.get("/pod/my", requireAuth, async (req, res) => {
   res.json({ pod, members: sanitizedMembers, isViewerPodLeader, podSummary });
 });
 creatorRouter.get("/discovery", requireAuth, async (req, res) => {
-  const { niche, rank, search, filter } = req.query;
-  const isViewerPodLeader = req.user.roles.includes("pod_leader") || req.user.roles.includes("community_admin") || req.user.roles.includes("founder");
+  const { niche, rank, search, filter = "all" } = req.query;
+  const isViewerPodLeader = req.user.roles.includes("pod_leader") || req.user.roles.includes("admin_moderator") || req.user.roles.includes("community_admin") || req.user.roles.includes("founder");
   const params = [];
-  const clauses = [`cp.member_status <> 'EVICTED'`, `p.onboarding_completed = TRUE`];
+  const clauses = [
+    `cp.member_status <> 'EVICTED'`,
+    `p.onboarding_completed = TRUE`,
+    `NOT EXISTS (
+       SELECT 1 FROM user_roles urf JOIN roles rf ON rf.id = urf.role_id
+       WHERE urf.user_id = cp.user_id AND rf.slug = 'founder'
+     )`
+  ];
   if (niche && niche !== "ALL") {
     params.push(String(niche));
     clauses.push(`n.slug = $${params.length}`);
@@ -4710,55 +6351,77 @@ creatorRouter.get("/discovery", requireAuth, async (req, res) => {
     params.push(String(rank));
     clauses.push(`cp.current_rank = $${params.length}`);
   }
-  if (filter === "mentor") {
-    clauses.push(`cp.open_to_mentor = TRUE`);
-  } else if (filter === "collab") {
-    clauses.push(`cp.open_to_collab = TRUE`);
+  if (filter === "pod_leaders") {
+    clauses.push(
+      `(EXISTS (
+         SELECT 1 FROM user_roles urpl JOIN roles rpl ON rpl.id = urpl.role_id
+         WHERE urpl.user_id = cp.user_id AND rpl.slug = 'pod_leader'
+       ) OR pm.role_in_pod = 'POD_LEADER')`
+    );
+  } else if (filter === "admins") {
+    clauses.push(
+      `EXISTS (
+         SELECT 1 FROM user_roles ura JOIN roles ra ON ra.id = ura.role_id
+         WHERE ura.user_id = cp.user_id AND ra.slug IN ('admin_moderator', 'community_admin')
+       )`
+    );
   }
   if (search && String(search).trim()) {
     params.push(`%${String(search).trim()}%`);
     clauses.push(
-      `(p.display_name ILIKE $${params.length} OR yc.channel_name ILIKE $${params.length} OR n.name ILIKE $${params.length} OR p.city ILIKE $${params.length})`
+      `(p.display_name ILIKE $${params.length} OR yc.channel_name ILIKE $${params.length} OR n.name ILIKE $${params.length} OR p.city ILIKE $${params.length} OR pods.name ILIKE $${params.length})`
     );
   }
   const creatorsRes = await query(
     `SELECT
        u.id AS user_id,
-       u.is_demo,
        p.display_name,
        p.city,
        p.country,
        p.bio,
        cp.current_rank,
-       cp.current_streak,
        cp.member_status,
-       cp.open_to_collab,
-       cp.open_to_mentor,
        n.name AS niche_name,
        n.slug AS niche_slug,
-       t.name AS track_name,
        yc.channel_name,
        yc.channel_handle,
        yc.channel_url,
        yc.subscribers_count,
+       yc.videos_count,
        pods.pod_number,
        pods.name AS pod_name,
        COALESCE(an.completion_rate_pct, 100)::float AS completion_rate_pct,
-       COALESCE(an.videos_published_30d, 0)::int AS videos_published_30d
+       COALESCE(an.videos_published_30d, 0)::int AS videos_published_30d,
+       COALESCE(
+         ARRAY(
+           SELECT r.slug FROM user_roles ur
+           JOIN roles r ON r.id = ur.role_id
+           WHERE ur.user_id = u.id
+         ),
+         ARRAY['creator']::text[]
+       ) AS roles
      FROM creator_profiles cp
      JOIN users u ON u.id = cp.user_id
      JOIN profiles p ON p.user_id = cp.user_id
      LEFT JOIN niches n ON n.id = cp.primary_niche_id
-     LEFT JOIN tracks t ON t.id = cp.track_id
      LEFT JOIN youtube_channels yc ON yc.user_id = cp.user_id
      LEFT JOIN pod_members pm ON pm.user_id = cp.user_id
      LEFT JOIN pods ON pods.id = pm.pod_id
      LEFT JOIN analytics an ON an.user_id = cp.user_id
      WHERE ${clauses.join(" AND ")}
-     ORDER BY cp.current_streak DESC, yc.subscribers_count DESC`,
+     ORDER BY yc.subscribers_count DESC, p.display_name ASC`,
     params
   );
-  res.json({ creators: creatorsRes.rows, isViewerPodLeader });
+  const enriched = creatorsRes.rows.map((c) => {
+    const roles = c.roles || [];
+    return {
+      ...c,
+      is_pod_leader: roles.includes("pod_leader"),
+      is_admin: roles.includes("admin_moderator") || roles.includes("community_admin"),
+      pod_label: c.pod_number ? `Pod ${String(c.pod_number).padStart(2, "0")}` : "Pod 01"
+    };
+  });
+  res.json({ creators: enriched, isViewerPodLeader });
 });
 creatorRouter.post("/status/leave-request", requireAuth, async (req, res) => {
   const userId = req.user.id;
@@ -4801,7 +6464,7 @@ creatorRouter.post("/status/leave-request", requireAuth, async (req, res) => {
   );
   await logActivity(userId, "STATUS_CHANGED", { type: "LEAVE_OF_ABSENCE", days });
   res.json({
-    message: `Approved ${days}-day Leave of Absence starting ${startStr}. Your streak and warning clock are protected during this window.`
+    message: `Approved ${days}-day Leave of Absence starting ${startStr}. Your standing is protected during this window.`
   });
 });
 creatorRouter.post("/status/appeal", requireAuth, async (req, res) => {
@@ -4816,7 +6479,7 @@ creatorRouter.post("/status/appeal", requireAuth, async (req, res) => {
      VALUES ($1, $2, $3, $4, 'OPEN')`,
     [userId, req.user.memberStatus, String(appealReason).trim(), String(supportingEvidence).trim()]
   );
-  res.json({ message: "Your appeal has been logged for Moderator review within 72 hours." });
+  res.json({ message: "Your appeal has been logged for Admin review within 72 hours." });
 });
 creatorRouter.post("/reports", requireAuth, async (req, res) => {
   const reporterId = req.user.id;
@@ -4829,14 +6492,25 @@ creatorRouter.post("/reports", requireAuth, async (req, res) => {
     res.status(400).json({ error: "You cannot file a report against yourself." });
     return;
   }
-  await query(
+  const repIns = await query(
     `INSERT INTO reports (reporter_user_id, target_user_id, category, description, evidence_url, status, sla_due_at)
-     VALUES ($1, $2, $3, $4, $5, 'OPEN', NOW() + INTERVAL '72 hours')`,
+     VALUES ($1, $2, $3, $4, $5, 'OPEN', NOW() + INTERVAL '72 hours')
+     RETURNING id`,
     [reporterId, targetUserId, category, String(description).trim(), String(evidenceUrl).trim()]
   );
-  await logActivity(reporterId, "REPORT_CREATED", { targetUserId, category });
+  await query(
+    `INSERT INTO report_audit_logs (
+       report_id, reporter_user_id, reported_user_id, action_type, previous_status, new_status, note
+     ) VALUES ($1, $2, $3, 'REPORT_SUBMITTED', NULL, 'OPEN', $4)`,
+    [repIns.rows[0].id, reporterId, targetUserId, `Category: ${category}`]
+  );
+  await logActivity(reporterId, "REPORT_CREATED", {
+    reportId: repIns.rows[0].id,
+    targetUserId,
+    category
+  });
   res.json({
-    message: "Report submitted confidentially to GEN V Moderators. Your identity is never disclosed to the reported member (72-hour response target)."
+    message: "Report submitted confidentially to GEN V Admins. Your identity is never disclosed to the reported member (72-hour response target)."
   });
 });
 creatorRouter.get("/notifications", requireAuth, async (req, res) => {
@@ -4863,8 +6537,13 @@ creatorRouter.post("/notifications/:id/read", requireAuth, async (req, res) => {
 });
 creatorRouter.get("/rules", requireAuth, async (req, res) => {
   const [rulesRes, acceptRes] = await Promise.all([
-    query(`SELECT id, version, section_code, title, body, published_at FROM community_rules WHERE is_active = TRUE ORDER BY section_code ASC`),
-    query(`SELECT rule_version, accepted_username, accepted_at FROM rule_acceptances WHERE user_id = $1 ORDER BY accepted_at DESC LIMIT 1`, [req.user.id])
+    query(
+      `SELECT id, version, section_code, title, body, published_at FROM community_rules WHERE is_active = TRUE ORDER BY section_code ASC`
+    ),
+    query(
+      `SELECT rule_version, accepted_username, accepted_at FROM rule_acceptances WHERE user_id = $1 ORDER BY accepted_at DESC LIMIT 1`,
+      [req.user.id]
+    )
   ]);
   res.json({ rules: rulesRes.rows, acceptance: acceptRes.rows[0] || null });
 });
@@ -4872,9 +6551,37 @@ creatorRouter.get("/rules", requireAuth, async (req, res) => {
 // server/routes/community.ts
 import { Router as Router4 } from "express";
 var communityRouter = Router4();
+communityRouter.get("/messages", requireAuth, async (req, res) => {
+  const userId = req.user.id;
+  const isPodLeader = req.user.roles.includes("pod_leader");
+  const msgsRes = await query(
+    `SELECT
+       m.id,
+       m.recipient_scope,
+       m.subject,
+       m.body,
+       m.message_type,
+       m.dispatched_at AS delivered_at,
+       m.created_at,
+       sp.display_name AS sender_name
+     FROM messages m
+     LEFT JOIN profiles sp ON sp.user_id = m.sender_user_id
+     WHERE m.approval_status = 'APPROVED'
+       AND (
+         m.recipient_scope = 'ALL_CREATORS'
+         OR (m.recipient_scope IN ('INDIVIDUAL', 'INDIVIDUAL_CREATOR', 'INDIVIDUAL_POD_LEADER') AND m.recipient_user_id = $1)
+         OR (m.recipient_scope IN ('ALL_POD_LEADERS', 'POD_LEADERS') AND $2::boolean = TRUE)
+         OR (m.recipient_scope = 'POD' AND m.recipient_pod_id IN (SELECT pod_id FROM pod_members WHERE user_id = $1))
+       )
+     ORDER BY COALESCE(m.dispatched_at, m.created_at) DESC
+     LIMIT 40`,
+    [userId, isPodLeader]
+  );
+  res.json({ messages: msgsRes.rows });
+});
 communityRouter.get("/community/hub", requireAuth, async (req, res) => {
   const userId = req.user.id;
-  const [programsRes, eventsRes, collabsRes, challengesRes, threadsRes, townHallsRes] = await Promise.all([
+  const [programsRes, eventsRes, challengesRes, threadsRes, townHallsRes] = await Promise.all([
     query(
       `SELECT
          tp.*,
@@ -4892,28 +6599,6 @@ communityRouter.get("/community/hub", requireAuth, async (req, res) => {
        FROM events ev
        LEFT JOIN event_rsvps er ON er.event_id = ev.id AND er.user_id = $1
        ORDER BY ev.starts_at ASC`,
-      [userId]
-    ),
-    query(
-      `SELECT
-         col.*,
-         p.display_name AS creator_name,
-         p.city AS creator_city,
-         cp.current_rank AS creator_rank,
-         n.name AS niche_name,
-         yc.channel_handle,
-         yc.subscribers_count,
-         (SELECT COUNT(*)::int FROM collaboration_responses cr WHERE cr.collaboration_id = col.id) AS responses_count,
-         EXISTS(
-           SELECT 1 FROM collaboration_responses cr2
-           WHERE cr2.collaboration_id = col.id AND cr2.responder_user_id = $1
-         ) AS has_responded
-       FROM collaborations col
-       JOIN profiles p ON p.user_id = col.creator_user_id
-       JOIN creator_profiles cp ON cp.user_id = col.creator_user_id
-       LEFT JOIN niches n ON n.id = col.niche_id
-       LEFT JOIN youtube_channels yc ON yc.user_id = col.creator_user_id
-       ORDER BY col.created_at DESC`,
       [userId]
     ),
     query(
@@ -4974,122 +6659,11 @@ communityRouter.get("/community/hub", requireAuth, async (req, res) => {
   res.json({
     programs: programsRes.rows,
     events: eventsRes.rows,
-    collaborations: collabsRes.rows,
+    collaborations: [],
     challenges: challengesRes.rows,
     threads: threadsRes.rows,
     townHalls: townHallsRes.rows
   });
-});
-communityRouter.post("/community/programs/:id/toggle-module", requireAuth, async (req, res) => {
-  const userId = req.user.id;
-  const programId = req.params.id;
-  const { moduleIndex } = req.body || {};
-  const idx = Number(moduleIndex);
-  const progRes = await query(
-    `SELECT modules_json FROM training_programs WHERE id = $1`,
-    [programId]
-  );
-  if (progRes.rows.length === 0) {
-    res.status(404).json({ error: "Training program not found." });
-    return;
-  }
-  const totalModules = Math.max(1, (progRes.rows[0].modules_json || []).length);
-  const enrollRes = await query(
-    `SELECT completed_modules FROM program_enrollments WHERE program_id = $1 AND user_id = $2`,
-    [programId, userId]
-  );
-  let currentMods = enrollRes.rows[0]?.completed_modules || [];
-  const wasNewEnrollment = enrollRes.rows.length === 0;
-  if (currentMods.includes(idx)) {
-    currentMods = currentMods.filter((m) => m !== idx);
-  } else {
-    currentMods = [...currentMods, idx];
-  }
-  const pct = Math.min(100, Math.round(currentMods.length / totalModules * 100));
-  await query(
-    `INSERT INTO program_enrollments (program_id, user_id, completed_modules, progress_pct, completed_at)
-     VALUES ($1, $2, $3::jsonb, $4, CASE WHEN $4 = 100 THEN NOW() ELSE NULL END)
-     ON CONFLICT (program_id, user_id) DO UPDATE SET
-       completed_modules = EXCLUDED.completed_modules,
-       progress_pct = EXCLUDED.progress_pct,
-       completed_at = CASE WHEN EXCLUDED.progress_pct = 100 THEN NOW() ELSE NULL END`,
-    [programId, userId, JSON.stringify(currentMods), pct]
-  );
-  if (wasNewEnrollment) {
-    await query(`UPDATE training_programs SET enrolled_count = enrolled_count + 1 WHERE id = $1`, [programId]);
-  }
-  if (pct === 100) {
-    await query(
-      `INSERT INTO achievements (user_id, badge_slug, badge_name, badge_description)
-       VALUES ($1, 'academy_grad', 'Academy Masterclass Finisher', 'Completed 100% of a GEN V Creator Capacity Training Programme.')
-       ON CONFLICT DO NOTHING`,
-      [userId]
-    );
-  }
-  res.json({ completedModules: currentMods, progressPct: pct });
-});
-communityRouter.post("/community/events/:id/rsvp", requireAuth, async (req, res) => {
-  const userId = req.user.id;
-  const eventId = req.params.id;
-  const { status = "GOING" } = req.body || {};
-  const existing = await query(`SELECT id FROM event_rsvps WHERE event_id = $1 AND user_id = $2`, [
-    eventId,
-    userId
-  ]);
-  await query(
-    `INSERT INTO event_rsvps (event_id, user_id, status)
-     VALUES ($1, $2, $3)
-     ON CONFLICT (event_id, user_id) DO UPDATE SET status = EXCLUDED.status`,
-    [eventId, userId, status === "INTERESTED" ? "INTERESTED" : "GOING"]
-  );
-  if (existing.rows.length === 0) {
-    await query(`UPDATE events SET rsvp_count = rsvp_count + 1 WHERE id = $1`, [eventId]);
-  }
-  res.json({ message: `RSVP saved (${status})!` });
-});
-communityRouter.post("/community/collaborations", requireAuth, async (req, res) => {
-  const userId = req.user.id;
-  const { collabType = "COLLAB_REQUEST", title, nicheId, location, description, spotsAvailable = 2 } = req.body || {};
-  if (!title || !description) {
-    res.status(400).json({ error: "Title and description are required." });
-    return;
-  }
-  await query(
-    `INSERT INTO collaborations (creator_user_id, collab_type, title, niche_id, location, description, spots_available)
-     VALUES ($1, $2, $3, $4, $5, $6, $7)`,
-    [
-      userId,
-      collabType,
-      String(title).trim(),
-      nicheId ? Number(nicheId) : null,
-      String(location || "Remote / Pan-African").trim(),
-      String(description).trim(),
-      Math.max(1, Number(spotsAvailable) || 2)
-    ]
-  );
-  res.status(201).json({ message: "Collaboration / Mentorship opportunity published to the community!" });
-});
-communityRouter.post("/community/collaborations/:id/respond", requireAuth, async (req, res) => {
-  const userId = req.user.id;
-  const collabId = req.params.id;
-  const { pitchMessage } = req.body || {};
-  if (!pitchMessage || String(pitchMessage).trim().length < 5) {
-    res.status(400).json({ error: "Please write a short collaboration or mentorship note." });
-    return;
-  }
-  await query(
-    `INSERT INTO collaboration_responses (collaboration_id, responder_user_id, pitch_message)
-     VALUES ($1, $2, $3)
-     ON CONFLICT (collaboration_id, responder_user_id) DO UPDATE SET pitch_message = EXCLUDED.pitch_message`,
-    [collabId, userId, String(pitchMessage).trim()]
-  );
-  await query(
-    `INSERT INTO achievements (user_id, badge_slug, badge_name, badge_description)
-     VALUES ($1, 'collab_pioneer', 'Collaborative Builder', 'Initiated a creator collaboration or mentorship connection inside GEN V.')
-     ON CONFLICT DO NOTHING`,
-    [userId]
-  );
-  res.json({ message: "Your pitch has been sent to the creator!" });
 });
 communityRouter.post("/community/challenges/:id/enter", requireAuth, async (req, res) => {
   const userId = req.user.id;
@@ -5163,8 +6737,8 @@ import { Router as Router5 } from "express";
 var podLeaderRouter = Router5();
 podLeaderRouter.use(requireAuth, requireRole("pod_leader", "admin_moderator", "community_admin", "founder"));
 async function resolveManagedPodId(userId, roles, requestedPodId) {
-  const isAdmin = roles.includes("admin_moderator") || roles.includes("community_admin") || roles.includes("founder");
-  if (requestedPodId && isAdmin) {
+  const isAdminOrFounder = roles.includes("admin_moderator") || roles.includes("community_admin") || roles.includes("founder");
+  if (requestedPodId && isAdminOrFounder) {
     return requestedPodId;
   }
   const ownLead = await query(
@@ -5172,7 +6746,7 @@ async function resolveManagedPodId(userId, roles, requestedPodId) {
     [userId]
   );
   if (ownLead.rows[0]?.id) return ownLead.rows[0].id;
-  if (isAdmin) {
+  if (isAdminOrFounder) {
     const firstActive = await query(
       `SELECT id FROM pods WHERE is_active = TRUE ORDER BY pod_number ASC LIMIT 1`
     );
@@ -5181,19 +6755,50 @@ async function resolveManagedPodId(userId, roles, requestedPodId) {
   return null;
 }
 podLeaderRouter.get("/pod-leader/overview", async (req, res) => {
+  const userId = req.user.id;
   const podId = await resolveManagedPodId(
-    req.user.id,
+    userId,
     req.user.roles,
     req.query.podId
   );
+  const taggedReportsRes = await query(
+    `SELECT
+       r.id,
+       r.target_user_id,
+       r.category,
+       r.description,
+       r.evidence_url,
+       r.status,
+       r.resolution_note,
+       r.tagged_at,
+       r.created_at,
+       tp.display_name AS target_name,
+       tcp.member_status AS target_status,
+       tyc.channel_name AS target_channel_name,
+       tyc.channel_url AS target_channel_url,
+       ap.display_name AS tagged_by_admin_name,
+       pods.pod_number,
+       pods.name AS pod_name
+     FROM reports r
+     JOIN profiles tp ON tp.user_id = r.target_user_id
+     JOIN creator_profiles tcp ON tcp.user_id = r.target_user_id
+     LEFT JOIN youtube_channels tyc ON tyc.user_id = r.target_user_id
+     LEFT JOIN profiles ap ON ap.user_id = r.assigned_moderator_id
+     LEFT JOIN pod_members pm ON pm.user_id = r.target_user_id
+     LEFT JOIN pods ON pods.id = pm.pod_id
+     WHERE r.tagged_pod_leader_id = $1
+     ORDER BY COALESCE(r.tagged_at, r.created_at) DESC`,
+    [userId]
+  );
   if (!podId) {
-    res.json({ pod: null, members: [] });
+    res.json({ pod: null, members: [], taggedReports: taggedReportsRes.rows });
     return;
   }
   const [podRes, membersRes] = await Promise.all([
     query(
       `SELECT
          pods.*,
+         LEAST(20, pods.capacity)::int AS capacity,
          COALESCE(
            pods.next_policy_audit_due_at,
            COALESCE(pods.last_policy_audit_at, pods.created_at) + INTERVAL '90 days'
@@ -5205,20 +6810,19 @@ podLeaderRouter.get("/pod-leader/overview", async (req, res) => {
     query(
       `SELECT
          u.id AS user_id,
-         u.is_demo,
          p.display_name,
          p.city,
          p.phone_encrypted,
          pm.role_in_pod,
          cp.member_status,
          cp.current_rank,
-         cp.current_streak,
          cp.posting_frequency_monthly,
          n.name AS niche_name,
          yc.channel_name,
          yc.channel_handle,
          yc.channel_url,
          yc.subscribers_count,
+         yc.videos_count,
          COALESCE(cm.daily_actions_completed, 0)::int AS weekly_actions_done,
          COALESCE(cm.daily_actions_target, 21)::int AS weekly_actions_target,
          COALESCE(cm.videos_published, 0)::int AS weekly_videos_published,
@@ -5233,7 +6837,7 @@ podLeaderRouter.get("/pod-leader/overview", async (req, res) => {
        WHERE pm.pod_id = $1
        ORDER BY
          CASE WHEN cp.member_status = 'PAUSED' THEN 0 WHEN cp.member_status = 'WARNING' THEN 1 ELSE 2 END ASC,
-         cp.current_streak DESC`,
+         yc.subscribers_count DESC`,
       [podId]
     )
   ]);
@@ -5249,12 +6853,102 @@ podLeaderRouter.get("/pod-leader/overview", async (req, res) => {
   });
   res.json({
     pod,
-    members: sanitizedMembers
+    members: sanitizedMembers,
+    taggedReports: taggedReportsRes.rows
   });
+});
+podLeaderRouter.get("/pod-leader/reports/:id", async (req, res) => {
+  const userId = req.user.id;
+  const reportId = String(req.params.id);
+  const repRes = await query(
+    `SELECT
+       r.id,
+       r.target_user_id,
+       r.category,
+       r.description,
+       r.evidence_url,
+       r.status,
+       r.resolution_note,
+       r.tagged_at,
+       r.created_at,
+       tp.display_name AS target_name,
+       tcp.member_status AS target_status,
+       tyc.channel_name AS target_channel_name,
+       tyc.channel_url AS target_channel_url,
+       ap.display_name AS tagged_by_admin_name,
+       pods.pod_number,
+       pods.name AS pod_name
+     FROM reports r
+     JOIN profiles tp ON tp.user_id = r.target_user_id
+     JOIN creator_profiles tcp ON tcp.user_id = r.target_user_id
+     LEFT JOIN youtube_channels tyc ON tyc.user_id = r.target_user_id
+     LEFT JOIN profiles ap ON ap.user_id = r.assigned_moderator_id
+     LEFT JOIN pod_members pm ON pm.user_id = r.target_user_id
+     LEFT JOIN pods ON pods.id = pm.pod_id
+     WHERE r.id = $1 AND r.tagged_pod_leader_id = $2`,
+    [reportId, userId]
+  );
+  if (repRes.rows.length === 0) {
+    res.status(403).json({
+      error: "You can only open reports specifically tagged to you as the current Pod Leader."
+    });
+    return;
+  }
+  res.json({ report: repRes.rows[0] });
+});
+podLeaderRouter.post("/pod-leader/reports/:id/review-note", async (req, res) => {
+  const userId = req.user.id;
+  const reportId = String(req.params.id);
+  const { note = "" } = req.body || {};
+  const cleanNote = String(note).trim();
+  if (!cleanNote || cleanNote.length < 4) {
+    res.status(400).json({ error: "Enter a review note for the Admin team." });
+    return;
+  }
+  const repRes = await query(
+    `SELECT id, reporter_user_id, target_user_id, status, assigned_moderator_id
+     FROM reports
+     WHERE id = $1 AND tagged_pod_leader_id = $2`,
+    [reportId, userId]
+  );
+  if (repRes.rows.length === 0) {
+    res.status(403).json({ error: "Report is not tagged to your Pod Leader account." });
+    return;
+  }
+  const rep = repRes.rows[0];
+  await query(
+    `UPDATE reports
+     SET resolution_note = CASE
+       WHEN COALESCE(resolution_note, '') = '' THEN $2
+       ELSE resolution_note || ' | Pod Leader note: ' || $2
+     END
+     WHERE id = $1`,
+    [reportId, cleanNote]
+  );
+  await query(
+    `INSERT INTO report_audit_logs (
+       report_id, reporter_user_id, reported_user_id, action_type, tagged_pod_leader_id,
+       previous_status, new_status, note
+     ) VALUES ($1, $2, $3, 'POD_LEADER_REVIEW_NOTE', $4, $5, $5, $6)`,
+    [reportId, rep.reporter_user_id, rep.target_user_id, userId, rep.status, cleanNote]
+  );
+  if (rep.assigned_moderator_id) {
+    await query(
+      `INSERT INTO notifications (user_id, notif_type, title, body, action_tab)
+       VALUES ($1, 'REPORT_TAGGED', 'Pod Leader Responded to Tagged Report', $2, 'admin')`,
+      [rep.assigned_moderator_id, `${req.user.displayName} added a review note: "${cleanNote}"`]
+    );
+  }
+  res.json({ ok: true, message: "Pod Leader review note recorded and shared with the Admin team." });
 });
 podLeaderRouter.post("/pod-leader/members/:userId/status", (_req, res) => {
   res.status(403).json({
     error: "Account pausing is managed automatically by the system. Pod Leaders cannot pause member accounts."
+  });
+});
+podLeaderRouter.post("/pod-leader/members/:userId/pod", (_req, res) => {
+  res.status(403).json({
+    error: "Pod assignments are managed automatically by the platform and Founders. Pod Leaders cannot manually reassign Pods."
   });
 });
 podLeaderRouter.post("/pod-leader/audit", async (req, res) => {
@@ -5277,10 +6971,16 @@ podLeaderRouter.post("/pod-leader/audit", async (req, res) => {
     [podId, notes]
   );
   if (flaggedTargetUserId && violationDescription && String(violationDescription).trim().length >= 5) {
-    await query(
+    const repIns = await query(
       `INSERT INTO reports (reporter_user_id, target_user_id, category, description, status, sla_due_at)
-       VALUES ($1, $2, 'POD_AUDIT_FLAG', $3, 'OPEN', NOW() + INTERVAL '72 hours')`,
+       VALUES ($1, $2, 'POD_AUDIT_FLAG', $3, 'OPEN', NOW() + INTERVAL '72 hours')
+       RETURNING id`,
       [req.user.id, flaggedTargetUserId, String(violationDescription).trim()]
+    );
+    await query(
+      `INSERT INTO report_audit_logs (report_id, reporter_user_id, reported_user_id, action_type, previous_status, new_status, note)
+       VALUES ($1, $2, $3, 'REPORT_SUBMITTED', NULL, 'OPEN', 'Quarterly Pod Channel Policy Audit flag')`,
+      [repIns.rows[0].id, req.user.id, flaggedTargetUserId]
     );
   }
   await logActivity(req.user.id, "QUARTERLY_POD_AUDIT_COMPLETED", {
@@ -5311,7 +7011,7 @@ podLeaderRouter.put("/pod-leader/whatsapp", async (req, res) => {
 // server/routes/admin.ts
 import { Router as Router6 } from "express";
 var adminRouter = Router6();
-adminRouter.use(requireAuth, requireRole("admin_moderator", "community_admin"));
+adminRouter.use(requireAuth, requireRole("admin_moderator", "community_admin", "founder"));
 function slugify2(str) {
   return str.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
 }
@@ -5323,15 +7023,15 @@ async function recordAdminAction(adminId, actionType, targetUserId, targetEntity
   );
   await logActivity(adminId, "ADMIN_ACTION", { actionType, targetUserId, targetEntity, reason });
 }
-adminRouter.get("/admin/overview", async (_req, res) => {
+adminRouter.get("/admin/overview", async (req, res) => {
   await ensureAutonomousEngineTick(false);
+  const adminId = req.user.id;
   const todayStr = (/* @__PURE__ */ new Date()).toISOString().slice(0, 10);
-  const [dailyStatsRes, cohortStatsRes, rankDistRes, logsRes, adminActionsRes, autoCtrl] = await Promise.all([
+  const [dailyStatsRes, cohortStatsRes, rankDistRes, logsRes, supervisedPodsRes, autoCtrl] = await Promise.all([
     query(
       `SELECT
          COUNT(*)::int AS total_today,
          COUNT(*) FILTER (WHERE status = 'VERIFIED')::int AS verified_today,
-         COUNT(*) FILTER (WHERE status = 'SUBMITTED_PROOF')::int AS pending_proof_today,
          COUNT(*) FILTER (WHERE status = 'PENDING')::int AS pending_today,
          COUNT(*) FILTER (WHERE status IN ('FAILED', 'EXPIRED'))::int AS failed_today
        FROM assignments
@@ -5340,18 +7040,21 @@ adminRouter.get("/admin/overview", async (_req, res) => {
     ),
     query(
       `SELECT
-         (SELECT COUNT(*)::int FROM creator_profiles) AS total_enrolled,
+         (SELECT COUNT(*)::int FROM creator_profiles cp WHERE NOT EXISTS (
+            SELECT 1 FROM user_roles ur JOIN roles r ON r.id = ur.role_id WHERE ur.user_id = cp.user_id AND r.slug = 'founder'
+          )) AS total_enrolled,
          (SELECT COUNT(*)::int FROM creator_profiles WHERE member_status = 'ACTIVE') AS active_members,
          (SELECT COUNT(*)::int FROM creator_profiles WHERE member_status = 'WARNING') AS warning_members,
          (SELECT COUNT(*)::int FROM creator_profiles WHERE member_status = 'PAUSED') AS paused_members,
          (SELECT COUNT(*)::int FROM creator_profiles WHERE member_status = 'SUSPENDED') AS suspended_members,
+         (SELECT COUNT(*)::int FROM pods WHERE supervising_admin_id = $1) AS supervised_pods_count,
          (SELECT COUNT(*)::int FROM pods WHERE is_active = TRUE) AS active_pods,
          (SELECT COUNT(*)::int FROM pods) AS total_pods,
          (SELECT COALESCE(SUM(subscribers_count), 0)::int FROM youtube_channels) AS total_subscribers,
-         (SELECT COALESCE(SUM(subscribers_gained_total), 0)::int FROM analytics) AS subscribers_gained_cohort,
-         (SELECT COUNT(*)::int FROM reports WHERE status IN ('OPEN', 'UNDER_REVIEW')) AS open_reports,
+         (SELECT COUNT(*)::int FROM reports WHERE status IN ('OPEN', 'UNDER_REVIEW', 'DEFERRED')) AS open_reports,
          (SELECT COUNT(*)::int FROM appeals WHERE status IN ('OPEN', 'UNDER_REVIEW')) AS open_appeals,
-         0 AS pending_proof_reviews`
+         (SELECT COUNT(*)::int FROM messages WHERE sender_user_id = $1 AND approval_status = 'PENDING_APPROVAL') AS my_pending_broadcasts`,
+      [adminId]
     ),
     query(
       `SELECT current_rank, COUNT(*)::int AS count
@@ -5364,40 +7067,72 @@ adminRouter.get("/admin/overview", async (_req, res) => {
        FROM activity_logs al
        LEFT JOIN users u ON u.id = al.user_id
        LEFT JOIN profiles p ON p.user_id = al.user_id
+       WHERE al.event_type NOT LIKE 'FOUNDER_%'
+         AND al.event_type <> 'ADMIN_ACTION'
        ORDER BY al.created_at DESC
        LIMIT 60`
     ),
     query(
-      `SELECT aa.id, aa.action_type, aa.target_entity, aa.reason, aa.created_at, p.display_name AS admin_name
-       FROM admin_actions aa
-       LEFT JOIN profiles p ON p.user_id = aa.admin_user_id
-       ORDER BY aa.created_at DESC
-       LIMIT 25`
+      `SELECT
+         pods.id,
+         pods.pod_number,
+         pods.name,
+         LEAST(20, pods.capacity)::int AS capacity,
+         pods.is_active,
+         lp.display_name AS leader_name,
+         COUNT(pm.id)::int AS member_count
+       FROM pods
+       LEFT JOIN profiles lp ON lp.user_id = pods.leader_user_id
+       LEFT JOIN pod_members pm ON pm.pod_id = pods.id
+       WHERE pods.supervising_admin_id = $1
+       GROUP BY pods.id, lp.display_name
+       ORDER BY pods.pod_number ASC`,
+      [adminId]
     ),
     getAutomationControllerState()
   ]);
   const daily = dailyStatsRes.rows[0];
-  const completionRate = daily.total_today > 0 ? Number(((daily.verified_today + daily.pending_proof_today) / daily.total_today * 100).toFixed(1)) : 100;
+  const completionRate = daily.total_today > 0 ? Number((daily.verified_today / daily.total_today * 100).toFixed(1)) : 100;
   res.json({
     dailyActivity: { ...daily, completionRate },
     cohort: cohortStatsRes.rows[0],
+    supervisedPods: supervisedPodsRes.rows,
     rankDistribution: rankDistRes.rows,
-    automationController: autoCtrl,
     systemHealth: {
       databaseEngine: getDbEngineName(),
       rlsEnabled: true,
       encryptionAtRest: "AES-256-GCM Active",
-      automationStatus: autoCtrl.pausedByAdmin ? "PAUSED BY SUPERVISOR OVERRIDE" : "AUTONOMOUS \u2014 Running on Schedule",
+      automationStatus: autoCtrl.pausedByAdmin ? "PAUSED BY FOUNDERS" : "AUTONOMOUS \u2014 Running on Schedule",
       ...getYouTubeIntegrationStatus()
     },
-    recentActivityLogs: logsRes.rows,
-    recentAdminActions: adminActionsRes.rows
+    recentActivityLogs: logsRes.rows
   });
+});
+adminRouter.get("/admin/admin-actions", (req, res) => {
+  if (!req.user.roles.includes("founder")) {
+    res.status(403).json({
+      error: "Admin Actions and executive escalation logs are restricted exclusively to Founders."
+    });
+    return;
+  }
+  res.json({ message: "Use /api/founders/overview to inspect executive Admin Actions." });
+});
+adminRouter.get("/admin/report-audit-logs", (req, res) => {
+  if (!req.user.roles.includes("founder")) {
+    res.status(403).json({
+      error: "Report escalation audit logs are restricted exclusively to Founders."
+    });
+    return;
+  }
+  res.json({ message: "Use /api/founders/overview to inspect report escalation logs." });
 });
 adminRouter.get("/admin/activity-logs", async (req, res) => {
   const { eventType, search } = req.query;
   const params = [];
-  const clauses = ["1=1"];
+  const clauses = [
+    `al.event_type NOT LIKE 'FOUNDER_%'`,
+    `al.event_type <> 'ADMIN_ACTION'`
+  ];
   if (eventType && eventType !== "ALL") {
     params.push(String(eventType));
     clauses.push(`al.event_type = $${params.length}`);
@@ -5420,48 +7155,58 @@ adminRouter.get("/admin/activity-logs", async (req, res) => {
   );
   res.json({ logs: logsRes.rows });
 });
-adminRouter.put(
-  "/admin/automation/controller",
-  requireRole("community_admin", "founder"),
-  async (req, res) => {
-    const {
-      pausedByAdmin,
-      overrideReason,
-      dailyDistributionEnabled,
-      accountabilityEnforcementEnabled,
-      leaderboardSyncEnabled,
-      quarterlyAuditAlertsEnabled
-    } = req.body || {};
-    const patch = {};
-    if (typeof pausedByAdmin === "boolean") patch.pausedByAdmin = pausedByAdmin;
-    if (overrideReason !== void 0) patch.overrideReason = String(overrideReason).trim();
-    if (typeof dailyDistributionEnabled === "boolean") patch.dailyDistributionEnabled = dailyDistributionEnabled;
-    if (typeof accountabilityEnforcementEnabled === "boolean") {
-      patch.accountabilityEnforcementEnabled = accountabilityEnforcementEnabled;
-    }
-    if (typeof leaderboardSyncEnabled === "boolean") patch.leaderboardSyncEnabled = leaderboardSyncEnabled;
-    if (typeof quarterlyAuditAlertsEnabled === "boolean") {
-      patch.quarterlyAuditAlertsEnabled = quarterlyAuditAlertsEnabled;
-    }
-    const updated = await updateAutomationControllerState(patch, req.user.id);
-    await recordAdminAction(
-      req.user.id,
-      updated.pausedByAdmin ? "AUTOMATION_PAUSED_OVERRIDE" : "AUTOMATION_SUPERVISOR_UPDATED",
-      null,
-      "automation_controller",
-      updated.overrideReason || (updated.pausedByAdmin ? "Supervisor paused autonomous engine" : "Supervisor updated automation config"),
-      patch
-    );
-    res.json({
-      automationController: updated,
-      message: updated.pausedByAdmin ? "Autonomous engine paused by supervisor override." : "Autonomous engine configuration updated and active."
+adminRouter.put("/admin/automation/controller", (req, res) => {
+  if (!req.user.roles.includes("founder")) {
+    res.status(403).json({
+      error: "Global automation supervisor settings are restricted exclusively to Founders."
     });
+    return;
   }
-);
+  res.status(400).json({ error: "Use Founders Portal (/founders) to update global automation controls." });
+});
+adminRouter.get("/admin/settings", (_req, res) => {
+  res.status(403).json({
+    error: "Global system settings, subscription plans, and discount configurations are restricted exclusively to Founders."
+  });
+});
+adminRouter.put("/admin/settings", (_req, res) => {
+  res.status(403).json({
+    error: "Global system settings, subscription plans, and discount configurations are restricted exclusively to Founders."
+  });
+});
+adminRouter.post("/admin/members/:userId/subscribers", (_req, res) => {
+  res.status(403).json({
+    error: "Subscriber count overrides are restricted exclusively to Founders."
+  });
+});
+adminRouter.post("/admin/members/:userId/pod", (_req, res) => {
+  res.status(403).json({
+    error: "Manual Pod assignment changes are restricted exclusively to Founders."
+  });
+});
+adminRouter.post("/admin/pods/rotate", (_req, res) => {
+  res.status(403).json({
+    error: "90-day Pod rotation is system-scheduled and overseen exclusively by Founders."
+  });
+});
+adminRouter.post("/admin/members/:userId/roles", (_req, res) => {
+  res.status(403).json({
+    error: "Appointing or modifying Admin and platform roles is restricted exclusively to Founders."
+  });
+});
 adminRouter.get("/admin/members", async (req, res) => {
-  const { search, status, podId } = req.query;
+  const { search, status, podId, supervisedOnly } = req.query;
   const params = [];
-  const clauses = ["1=1"];
+  const clauses = [
+    `NOT EXISTS (
+       SELECT 1 FROM user_roles urf JOIN roles rf ON rf.id = urf.role_id
+       WHERE urf.user_id = u.id AND rf.slug = 'founder'
+     )`
+  ];
+  if (supervisedOnly === "true" && !req.user.roles.includes("founder")) {
+    params.push(req.user.id);
+    clauses.push(`pods.supervising_admin_id = $${params.length}`);
+  }
   if (status && status !== "ALL") {
     params.push(String(status));
     clauses.push(`cp.member_status = $${params.length}`);
@@ -5480,27 +7225,30 @@ adminRouter.get("/admin/members", async (req, res) => {
     `SELECT
        u.id AS user_id,
        u.email,
-       u.is_demo,
        u.created_at,
        p.full_name,
        p.display_name,
        p.city,
        p.country,
-       p.phone_encrypted,
        cp.member_status,
        cp.current_rank,
-       cp.current_streak,
-       cp.reciprocity_balance,
        cp.warnings_90d_count,
        cp.membership_status,
+       cp.subscription_plan,
+       cp.subscription_expires_at,
+       cp.referral_value_earned,
        n.name AS niche_name,
        yc.channel_name,
        yc.channel_handle,
        yc.channel_url,
        yc.verification_mode,
+       yc.google_oauth_verified,
        yc.subscribers_count,
+       yc.videos_count,
        pm.pod_id,
+       pods.pod_number,
        pods.name AS pod_name,
+       pods.supervising_admin_id,
        ARRAY(
          SELECT r.slug FROM user_roles ur
          JOIN roles r ON r.id = ur.role_id
@@ -5514,36 +7262,27 @@ adminRouter.get("/admin/members", async (req, res) => {
      LEFT JOIN pod_members pm ON pm.user_id = u.id
      LEFT JOIN pods ON pods.id = pm.pod_id
      WHERE ${clauses.join(" AND ")}
-     ORDER BY cp.created_at ASC`,
+     ORDER BY pods.pod_number ASC NULLS LAST, cp.created_at ASC`,
     params
   );
-  const members = membersRes.rows.map((m) => {
-    const { phone_encrypted, ...rest } = m;
-    return {
-      ...rest,
-      phone: decryptAtRest(phone_encrypted) || "\u2014"
-    };
-  });
-  res.json({ members });
+  res.json({ members: membersRes.rows });
 });
 adminRouter.post("/admin/members/:userId/status", async (req, res) => {
   const targetUserId = req.params.userId;
-  const { newStatus, reason = "Manual status override by Administration" } = req.body || {};
-  const validStatuses = ["ACTIVE", "WARNING", "PAUSED", "SUSPENDED", "EVICTED"];
+  const { newStatus, reason = "Status updated by Admin" } = req.body || {};
+  const validStatuses = ["ACTIVE", "WARNING", "PAUSED", "SUSPENDED"];
   if (!validStatuses.includes(newStatus)) {
-    res.status(400).json({ error: "Invalid status." });
+    res.status(400).json({
+      error: newStatus === "EVICTED" ? "Permanent account eviction requires Founders authority." : "Invalid status."
+    });
     return;
   }
   const targetRolesCheck = await query(
     `SELECT r.slug FROM user_roles ur JOIN roles r ON r.id = ur.role_id WHERE ur.user_id = $1`,
     [targetUserId]
   );
-  if (targetRolesCheck.rows.some((r) => r.slug === "founder") && !req.user.roles.includes("founder")) {
-    res.status(403).json({ error: "Founder accounts cannot be modified by ordinary Administrators." });
-    return;
-  }
-  if (newStatus === "EVICTED" && !req.user.roles.includes("community_admin") && !req.user.roles.includes("founder")) {
-    res.status(403).json({ error: "Only a Community Admin or Founder can permanently remove a member." });
+  if (targetRolesCheck.rows.some((r) => r.slug === "founder")) {
+    res.status(403).json({ error: "Founder accounts cannot be modified by Admins." });
     return;
   }
   const prevRes = await query(
@@ -5565,175 +7304,79 @@ adminRouter.post("/admin/members/:userId/status", async (req, res) => {
      WHERE user_id = $1`,
     [targetUserId, newStatus, String(reason)]
   );
-  const triggerActor = req.user.roles.includes("community_admin") ? "ADMIN" : "MODERATOR";
   await query(
     `INSERT INTO member_status_history (user_id, previous_status, new_status, reason, triggered_by, actor_user_id)
-     VALUES ($1, $2, $3, $4, $5, $6)`,
-    [targetUserId, previousStatus, newStatus, String(reason), triggerActor, req.user.id]
+     VALUES ($1, $2, $3, $4, 'ADMIN', $5)`,
+    [targetUserId, previousStatus, newStatus, String(reason), req.user.id]
   );
   await query(
     `INSERT INTO notifications (user_id, notif_type, title, body, action_tab)
      VALUES ($1, 'ACCOUNT_STATUS', $2, $3, 'dashboard')`,
     [targetUserId, `Account Status Updated: ${newStatus}`, String(reason)]
   );
-  await recordAdminAction(req.user.id, `SET_STATUS_${newStatus}`, targetUserId, "creator_profiles", String(reason), {
-    previousStatus,
-    newStatus
-  });
+  await recordAdminAction(
+    req.user.id,
+    `SET_STATUS_${newStatus}`,
+    targetUserId,
+    "creator_profiles",
+    String(reason),
+    { previousStatus, newStatus }
+  );
   res.json({ message: `Member status updated from ${previousStatus} to ${newStatus}.` });
 });
-adminRouter.post(
-  "/admin/members/:userId/roles",
-  requireRole("community_admin", "founder"),
-  async (req, res) => {
-    const targetUserId = String(req.params.userId);
-    const { roles } = req.body || {};
-    if (!Array.isArray(roles) || roles.length === 0) {
-      res.status(400).json({ error: "At least one role is required." });
-      return;
-    }
-    const isFounderCaller = req.user.roles.includes("founder");
-    const existingRolesRes = await query(
-      `SELECT r.slug, r.permission_tier
-       FROM user_roles ur
-       JOIN roles r ON r.id = ur.role_id
-       WHERE ur.user_id = $1`,
-      [targetUserId]
-    );
-    const existingSlugs = existingRolesRes.rows.map((r) => r.slug);
-    if (!isFounderCaller) {
-      if (existingSlugs.includes("founder")) {
-        res.status(403).json({ error: "Only Founders can modify Founder accounts." });
-        return;
-      }
-      const hadAdmin = existingSlugs.includes("community_admin");
-      const wantsAdmin = roles.includes("community_admin");
-      if (hadAdmin !== wantsAdmin || roles.includes("founder")) {
-        res.status(403).json({
-          error: "Appointing or removing Community Admins and Founders requires Founders authority."
-        });
-        return;
-      }
-    }
-    await query(`DELETE FROM user_roles WHERE user_id = $1`, [targetUserId]);
-    for (const slug of roles) {
-      const rRes = await query(`SELECT id FROM roles WHERE slug = $1`, [slug]);
-      if (rRes.rows[0]) {
-        await query(
-          `INSERT INTO user_roles (user_id, role_id, assigned_by) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING`,
-          [targetUserId, rRes.rows[0].id, req.user.id]
-        );
-      }
-    }
-    await recordAdminAction(
-      req.user.id,
-      "UPDATE_ROLES",
-      targetUserId,
-      "user_roles",
-      `Assigned roles: ${roles.join(", ")}`
-    );
-    res.json({ message: "Member roles updated." });
-  }
-);
-adminRouter.post("/admin/members/:userId/pod", async (req, res) => {
-  const targetUserId = req.params.userId;
-  const { podId, makeLeader = false } = req.body || {};
-  if (!podId) {
-    res.status(400).json({ error: "Target pod is required." });
-    return;
-  }
-  await query(
-    `INSERT INTO pod_members (pod_id, user_id, role_in_pod)
-     VALUES ($1, $2, $3)
-     ON CONFLICT (user_id) DO UPDATE SET
-       pod_id = EXCLUDED.pod_id,
-       role_in_pod = EXCLUDED.role_in_pod`,
-    [podId, targetUserId, makeLeader ? "POD_LEADER" : "MEMBER"]
-  );
-  if (makeLeader) {
-    await query(`UPDATE pods SET leader_user_id = $2, is_active = TRUE WHERE id = $1`, [podId, targetUserId]);
-    const plRole = await query(`SELECT id FROM roles WHERE slug = 'pod_leader'`);
-    if (plRole.rows[0]) {
-      await query(
-        `INSERT INTO user_roles (user_id, role_id, assigned_by) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING`,
-        [targetUserId, plRole.rows[0].id, req.user.id]
-      );
-    }
-  }
-  await recordAdminAction(req.user.id, "MOVE_POD", targetUserId, "pod_members", `Moved member to pod ${podId}`);
-  await recalculateLeaderboards();
-  res.json({ message: "Pod assignment updated!" });
-});
-adminRouter.post(
-  "/admin/members/:userId/ledger",
-  requireRole("community_admin"),
-  async (req, res) => {
-    const targetUserId = String(req.params.userId);
-    const { delta, reason } = req.body || {};
-    const numDelta = Number(delta);
-    if (!numDelta || !reason) {
-      res.status(400).json({ error: "Non-zero credit delta and reason are required." });
-      return;
-    }
-    const upd = await query(
-      `UPDATE creator_profiles
-       SET reciprocity_balance = reciprocity_balance + $2, updated_at = NOW()
-       WHERE user_id = $1
-       RETURNING reciprocity_balance`,
-      [targetUserId, numDelta]
-    );
-    const bal = upd.rows[0]?.reciprocity_balance ?? 0;
-    await query(
-      `INSERT INTO reciprocity_ledger (user_id, delta, balance_after, entry_type, description)
-       VALUES ($1, $2, $3, 'ADMIN_ADJUSTMENT', $4)`,
-      [targetUserId, numDelta, bal, String(reason).trim()]
-    );
-    await recordAdminAction(
-      req.user.id,
-      "LEDGER_ADJUSTMENT",
-      targetUserId,
-      "reciprocity_ledger",
-      String(reason),
-      { delta: numDelta, balanceAfter: bal }
-    );
-    res.json({ message: `Adjusted reciprocity balance by ${numDelta > 0 ? `+${numDelta}` : numDelta}. New balance: ${bal}.` });
-  }
-);
-adminRouter.get("/admin/pods", async (_req, res) => {
+adminRouter.get("/admin/pods", async (req, res) => {
+  const adminId = req.user.id;
+  const showAll = req.query.scope === "all" || req.user.roles.includes("founder");
   const podsRes = await query(
     `SELECT
        pods.*,
+       LEAST(20, pods.capacity)::int AS capacity,
        lp.display_name AS leader_name,
+       sap.display_name AS supervising_admin_name,
        COUNT(pm.id)::int AS member_count,
        COUNT(pm.id) FILTER (WHERE pm.flagged_inactive = TRUE)::int AS flagged_count
      FROM pods
      LEFT JOIN profiles lp ON lp.user_id = pods.leader_user_id
+     LEFT JOIN profiles sap ON sap.user_id = pods.supervising_admin_id
      LEFT JOIN pod_members pm ON pm.pod_id = pods.id
-     GROUP BY pods.id, lp.display_name
-     ORDER BY pods.pod_number ASC`
+     WHERE ($1::boolean = TRUE OR pods.supervising_admin_id = $2)
+     GROUP BY pods.id, lp.display_name, sap.display_name
+     ORDER BY pods.pod_number ASC`,
+    [showAll, adminId]
   );
-  res.json({ pods: podsRes.rows });
+  res.json({ pods: podsRes.rows, supervisedByAdminId: adminId });
 });
 adminRouter.put("/admin/pods/:podId", async (req, res) => {
-  const { name, description, capacity, whatsappLink, isActive } = req.body || {};
+  const adminId = req.user.id;
+  const podId = String(req.params.podId);
+  const { description, whatsappLink } = req.body || {};
+  const podCheck = await query(
+    `SELECT supervising_admin_id FROM pods WHERE id = $1`,
+    [podId]
+  );
+  if (podCheck.rows.length === 0) {
+    res.status(404).json({ error: "Pod not found." });
+    return;
+  }
+  if (!req.user.roles.includes("founder") && podCheck.rows[0].supervising_admin_id !== adminId) {
+    res.status(403).json({
+      error: "You may only update Pod coordination details for the 6 Pods assigned to your Admin account."
+    });
+    return;
+  }
   await query(
     `UPDATE pods
-     SET name = COALESCE($2, name),
-         description = COALESCE($3, description),
-         capacity = COALESCE($4, capacity),
-         whatsapp_link = COALESCE($5, whatsapp_link),
-         is_active = COALESCE($6, is_active)
+     SET description = COALESCE($2, description),
+         whatsapp_link = COALESCE($3, whatsapp_link)
      WHERE id = $1`,
     [
-      req.params.podId,
-      name ? String(name).trim() : null,
+      podId,
       description !== void 0 ? String(description).trim() : null,
-      capacity ? Number(capacity) : null,
-      whatsappLink !== void 0 ? String(whatsappLink).trim() : null,
-      isActive !== void 0 ? Boolean(isActive) : null
+      whatsappLink !== void 0 ? String(whatsappLink).trim() : null
     ]
   );
-  res.json({ message: "Pod settings saved!" });
+  await recordAdminAction(adminId, "UPDATE_SUPERVISED_POD", null, "pods", `Updated Pod ${podId} notes/link`);
+  res.json({ message: "Supervised Pod details saved!" });
 });
 adminRouter.get("/admin/assignments", async (req, res) => {
   const { status } = req.query;
@@ -5769,52 +7412,6 @@ adminRouter.get("/admin/assignments", async (req, res) => {
   );
   res.json({ assignments: list.rows });
 });
-adminRouter.post("/admin/assignments/manual", async (req, res) => {
-  const { subscriberUserId, targetUserId } = req.body || {};
-  if (!subscriberUserId || !targetUserId || subscriberUserId === targetUserId) {
-    res.status(400).json({ error: "Select two distinct creators for subscriber and target." });
-    return;
-  }
-  const chRes = await query(`SELECT id FROM youtube_channels WHERE user_id = $1`, [
-    targetUserId
-  ]);
-  const todayStr = (/* @__PURE__ */ new Date()).toISOString().slice(0, 10);
-  const deadline = computeEndOfDayForTimezone(todayStr, "Africa/Lagos");
-  await query(
-    `INSERT INTO assignments (
-       cycle_date, slot_number, subscriber_user_id, target_user_id, target_channel_id,
-       match_reason, status, deadline_utc, assigned_by
-     ) VALUES ($1::date, 4, $2, $3, $4, 'MANUAL_ADMIN', 'PENDING', $5::timestamptz, $6)`,
-    [todayStr, subscriberUserId, targetUserId, chRes.rows[0]?.id || null, deadline, req.user.id]
-  );
-  await recordAdminAction(
-    req.user.id,
-    "MANUAL_ASSIGNMENT",
-    subscriberUserId,
-    "assignments",
-    `Manually assigned target ${targetUserId}`
-  );
-  res.status(201).json({ message: "Manual assignment created and dispatched to member!" });
-});
-adminRouter.post("/admin/assignments/:id/verify", async (req, res) => {
-  const assignmentId = req.params.id;
-  await query(
-    `INSERT INTO verification_records (assignment_id, method, proof_reference, status, reviewed_by, reviewed_at)
-     VALUES ($1, 'ADMIN_OVERRIDE', 'Verified directly by Platform Admin', 'APPROVED', $2, NOW())
-     ON CONFLICT (assignment_id) DO UPDATE SET
-       status = 'APPROVED',
-       reviewed_by = EXCLUDED.reviewed_by,
-       reviewed_at = NOW()`,
-    [assignmentId, req.user.id]
-  );
-  await finalizeVerifiedAssignment(assignmentId, req.user.id);
-  await recalculateLeaderboards();
-  res.json({ message: "Assignment force-verified and reciprocity credits synced!" });
-});
-adminRouter.post("/admin/assignments/:id/cancel", async (req, res) => {
-  await query(`UPDATE assignments SET status = 'CANCELLED' WHERE id = $1`, [req.params.id]);
-  res.json({ message: "Assignment cancelled." });
-});
 adminRouter.post("/admin/automation/run", async (req, res) => {
   const { job } = req.body || {};
   if (job === "DAILY_CYCLE") {
@@ -5827,7 +7424,7 @@ adminRouter.post("/admin/automation/run", async (req, res) => {
       `Processed ${result.membersProcessed} members, created ${result.assignmentsCreated} assignments`
     );
     res.json({
-      message: `Daily Assignment Cycle complete: checked ${result.membersProcessed} eligible members and generated ${result.assignmentsCreated} new assignments.`,
+      message: `Daily Discovery Cycle complete: checked ${result.membersProcessed} eligible members and generated ${result.assignmentsCreated} check-ins.`,
       result
     });
     return;
@@ -5848,7 +7445,7 @@ adminRouter.post("/admin/automation/run", async (req, res) => {
     return;
   }
   await recalculateLeaderboards();
-  res.json({ message: "Pod & Community Consistency Leaderboards recalculated!" });
+  res.json({ message: "Pod & Community Leaderboards recalculated!" });
 });
 adminRouter.get("/admin/reports", async (_req, res) => {
   const [reportsRes, appealsRes] = await Promise.all([
@@ -5858,14 +7455,29 @@ adminRouter.get("/admin/reports", async (_req, res) => {
          rp.display_name AS reporter_name,
          tp.display_name AS target_name,
          tcp.member_status AS target_status,
-         mp.display_name AS moderator_name
+         ap.display_name AS admin_name,
+         pods.id AS target_pod_id,
+         pods.pod_number AS target_pod_number,
+         pods.name AS target_pod_name,
+         pods.leader_user_id AS current_pod_leader_id,
+         plp.display_name AS current_pod_leader_name,
+         tplp.display_name AS tagged_pod_leader_name
        FROM reports r
        JOIN profiles rp ON rp.user_id = r.reporter_user_id
        JOIN profiles tp ON tp.user_id = r.target_user_id
        JOIN creator_profiles tcp ON tcp.user_id = r.target_user_id
-       LEFT JOIN profiles mp ON mp.user_id = r.assigned_moderator_id
+       LEFT JOIN profiles ap ON ap.user_id = r.assigned_moderator_id
+       LEFT JOIN pod_members pm ON pm.user_id = r.target_user_id
+       LEFT JOIN pods ON pods.id = pm.pod_id
+       LEFT JOIN profiles plp ON plp.user_id = pods.leader_user_id
+       LEFT JOIN profiles tplp ON tplp.user_id = r.tagged_pod_leader_id
        ORDER BY
-         CASE WHEN r.status = 'OPEN' THEN 0 WHEN r.status = 'UNDER_REVIEW' THEN 1 ELSE 2 END ASC,
+         CASE
+           WHEN r.status = 'OPEN' THEN 0
+           WHEN r.status = 'UNDER_REVIEW' THEN 1
+           WHEN r.status = 'DEFERRED' THEN 2
+           ELSE 3
+         END ASC,
          r.sla_due_at ASC`
     ),
     query(
@@ -5884,29 +7496,270 @@ adminRouter.get("/admin/reports", async (_req, res) => {
   ]);
   res.json({ reports: reportsRes.rows, appeals: appealsRes.rows });
 });
+async function executeAdminReportAction(adminId, adminDisplayName, reportId, actionType, note) {
+  const repRes = await query(
+    `SELECT
+       r.id,
+       r.reporter_user_id,
+       r.target_user_id,
+       r.category,
+       r.status,
+       tp.display_name AS target_name,
+       pods.id AS pod_id,
+       pods.pod_number,
+       pods.name AS pod_name,
+       pods.leader_user_id,
+       plp.display_name AS leader_name,
+       plp.phone_encrypted AS leader_phone_encrypted
+     FROM reports r
+     JOIN profiles tp ON tp.user_id = r.target_user_id
+     LEFT JOIN pod_members pm ON pm.user_id = r.target_user_id
+     LEFT JOIN pods ON pods.id = pm.pod_id
+     LEFT JOIN profiles plp ON plp.user_id = pods.leader_user_id
+     WHERE r.id = $1`,
+    [reportId]
+  );
+  if (repRes.rows.length === 0) {
+    return { statusCode: 404, body: { error: "Report not found." } };
+  }
+  const rep = repRes.rows[0];
+  const prevStatus = rep.status;
+  const cleanNote = String(note || "").trim();
+  if (actionType === "RESOLVE" || actionType === "DISMISS") {
+    const newStatus = actionType === "RESOLVE" ? "RESOLVED" : "DISMISSED";
+    await query(
+      `UPDATE reports
+       SET status = $2,
+           assigned_moderator_id = $3,
+           resolution_note = CASE WHEN $4 <> '' THEN $4 ELSE resolution_note END,
+           resolved_at = NOW()
+       WHERE id = $1`,
+      [reportId, newStatus, adminId, cleanNote]
+    );
+    await query(
+      `INSERT INTO report_audit_logs (
+         report_id, reporter_user_id, reported_user_id, action_type, admin_user_id,
+         previous_status, new_status, note
+       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+      [
+        reportId,
+        rep.reporter_user_id,
+        rep.target_user_id,
+        actionType,
+        adminId,
+        prevStatus,
+        newStatus,
+        cleanNote || `Report marked ${newStatus}`
+      ]
+    );
+    await recordAdminAction(adminId, `REPORT_${newStatus}`, rep.target_user_id, "reports", cleanNote || `Report ${newStatus}`);
+    return { statusCode: 200, body: { ok: true, status: newStatus, newStatus, message: `Report marked ${newStatus}.` } };
+  }
+  if (actionType === "TAG_POD_LEADER") {
+    if (!rep.leader_user_id) {
+      return {
+        statusCode: 400,
+        body: { error: "Reported creator is in a Pod without an assigned Pod Leader yet." }
+      };
+    }
+    const newStatus = prevStatus === "OPEN" ? "UNDER_REVIEW" : prevStatus;
+    await query(
+      `UPDATE reports
+       SET tagged_pod_leader_id = $2,
+           tagged_at = NOW(),
+           assigned_moderator_id = $3,
+           status = $4,
+           resolution_note = CASE
+             WHEN $5 = '' THEN resolution_note
+             WHEN COALESCE(resolution_note, '') = '' THEN $5
+             ELSE resolution_note || ' | ' || $5
+           END
+       WHERE id = $1`,
+      [reportId, rep.leader_user_id, adminId, newStatus, cleanNote]
+    );
+    await query(
+      `INSERT INTO notifications (user_id, notif_type, title, body, action_tab)
+       VALUES ($1, 'REPORT_TAGGED', $2, $3, 'pod_studio')`,
+      [
+        rep.leader_user_id,
+        `Report Tagged to You (${rep.pod_name || "Your Pod"})`,
+        `Admin ${adminDisplayName} tagged you as current Pod Leader on a report involving ${rep.target_name} (${rep.category}). Open Pod Leader Studio to review.${cleanNote ? ` Note: ${cleanNote}` : ""}`
+      ]
+    );
+    await query(
+      `INSERT INTO report_audit_logs (
+         report_id, reporter_user_id, reported_user_id, action_type, tagged_pod_leader_id,
+         admin_user_id, previous_status, new_status, note
+       ) VALUES ($1, $2, $3, 'TAG_POD_LEADER', $4, $5, $6, $7, $8)`,
+      [
+        reportId,
+        rep.reporter_user_id,
+        rep.target_user_id,
+        rep.leader_user_id,
+        adminId,
+        prevStatus,
+        newStatus,
+        cleanNote || `Tagged current Pod Leader ${rep.leader_name || ""} (${rep.pod_name || ""})`
+      ]
+    );
+    await recordAdminAction(
+      adminId,
+      "REPORT_TAG_POD_LEADER",
+      rep.target_user_id,
+      "reports",
+      `Tagged current Pod Leader ${rep.leader_name || rep.leader_user_id}`,
+      { reportId, targetPodLeaderId: rep.leader_user_id }
+    );
+    return {
+      statusCode: 200,
+      body: {
+        ok: true,
+        status: newStatus,
+        newStatus,
+        taggedPodLeaderId: rep.leader_user_id,
+        taggedPodLeaderName: rep.leader_name,
+        message: `Tagged ${rep.leader_name || "current Pod Leader"} (${rep.pod_name || "Pod"}) and sent notification.`
+      }
+    };
+  }
+  if (actionType === "CONTACT_POD_LEADER") {
+    if (!rep.leader_user_id) {
+      return {
+        statusCode: 400,
+        body: { error: "Reported creator does not have an assigned Pod Leader to contact." }
+      };
+    }
+    await query(
+      `UPDATE reports
+       SET contacted_pod_leader_at = NOW(),
+           assigned_moderator_id = $2
+       WHERE id = $1`,
+      [reportId, adminId]
+    );
+    await query(
+      `INSERT INTO notifications (user_id, notif_type, title, body, action_tab)
+       VALUES ($1, 'ADMIN_MESSAGE', $2, $3, 'pod_studio')`,
+      [
+        rep.leader_user_id,
+        `Admin Follow-Up Request (${rep.pod_name || "Your Pod"})`,
+        `Admin ${adminDisplayName} initiated follow-up outreach regarding ${rep.target_name} in ${rep.pod_name || "your Pod"}.${cleanNote ? ` Message: ${cleanNote}` : ""}`
+      ]
+    );
+    const whatsappOutreachUrl = buildWhatsAppOutreachUrl(
+      decryptAtRest(rep.leader_phone_encrypted),
+      rep.leader_name || "Pod Leader",
+      rep.pod_name || "GEN V Pod"
+    );
+    await query(
+      `INSERT INTO report_audit_logs (
+         report_id, reporter_user_id, reported_user_id, action_type, tagged_pod_leader_id,
+         admin_user_id, previous_status, new_status, note
+       ) VALUES ($1, $2, $3, 'CONTACT_POD_LEADER', $4, $5, $6, $6, $7)`,
+      [
+        reportId,
+        rep.reporter_user_id,
+        rep.target_user_id,
+        rep.leader_user_id,
+        adminId,
+        prevStatus,
+        cleanNote || `Outreach intent logged for Pod Leader ${rep.leader_name || ""} (report status preserved as ${prevStatus})`
+      ]
+    );
+    await recordAdminAction(
+      adminId,
+      "REPORT_CONTACT_POD_LEADER",
+      rep.target_user_id,
+      "reports",
+      `Contacted Pod Leader ${rep.leader_name || rep.leader_user_id} (status kept ${prevStatus})`,
+      { reportId, targetPodLeaderId: rep.leader_user_id }
+    );
+    return {
+      statusCode: 200,
+      body: {
+        ok: true,
+        status: prevStatus,
+        newStatus: prevStatus,
+        podLeaderName: rep.leader_name,
+        whatsappOutreachUrl,
+        message: `Outreach to ${rep.leader_name || "Pod Leader"} logged with timestamp. Report status remains ${prevStatus}.`
+      }
+    };
+  }
+  if (actionType === "ATTEND_LATER") {
+    const newStatus = "DEFERRED";
+    await query(
+      `UPDATE reports
+       SET status = 'DEFERRED',
+           deferred_at = NOW(),
+           assigned_moderator_id = $2,
+           resolution_note = CASE
+             WHEN $3 = '' THEN resolution_note
+             WHEN COALESCE(resolution_note, '') = '' THEN $3
+             ELSE resolution_note || ' | ' || $3
+           END
+       WHERE id = $1`,
+      [reportId, adminId, cleanNote]
+    );
+    await query(
+      `INSERT INTO report_audit_logs (
+         report_id, reporter_user_id, reported_user_id, action_type, admin_user_id,
+         previous_status, new_status, note
+       ) VALUES ($1, $2, $3, 'ATTEND_LATER', $4, $5, 'DEFERRED', $6)`,
+      [
+        reportId,
+        rep.reporter_user_id,
+        rep.target_user_id,
+        adminId,
+        prevStatus,
+        cleanNote || "Deferred via Attend to This Later"
+      ]
+    );
+    await recordAdminAction(
+      adminId,
+      "REPORT_ATTEND_LATER",
+      rep.target_user_id,
+      "reports",
+      cleanNote || `Deferred report ${reportId} for later attention`
+    );
+    return {
+      statusCode: 200,
+      body: {
+        ok: true,
+        status: newStatus,
+        newStatus,
+        message: 'Report marked "Attend to This Later" and kept open in your queue.'
+      }
+    };
+  }
+  return { statusCode: 400, body: { error: "Unsupported report action." } };
+}
+adminRouter.post("/admin/reports/:id/action", async (req, res) => {
+  const { action, note = "" } = req.body || {};
+  const normalized = String(action || "").toUpperCase();
+  const outcome = await executeAdminReportAction(
+    req.user.id,
+    req.user.displayName,
+    String(req.params.id),
+    normalized,
+    String(note || "")
+  );
+  res.status(outcome.statusCode).json(outcome.body);
+});
 adminRouter.post("/admin/reports/:id/resolve", async (req, res) => {
   const { status, resolutionNote = "" } = req.body || {};
-  if (!["UNDER_REVIEW", "RESOLVED", "DISMISSED"].includes(status)) {
-    res.status(400).json({ error: "Invalid report status." });
+  const mapped = status === "RESOLVED" ? "RESOLVE" : status === "DISMISSED" ? "DISMISS" : status === "DEFERRED" ? "ATTEND_LATER" : "";
+  if (!mapped) {
+    res.status(400).json({ error: "Invalid report resolution action." });
     return;
   }
-  await query(
-    `UPDATE reports
-     SET status = $2,
-         assigned_moderator_id = $3,
-         resolution_note = $4,
-         resolved_at = CASE WHEN $2 IN ('RESOLVED', 'DISMISSED') THEN NOW() ELSE NULL END
-     WHERE id = $1`,
-    [req.params.id, status, req.user.id, String(resolutionNote).trim()]
-  );
-  await recordAdminAction(
+  const outcome = await executeAdminReportAction(
     req.user.id,
-    `REPORT_${status}`,
-    null,
-    "reports",
-    String(resolutionNote || `Updated report ${req.params.id} to ${status}`)
+    req.user.displayName,
+    String(req.params.id),
+    mapped,
+    String(resolutionNote || "")
   );
-  res.json({ message: `Report marked ${status}.` });
+  res.status(outcome.statusCode).json(outcome.body);
 });
 adminRouter.post("/admin/appeals/:id/decide", async (req, res) => {
   const { decision, decisionNote = "" } = req.body || {};
@@ -5931,18 +7784,18 @@ adminRouter.post("/admin/appeals/:id/decide", async (req, res) => {
     );
     await query(
       `INSERT INTO member_status_history (user_id, previous_status, new_status, reason, triggered_by, actor_user_id)
-       VALUES ($1, 'PAUSED', 'ACTIVE', $2, 'MODERATOR', $3)`,
+       VALUES ($1, 'PAUSED', 'ACTIVE', $2, 'ADMIN', $3)`,
       [uid, `Appeal approved: ${decisionNote}`, req.user.id]
     );
     await query(
       `INSERT INTO notifications (user_id, notif_type, title, body, action_tab)
        VALUES ($1, 'ACCOUNT_STATUS', 'Your Appeal Was Approved!', $2, 'dashboard')`,
-      [uid, `Moderator note: ${decisionNote || "Account restored to ACTIVE status."}`]
+      [uid, `Admin note: ${decisionNote || "Account restored to ACTIVE status."}`]
     );
   }
   res.json({ message: `Appeal ${decision.toLowerCase()}!` });
 });
-adminRouter.post("/admin/niches", requireRole("community_admin"), async (req, res) => {
+adminRouter.post("/admin/niches", async (req, res) => {
   const { name, categoryGroup = "Custom Category" } = req.body || {};
   if (!name || !String(name).trim()) {
     res.status(400).json({ error: "Niche name is required." });
@@ -5955,142 +7808,153 @@ adminRouter.post("/admin/niches", requireRole("community_admin"), async (req, re
   );
   res.status(201).json({ id: ins.rows[0].id, message: `Niche "${trimmed}" added!` });
 });
-adminRouter.post(
-  "/admin/niches/:nicheId/sub-niches",
-  requireRole("community_admin"),
-  async (req, res) => {
-    const { name } = req.body || {};
-    if (!name || !String(name).trim()) {
-      res.status(400).json({ error: "Sub-niche name is required." });
-      return;
-    }
-    const trimmed = String(name).trim();
-    await query(
-      `INSERT INTO sub_niches (niche_id, name, slug) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING`,
-      [Number(req.params.nicheId), trimmed, slugify2(trimmed)]
-    );
-    res.status(201).json({ message: `Sub-niche "${trimmed}" created!` });
+adminRouter.post("/admin/niches/:nicheId/sub-niches", async (req, res) => {
+  const { name } = req.body || {};
+  if (!name || !String(name).trim()) {
+    res.status(400).json({ error: "Sub-niche name is required." });
+    return;
   }
-);
+  const trimmed = String(name).trim();
+  await query(
+    `INSERT INTO sub_niches (niche_id, name, slug) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING`,
+    [Number(req.params.nicheId), trimmed, slugify2(trimmed)]
+  );
+  res.status(201).json({ message: `Sub-niche "${trimmed}" created!` });
+});
+adminRouter.get("/admin/broadcast-recipients", async (_req, res) => {
+  const [creatorsRes, podLeadersRes] = await Promise.all([
+    query(
+      `SELECT u.id AS user_id, p.display_name, u.email, pods.pod_number, pods.name AS pod_name
+       FROM creator_profiles cp
+       JOIN users u ON u.id = cp.user_id
+       JOIN profiles p ON p.user_id = cp.user_id
+       LEFT JOIN pod_members pm ON pm.user_id = cp.user_id
+       LEFT JOIN pods ON pods.id = pm.pod_id
+       WHERE cp.member_status <> 'EVICTED'
+         AND NOT EXISTS (
+           SELECT 1 FROM user_roles ur JOIN roles r ON r.id = ur.role_id
+           WHERE ur.user_id = u.id AND r.slug = 'founder'
+         )
+       ORDER BY p.display_name ASC`
+    ),
+    query(
+      `SELECT DISTINCT u.id AS user_id, p.display_name, u.email, pods.pod_number, pods.name AS pod_name
+       FROM user_roles ur
+       JOIN roles r ON r.id = ur.role_id
+       JOIN users u ON u.id = ur.user_id
+       JOIN profiles p ON p.user_id = u.id
+       LEFT JOIN pods ON pods.leader_user_id = u.id
+       WHERE r.slug = 'pod_leader'
+       ORDER BY p.display_name ASC`
+    )
+  ]);
+  res.json({
+    creators: creatorsRes.rows,
+    podLeaders: podLeadersRes.rows
+  });
+});
+adminRouter.get("/admin/broadcasts", async (req, res) => {
+  const list = await query(
+    `SELECT
+       m.id,
+       m.recipient_scope,
+       m.recipient_user_id,
+       m.subject,
+       m.body,
+       m.message_type,
+       m.approval_status,
+       m.approved_at,
+       m.rejection_reason,
+       m.dispatched_at AS delivered_at,
+       m.recipient_count,
+       m.created_at,
+       rp.display_name AS recipient_name,
+       fp.display_name AS reviewed_by_founder_name
+     FROM messages m
+     LEFT JOIN profiles rp ON rp.user_id = m.recipient_user_id
+     LEFT JOIN profiles fp ON fp.user_id = m.approved_by_founder_id
+     WHERE m.sender_user_id = $1
+     ORDER BY m.created_at DESC
+     LIMIT 40`,
+    [req.user.id]
+  );
+  res.json({ broadcasts: list.rows });
+});
 adminRouter.post("/admin/broadcast", async (req, res) => {
   const {
     recipientScope = "ALL_CREATORS",
-    // 'INDIVIDUAL' | 'POD' | 'ALL_CREATORS' | 'POD_LEADERS'
     recipientUserId = null,
-    recipientPodId = null,
     messageType = "BROADCAST",
     subject,
     body
   } = req.body || {};
-  if (!subject || !body) {
-    res.status(400).json({ error: "Message subject and body are required." });
+  const validScopes = [
+    "ALL_CREATORS",
+    "INDIVIDUAL_CREATOR",
+    "INDIVIDUAL_POD_LEADER",
+    "ALL_POD_LEADERS"
+  ];
+  if (!validScopes.includes(String(recipientScope))) {
+    res.status(400).json({
+      error: "Select a valid target scope: All Creators, Individual Creator, Individual Pod Leader, or All Pod Leaders."
+    });
     return;
   }
-  await query(
-    `INSERT INTO messages (sender_user_id, recipient_scope, recipient_user_id, recipient_pod_id, subject, body, message_type)
-     VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+  const cleanTitle = String(subject || "").trim();
+  const cleanBody = String(body || "").trim();
+  if (!cleanTitle || !cleanBody) {
+    res.status(400).json({ error: "Message title and message body are required." });
+    return;
+  }
+  if ((recipientScope === "INDIVIDUAL_CREATOR" || recipientScope === "INDIVIDUAL_POD_LEADER") && !recipientUserId) {
+    res.status(400).json({ error: "Select the individual recipient before submitting for approval." });
+    return;
+  }
+  if (recipientScope === "INDIVIDUAL_POD_LEADER" && recipientUserId) {
+    const plCheck = await query(
+      `SELECT 1 AS ok FROM user_roles ur JOIN roles r ON r.id = ur.role_id
+       WHERE ur.user_id = $1 AND r.slug = 'pod_leader' LIMIT 1`,
+      [recipientUserId]
+    );
+    if (plCheck.rows.length === 0) {
+      res.status(400).json({ error: "Selected recipient is not an active Pod Leader." });
+      return;
+    }
+  }
+  const ins = await query(
+    `INSERT INTO messages (
+       sender_user_id, recipient_scope, recipient_user_id, subject, body,
+       message_type, approval_status, recipient_count
+     ) VALUES ($1, $2, $3, $4, $5, $6, 'PENDING_APPROVAL', 0)
+     RETURNING id`,
     [
       req.user.id,
       recipientScope,
       recipientUserId || null,
-      recipientPodId || null,
-      String(subject).trim(),
-      String(body).trim(),
-      messageType
+      cleanTitle,
+      cleanBody,
+      messageType === "WARNING" || messageType === "DIRECT" ? messageType : "BROADCAST"
     ]
   );
-  let targetsSql = `SELECT user_id FROM creator_profiles WHERE member_status <> 'EVICTED'`;
-  let targetParams = [];
-  if (recipientScope === "INDIVIDUAL" && recipientUserId) {
-    targetsSql = `SELECT $1::uuid AS user_id`;
-    targetParams = [recipientUserId];
-  } else if (recipientScope === "POD" && recipientPodId) {
-    targetsSql = `SELECT user_id FROM pod_members WHERE pod_id = $1`;
-    targetParams = [recipientPodId];
-  } else if (recipientScope === "POD_LEADERS") {
-    targetsSql = `SELECT ur.user_id FROM user_roles ur JOIN roles r ON r.id = ur.role_id WHERE r.slug = 'pod_leader'`;
-  }
-  const recipients = await query(targetsSql, targetParams);
-  for (const rec of recipients.rows) {
-    await query(
-      `INSERT INTO notifications (user_id, notif_type, title, body, action_tab)
-       VALUES ($1, 'ADMIN_MESSAGE', $2, $3, 'notifications')`,
-      [rec.user_id, `[${messageType}] ${subject}`, String(body).trim()]
-    );
-  }
   await recordAdminAction(
     req.user.id,
-    "SEND_MESSAGE",
+    "SUBMIT_BROADCAST_FOR_APPROVAL",
     recipientUserId || null,
     "messages",
-    `${recipientScope}: ${subject} (${recipients.rows.length} recipients)`
+    `${recipientScope}: "${cleanTitle}" submitted for Founder approval`,
+    { messageId: ins.rows[0].id, recipientScope }
   );
-  res.json({
-    message: `Message dispatched to ${recipients.rows.length} member(s)!`
-  });
-});
-adminRouter.post("/admin/events", async (req, res) => {
-  const { title, eventType = "WORKSHOP", locationOrLink, city = "Virtual", daysFromNow = 7, hostName, capacity = 500, description } = req.body || {};
-  if (!title || !locationOrLink || !description) {
-    res.status(400).json({ error: "Event title, location/link, and description are required." });
-    return;
-  }
-  await query(
-    `INSERT INTO events (title, event_type, location_or_link, city, starts_at, ends_at, host_name, capacity, description, is_featured)
-     VALUES ($1, $2, $3, $4, NOW() + ($5::int || ' days')::interval, NOW() + ($5::int || ' days')::interval + INTERVAL '2 hours', $6, $7, $8, TRUE)`,
-    [
-      String(title).trim(),
-      eventType,
-      String(locationOrLink).trim(),
-      String(city).trim(),
-      Number(daysFromNow) || 7,
-      String(hostName || req.user.displayName).trim(),
-      Number(capacity) || 500,
-      String(description).trim()
-    ]
-  );
-  res.status(201).json({ message: "Conference / Workshop published to Community Hub!" });
-});
-adminRouter.get("/admin/settings", requireRole("community_admin"), async (_req, res) => {
-  const rows = await query(
-    `SELECT key, value_json, description, updated_at FROM system_settings ORDER BY key ASC`
-  );
-  res.json({
-    settings: rows.rows,
-    integration: getYouTubeIntegrationStatus()
-  });
-});
-adminRouter.put("/admin/settings", requireRole("community_admin"), async (req, res) => {
-  const { updates, runtimeYoutubeApiKey } = req.body || {};
-  if (updates && typeof updates === "object") {
-    for (const [key, val] of Object.entries(updates)) {
-      await query(
-        `UPDATE system_settings
-         SET value_json = $2::jsonb, updated_by = $3, updated_at = NOW()
-         WHERE key = $1`,
-        [key, JSON.stringify({ value: Number(val) }), req.user.id]
-      );
-    }
-  }
-  if (runtimeYoutubeApiKey !== void 0 && String(runtimeYoutubeApiKey).trim()) {
-    process.env.YOUTUBE_API_KEY = String(runtimeYoutubeApiKey).trim();
-  }
-  await recordAdminAction(
-    req.user.id,
-    "UPDATE_SYSTEM_SETTINGS",
-    null,
-    "system_settings",
-    "Updated platform engine thresholds / API configuration"
-  );
-  res.json({
-    message: "Platform settings & engine thresholds saved!",
-    integration: getYouTubeIntegrationStatus()
+  res.status(201).json({
+    id: ins.rows[0].id,
+    approvalStatus: "PENDING_APPROVAL",
+    message: "Broadcast submitted for Founder approval. It will ONLY be delivered to recipients once approved by a Founder."
   });
 });
 
 // server/routes/founders.ts
 import { Router as Router7 } from "express";
 import bcrypt3 from "bcryptjs";
+var MAX_POD_CAPACITY = 20;
 var foundersRouter = Router7();
 function slugifyRole(raw) {
   return raw.toLowerCase().trim().replace(/[^a-z0-9_]+/g, "_").replace(/^_+|_+$/g, "");
@@ -6107,6 +7971,46 @@ async function recordFounderAction(founderId, actionType, targetUserId, targetEn
     reason,
     ...metadata
   });
+}
+async function resolveBroadcastRecipientIds(recipientScope, recipientUserId, recipientPodId) {
+  if ((recipientScope === "INDIVIDUAL" || recipientScope === "INDIVIDUAL_CREATOR" || recipientScope === "INDIVIDUAL_POD_LEADER") && recipientUserId) {
+    return [recipientUserId];
+  }
+  if (recipientScope === "ALL_POD_LEADERS" || recipientScope === "POD_LEADERS") {
+    const res2 = await query(
+      `SELECT DISTINCT ur.user_id
+       FROM user_roles ur
+       JOIN roles r ON r.id = ur.role_id
+       WHERE r.slug = 'pod_leader'`
+    );
+    return res2.rows.map((r) => r.user_id);
+  }
+  if (recipientScope === "ADMINS") {
+    const res2 = await query(
+      `SELECT DISTINCT ur.user_id
+       FROM user_roles ur
+       JOIN roles r ON r.id = ur.role_id
+       WHERE r.permission_tier IN ('admin_moderator', 'community_admin')`
+    );
+    return res2.rows.map((r) => r.user_id);
+  }
+  if (recipientScope === "POD" && recipientPodId) {
+    const res2 = await query(
+      `SELECT user_id FROM pod_members WHERE pod_id = $1`,
+      [recipientPodId]
+    );
+    return res2.rows.map((r) => r.user_id);
+  }
+  const res = await query(
+    `SELECT cp.user_id
+     FROM creator_profiles cp
+     WHERE cp.member_status <> 'EVICTED'
+       AND NOT EXISTS (
+         SELECT 1 FROM user_roles ur JOIN roles r ON r.id = ur.role_id
+         WHERE ur.user_id = cp.user_id AND r.slug = 'founder'
+       )`
+  );
+  return res.rows.map((r) => r.user_id);
 }
 foundersRouter.post("/founders/auth/login", async (req, res) => {
   const { email, password } = req.body || {};
@@ -6190,10 +8094,17 @@ foundersRouter.get("/founders/overview", async (_req, res) => {
     rolesRes,
     usersRes,
     podsRes,
+    rotationsRes,
+    broadcastQueueRes,
+    reportAuditLogsRes,
     settingsRes,
     logsRes,
     actionsRes,
-    autoCtrl
+    autoCtrl,
+    subscriptionPlans,
+    multiAccountDiscounts,
+    referralConfig,
+    podRotationConfig
   ] = await Promise.all([
     query(
       `SELECT
@@ -6203,7 +8114,12 @@ foundersRouter.get("/founders/overview", async (_req, res) => {
          (SELECT COUNT(*)::int FROM creator_profiles WHERE member_status = 'PAUSED') AS paused_creators,
          (SELECT COUNT(*)::int FROM creator_profiles WHERE member_status = 'SUSPENDED') AS suspended_creators,
          (SELECT COUNT(*)::int FROM creator_profiles WHERE member_status = 'EVICTED') AS evicted_creators,
-         (SELECT COUNT(DISTINCT ur.user_id)::int FROM user_roles ur JOIN roles r ON r.id = ur.role_id WHERE r.permission_tier IN ('admin_moderator', 'community_admin')) AS total_admins,
+         (SELECT COUNT(DISTINCT ur.user_id)::int FROM user_roles ur JOIN roles r ON r.id = ur.role_id
+            WHERE r.permission_tier IN ('admin_moderator', 'community_admin')
+              AND NOT EXISTS (
+                SELECT 1 FROM user_roles urf JOIN roles rf ON rf.id = urf.role_id
+                WHERE urf.user_id = ur.user_id AND rf.slug = 'founder'
+              )) AS total_admins,
          (SELECT COUNT(DISTINCT ur.user_id)::int FROM user_roles ur JOIN roles r ON r.id = ur.role_id WHERE r.slug = 'pod_leader') AS total_pod_leaders,
          (SELECT COUNT(*)::int FROM pods WHERE is_active = TRUE) AS active_pods,
          (SELECT COUNT(*)::int FROM pods) AS total_pods,
@@ -6211,8 +8127,10 @@ foundersRouter.get("/founders/overview", async (_req, res) => {
          (SELECT COUNT(*)::int FROM assignments WHERE cycle_date = $1::date AND status = 'VERIFIED') AS verified_today,
          (SELECT COALESCE(SUM(amount_ngn), 0)::int FROM subscription_payments WHERE status = 'PAID') AS total_revenue_ngn,
          (SELECT COUNT(*)::int FROM subscription_payments WHERE status = 'PAID') AS paid_subscriptions_count,
-         (SELECT COUNT(*)::int FROM reports WHERE status IN ('OPEN', 'UNDER_REVIEW')) AS open_reports,
-         (SELECT COUNT(*)::int FROM appeals WHERE status IN ('OPEN', 'UNDER_REVIEW')) AS open_appeals`,
+         (SELECT COUNT(*)::int FROM messages WHERE approval_status = 'PENDING_APPROVAL') AS pending_broadcasts,
+         (SELECT COUNT(*)::int FROM reports WHERE status IN ('OPEN', 'UNDER_REVIEW', 'DEFERRED')) AS open_reports,
+         (SELECT COUNT(*)::int FROM appeals WHERE status IN ('OPEN', 'UNDER_REVIEW')) AS open_appeals,
+         (SELECT COUNT(*)::int FROM referrals WHERE status = 'SUCCESSFUL') AS successful_referrals`,
       [todayStr]
     ),
     query(
@@ -6234,7 +8152,9 @@ foundersRouter.get("/founders/overview", async (_req, res) => {
       `SELECT
          u.id AS user_id,
          u.email,
-         u.is_demo,
+         (u.primary_account_id IS NULL) AS is_primary_account,
+         u.primary_account_id,
+         u.google_id AS google_oauth_sub,
          u.created_at,
          p.full_name,
          p.display_name,
@@ -6245,16 +8165,25 @@ foundersRouter.get("/founders/overview", async (_req, res) => {
          p.alt_phone_encrypted,
          cp.member_status,
          cp.current_rank,
-         cp.current_streak,
-         cp.reciprocity_balance,
+         cp.referral_value_earned,
          cp.membership_status,
+         cp.subscription_plan,
+         cp.subscription_expires_at,
          n.name AS niche_name,
          yc.channel_name,
          yc.channel_handle,
+         yc.google_oauth_verified,
          yc.subscribers_count,
+         yc.videos_count,
          pm.pod_id,
          pods.pod_number,
          pods.name AS pod_name,
+         COALESCE(
+           ARRAY(
+             SELECT sp.pod_number FROM pods sp WHERE sp.supervising_admin_id = u.id ORDER BY sp.pod_number ASC
+           ),
+           ARRAY[]::int[]
+         ) AS supervised_pod_numbers,
          COALESCE(
            ARRAY(
              SELECT r.slug FROM user_roles ur
@@ -6281,13 +8210,74 @@ foundersRouter.get("/founders/overview", async (_req, res) => {
     query(
       `SELECT
          pods.*,
+         LEAST(20, pods.capacity)::int AS capacity,
          lp.display_name AS leader_name,
+         sap.display_name AS supervising_admin_name,
          COUNT(pm.id)::int AS member_count
        FROM pods
        LEFT JOIN profiles lp ON lp.user_id = pods.leader_user_id
+       LEFT JOIN profiles sap ON sap.user_id = pods.supervising_admin_id
        LEFT JOIN pod_members pm ON pm.pod_id = pods.id
-       GROUP BY pods.id, lp.display_name
+       GROUP BY pods.id, lp.display_name, sap.display_name
        ORDER BY pods.pod_number ASC`
+    ),
+    query(
+      `SELECT pr.*, fp.display_name AS triggered_by_name
+       FROM pod_rotations pr
+       LEFT JOIN profiles fp ON fp.user_id = pr.actor_user_id
+       ORDER BY pr.executed_at DESC
+       LIMIT 10`
+    ),
+    query(
+      `SELECT
+         m.id,
+         m.sender_user_id,
+         m.recipient_scope,
+         m.recipient_user_id,
+         m.subject,
+         m.body,
+         m.message_type,
+         m.approval_status,
+         m.approved_by_founder_id,
+         m.approved_at,
+         m.rejection_reason,
+         m.dispatched_at AS delivered_at,
+         m.recipient_count,
+         m.created_at,
+         sp.display_name AS sender_name,
+         rp.display_name AS recipient_name,
+         fp.display_name AS founder_name
+       FROM messages m
+       LEFT JOIN profiles sp ON sp.user_id = m.sender_user_id
+       LEFT JOIN profiles rp ON rp.user_id = m.recipient_user_id
+       LEFT JOIN profiles fp ON fp.user_id = m.approved_by_founder_id
+       ORDER BY
+         CASE WHEN m.approval_status = 'PENDING_APPROVAL' THEN 0 ELSE 1 END ASC,
+         m.created_at DESC
+       LIMIT 50`
+    ),
+    query(
+      `SELECT
+         ral.id,
+         ral.report_id,
+         ral.action_type,
+         ral.previous_status,
+         ral.new_status,
+         ral.note,
+         ral.created_at,
+         rpp.display_name AS reporter_name,
+         tgp.display_name AS reported_creator_name,
+         plp.display_name AS target_pod_leader_name,
+         adp.display_name AS acting_admin_name,
+         r.category AS report_category
+       FROM report_audit_logs ral
+       LEFT JOIN reports r ON r.id = ral.report_id
+       LEFT JOIN profiles rpp ON rpp.user_id = ral.reporter_user_id
+       LEFT JOIN profiles tgp ON tgp.user_id = ral.reported_user_id
+       LEFT JOIN profiles plp ON plp.user_id = ral.tagged_pod_leader_id
+       LEFT JOIN profiles adp ON adp.user_id = ral.admin_user_id
+       ORDER BY ral.created_at DESC
+       LIMIT 100`
     ),
     query(`SELECT key, value_json, description, updated_at FROM system_settings ORDER BY key ASC`),
     query(
@@ -6303,9 +8293,13 @@ foundersRouter.get("/founders/overview", async (_req, res) => {
        FROM admin_actions aa
        LEFT JOIN profiles p ON p.user_id = aa.admin_user_id
        ORDER BY aa.created_at DESC
-       LIMIT 50`
+       LIMIT 80`
     ),
-    getAutomationControllerState()
+    getAutomationControllerState(),
+    getSubscriptionPlansConfig(),
+    getMultiAccountDiscountConfig(),
+    getReferralConfig(),
+    getPodRotationConfig()
   ]);
   const users = usersRes.rows.map((u) => {
     const { phone_encrypted, alt_phone_encrypted, ...rest } = u;
@@ -6320,6 +8314,15 @@ foundersRouter.get("/founders/overview", async (_req, res) => {
     roles: rolesRes.rows,
     users,
     pods: podsRes.rows,
+    podRotation: {
+      config: podRotationConfig,
+      history: rotationsRes.rows
+    },
+    subscriptionPlans,
+    multiAccountDiscounts,
+    referralConfig,
+    broadcastQueue: broadcastQueueRes.rows,
+    reportAuditLogs: reportAuditLogsRes.rows,
     settings: settingsRes.rows,
     integration: getYouTubeIntegrationStatus(),
     automationController: autoCtrl,
@@ -6431,6 +8434,12 @@ foundersRouter.post("/founders/users/:userId/roles", async (req, res) => {
       );
     }
   }
+  const stillAdmin = roles.some((s) => s === "admin_moderator" || s === "community_admin");
+  if (!stillAdmin) {
+    await query(`UPDATE pods SET supervising_admin_id = NULL WHERE supervising_admin_id = $1`, [
+      targetUserId
+    ]);
+  }
   await recordFounderAction(
     founderId,
     "UPDATE_USER_ROLES",
@@ -6441,6 +8450,151 @@ foundersRouter.post("/founders/users/:userId/roles", async (req, res) => {
   );
   res.json({
     message: `Updated user roles: ${roles.join(", ")}.`
+  });
+});
+foundersRouter.post("/founders/users/:userId/subscribers", async (req, res) => {
+  const founderId = req.founderUser.id;
+  const targetUserId = String(req.params.userId);
+  const { subscribersCount, reason = "Manual subscriber count override by Founder" } = req.body || {};
+  const nextSubs = Math.max(0, Math.floor(Number(subscribersCount)));
+  if (!Number.isFinite(nextSubs)) {
+    res.status(400).json({ error: "Enter a valid non-negative subscriber count." });
+    return;
+  }
+  const prevRes = await query(
+    `SELECT subscribers_count FROM youtube_channels WHERE user_id = $1`,
+    [targetUserId]
+  );
+  if (prevRes.rows.length === 0) {
+    res.status(404).json({ error: "YouTube channel record not found for this creator." });
+    return;
+  }
+  const previousSubscribers = Number(prevRes.rows[0].subscribers_count || 0);
+  const newRank = computeRankFromSubscribers(nextSubs);
+  await query(
+    `UPDATE youtube_channels
+     SET subscribers_count = $2, last_synced_at = NOW()
+     WHERE user_id = $1`,
+    [targetUserId, nextSubs]
+  );
+  await query(
+    `UPDATE creator_profiles
+     SET current_rank = $2, updated_at = NOW()
+     WHERE user_id = $1`,
+    [targetUserId, newRank]
+  );
+  await query(
+    `UPDATE analytics
+     SET subscribers_gained_total = GREATEST(
+       0,
+       $2 - COALESCE((SELECT baseline_subscribers FROM creator_goals WHERE user_id = $1), 0)
+     ),
+     updated_at = NOW()
+     WHERE user_id = $1`,
+    [targetUserId, nextSubs]
+  );
+  await recordFounderAction(
+    founderId,
+    "SUBSCRIBER_OVERRIDE",
+    targetUserId,
+    "youtube_channels",
+    String(reason),
+    { previousSubscribers, newSubscribers: nextSubs, newRank }
+  );
+  res.json({
+    subscribersCount: nextSubs,
+    newRank,
+    message: `Subscriber count updated from ${previousSubscribers.toLocaleString()} to ${nextSubs.toLocaleString()} (${newRank}).`
+  });
+});
+foundersRouter.post("/founders/users/:userId/pod", async (req, res) => {
+  const founderId = req.founderUser.id;
+  const targetUserId = String(req.params.userId);
+  const { podId, makeLeader = false } = req.body || {};
+  if (!podId) {
+    res.status(400).json({ error: "Select a target Pod." });
+    return;
+  }
+  const podInfo = await query(
+    `SELECT pods.id, pods.name, LEAST(20, pods.capacity)::int AS capacity,
+            COUNT(pm.id) FILTER (WHERE pm.user_id <> $2)::int AS member_count
+     FROM pods
+     LEFT JOIN pod_members pm ON pm.pod_id = pods.id
+     WHERE pods.id = $1
+     GROUP BY pods.id`,
+    [String(podId), targetUserId]
+  );
+  if (podInfo.rows.length === 0) {
+    res.status(404).json({ error: "Target Pod not found." });
+    return;
+  }
+  const targetPod = podInfo.rows[0];
+  if (targetPod.member_count >= Math.min(MAX_POD_CAPACITY, targetPod.capacity)) {
+    res.status(400).json({
+      error: `${targetPod.name} is already at full capacity (20/20 members). Choose another Pod.`
+    });
+    return;
+  }
+  await query(
+    `INSERT INTO pod_members (pod_id, user_id, role_in_pod)
+     VALUES ($1, $2, $3)
+     ON CONFLICT (user_id) DO UPDATE SET
+       pod_id = EXCLUDED.pod_id,
+       role_in_pod = EXCLUDED.role_in_pod`,
+    [String(podId), targetUserId, makeLeader ? "POD_LEADER" : "MEMBER"]
+  );
+  if (makeLeader) {
+    await query(`UPDATE pods SET leader_user_id = $2, is_active = TRUE WHERE id = $1`, [
+      String(podId),
+      targetUserId
+    ]);
+    const plRole = await query(`SELECT id FROM roles WHERE slug = 'pod_leader'`);
+    if (plRole.rows[0]) {
+      await query(
+        `INSERT INTO user_roles (user_id, role_id, assigned_by) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING`,
+        [targetUserId, plRole.rows[0].id, founderId]
+      );
+    }
+  }
+  await recalculateLeaderboards();
+  await recordFounderAction(
+    founderId,
+    "MOVE_USER_POD",
+    targetUserId,
+    "pod_members",
+    `Moved creator to ${targetPod.name}`
+  );
+  res.json({ message: `Creator assigned to ${targetPod.name}.` });
+});
+foundersRouter.post("/founders/admins/:adminUserId/pods", async (req, res) => {
+  const founderId = req.founderUser.id;
+  const adminUserId = String(req.params.adminUserId);
+  const { podNumbers } = req.body || {};
+  if (!Array.isArray(podNumbers)) {
+    res.status(400).json({ error: "Provide an array of podNumbers for this Admin." });
+    return;
+  }
+  const cleanNums = podNumbers.map((n) => Number(n)).filter((n) => Number.isInteger(n) && n >= 1 && n <= 30);
+  await query(`UPDATE pods SET supervising_admin_id = NULL WHERE supervising_admin_id = $1`, [
+    adminUserId
+  ]);
+  if (cleanNums.length > 0) {
+    await query(
+      `UPDATE pods SET supervising_admin_id = $1 WHERE pod_number = ANY($2::int[])`,
+      [adminUserId, cleanNums]
+    );
+  }
+  await recordFounderAction(
+    founderId,
+    "ASSIGN_ADMIN_SUPERVISED_PODS",
+    adminUserId,
+    "pods",
+    `Assigned Pods [${cleanNums.join(", ")}] to Admin`,
+    { podNumbers: cleanNums }
+  );
+  res.json({
+    podNumbers: cleanNums,
+    message: `Assigned ${cleanNums.length} supervised Pod(s) to Admin.`
   });
 });
 foundersRouter.post("/founders/users/:userId/status", async (req, res) => {
@@ -6481,31 +8635,38 @@ foundersRouter.post("/founders/users/:userId/status", async (req, res) => {
      VALUES ($1, 'ACCOUNT_STATUS', $2, $3, 'dashboard')`,
     [targetUserId, `Account Status Updated: ${newStatus}`, String(reason)]
   );
-  await recordFounderAction(founderId, `SET_STATUS_${newStatus}`, targetUserId, "creator_profiles", String(reason), {
-    previousStatus,
-    newStatus
-  });
+  await recordFounderAction(
+    founderId,
+    `SET_STATUS_${newStatus}`,
+    targetUserId,
+    "creator_profiles",
+    String(reason),
+    { previousStatus, newStatus }
+  );
   res.json({ message: `Status updated from ${previousStatus} to ${newStatus}.` });
 });
 foundersRouter.put("/founders/pods/:podId", async (req, res) => {
   const founderId = req.founderUser.id;
   const podId = String(req.params.podId);
-  const { name, capacity, whatsappLink, isActive, leaderUserId } = req.body || {};
+  const { name, capacity, whatsappLink, isActive, leaderUserId, supervisingAdminId } = req.body || {};
+  const safeCapacity = capacity ? Math.max(2, Math.min(MAX_POD_CAPACITY, Number(capacity))) : null;
   await query(
     `UPDATE pods
      SET name = COALESCE($2, name),
          capacity = COALESCE($3, capacity),
          whatsapp_link = COALESCE($4, whatsapp_link),
          is_active = COALESCE($5, is_active),
-         leader_user_id = CASE WHEN $6::text IS NOT NULL THEN NULLIF($6::text, '')::uuid ELSE leader_user_id END
+         leader_user_id = CASE WHEN $6::text IS NOT NULL THEN NULLIF($6::text, '')::uuid ELSE leader_user_id END,
+         supervising_admin_id = CASE WHEN $7::text IS NOT NULL THEN NULLIF($7::text, '')::uuid ELSE supervising_admin_id END
      WHERE id = $1`,
     [
       podId,
       name ? String(name).trim() : null,
-      capacity ? Number(capacity) : null,
+      safeCapacity,
       whatsappLink !== void 0 ? String(whatsappLink).trim() : null,
       isActive !== void 0 ? Boolean(isActive) : null,
-      leaderUserId !== void 0 ? String(leaderUserId || "") : null
+      leaderUserId !== void 0 ? String(leaderUserId || "") : null,
+      supervisingAdminId !== void 0 ? String(supervisingAdminId || "") : null
     ]
   );
   if (leaderUserId) {
@@ -6524,7 +8685,231 @@ foundersRouter.put("/founders/pods/:podId", async (req, res) => {
     }
   }
   await recordFounderAction(founderId, "UPDATE_POD", leaderUserId || null, "pods", `Updated Pod ${podId}`);
-  res.json({ message: "Pod configuration saved." });
+  res.json({ message: "Pod configuration saved (max 20 capacity enforced)." });
+});
+foundersRouter.post("/founders/pods/rebalance", async (req, res) => {
+  const founderId = req.founderUser.id;
+  await rebalanceAllPodsAndAssignUnassigned();
+  await recordFounderAction(
+    founderId,
+    "REBALANCE_PODS",
+    null,
+    "pods",
+    "Rebalanced Pods and assigned any unassigned creators (<= 20 per Pod)"
+  );
+  res.json({
+    message: "Pod rebalancing complete: all active creators assigned across Pods (<= 20 cap enforced)."
+  });
+});
+foundersRouter.put("/founders/pods/rotation-config", async (req, res) => {
+  const founderId = req.founderUser.id;
+  const { autoRotationEnabled, enabled, intervalDays, nextRotationDueAt, nextRotationAt } = req.body || {};
+  const patch = {};
+  if (typeof autoRotationEnabled === "boolean") patch.autoRotationEnabled = autoRotationEnabled;
+  else if (typeof enabled === "boolean") patch.autoRotationEnabled = enabled;
+  if (intervalDays !== void 0) patch.intervalDays = Math.max(30, Math.min(365, Number(intervalDays) || 90));
+  const dueStr = nextRotationDueAt || nextRotationAt;
+  if (typeof dueStr === "string" && dueStr.trim()) {
+    patch.nextRotationDueAt = dueStr.trim();
+  }
+  const updated = await updatePodRotationConfig(patch, founderId);
+  await recordFounderAction(
+    founderId,
+    "UPDATE_POD_ROTATION_CONFIG",
+    null,
+    "pod_rotation_config",
+    `Updated 90-day Pod rotation config (autoRotationEnabled=${updated.autoRotationEnabled}, intervalDays=${updated.intervalDays})`,
+    patch
+  );
+  res.json({ config: updated, message: "Quarterly Pod rotation schedule updated." });
+});
+foundersRouter.post("/founders/pods/rotate", async (req, res) => {
+  const founderId = req.founderUser.id;
+  const outcome = await runQuarterlyPodRotation({
+    triggeredBy: "FOUNDER_EXECUTIVE",
+    actorUserId: founderId
+  });
+  await recordFounderAction(
+    founderId,
+    "TRIGGER_QUARTERLY_POD_ROTATION",
+    null,
+    "pod_rotations",
+    `Executed quarterly Pod rotation (${outcome.membersRotated} creators rotated across <= 20 capacity Pods)`
+  );
+  res.json({
+    outcome,
+    message: `Quarterly Pod rotation completed: ${outcome.membersRotated} creators rotated across active Pods (<= 20 cap enforced) and notified.`
+  });
+});
+foundersRouter.put("/founders/config/subscriptions", async (req, res) => {
+  const founderId = req.founderUser.id;
+  const { plans, multiAccountDiscounts } = req.body || {};
+  if (Array.isArray(plans) && plans.length > 0) {
+    await query(
+      `INSERT INTO system_settings (key, value_json, description, updated_by, updated_at)
+       VALUES ('subscription_plans_config', $1::jsonb, 'Founder-configurable 4 subscription plan tiers', $2, NOW())
+       ON CONFLICT (key) DO UPDATE SET value_json = EXCLUDED.value_json, updated_by = $2, updated_at = NOW()`,
+      [JSON.stringify({ plans }), founderId]
+    );
+  }
+  if (multiAccountDiscounts && typeof multiAccountDiscounts === "object") {
+    const rawTiers = Array.isArray(multiAccountDiscounts.tiers) ? multiAccountDiscounts.tiers : [
+      { accountNumber: 2, discountPct: Number(multiAccountDiscounts.secondAccountDiscountPct || 0) },
+      { accountNumber: 3, discountPct: Number(multiAccountDiscounts.thirdAccountDiscountPct || 0) },
+      { accountNumber: 4, discountPct: Number(multiAccountDiscounts.fourthPlusAccountDiscountPct || 0) }
+    ];
+    const cleanDiscounts = {
+      enabled: Boolean(multiAccountDiscounts.enabled),
+      tiers: rawTiers.map((t, idx) => ({
+        accountNumber: Math.max(2, Number(t.accountNumber) || idx + 2),
+        discountPct: Math.max(0, Math.min(100, Number(t.discountPct) || 0))
+      }))
+    };
+    await query(
+      `INSERT INTO system_settings (key, value_json, description, updated_by, updated_at)
+       VALUES ('multi_account_discount_config', $1::jsonb, 'Founder-configurable secondary account discount tiers', $2, NOW())
+       ON CONFLICT (key) DO UPDATE SET value_json = EXCLUDED.value_json, updated_by = $2, updated_at = NOW()`,
+      [JSON.stringify(cleanDiscounts), founderId]
+    );
+  }
+  await recordFounderAction(
+    founderId,
+    "UPDATE_SUBSCRIPTION_AND_DISCOUNT_CONFIG",
+    null,
+    "system_settings",
+    "Updated subscription plan tiers / multi-account discount configuration"
+  );
+  const [nextPlans, nextDiscounts] = await Promise.all([
+    getSubscriptionPlansConfig(),
+    getMultiAccountDiscountConfig()
+  ]);
+  res.json({
+    subscriptionPlans: nextPlans,
+    multiAccountDiscounts: nextDiscounts,
+    message: "Subscription plans & multi-account discount rules saved."
+  });
+});
+foundersRouter.put("/founders/config/referrals", async (req, res) => {
+  const founderId = req.founderUser.id;
+  const { enabled, valuePerReferral, futureCategoriesEnabled } = req.body || {};
+  const current = await getReferralConfig();
+  const updated = {
+    enabled: typeof enabled === "boolean" ? enabled : current.enabled,
+    valuePerReferral: valuePerReferral !== void 0 ? Math.max(0, Number(valuePerReferral) || 0) : current.valuePerReferral,
+    futureCategoriesEnabled: typeof futureCategoriesEnabled === "boolean" ? futureCategoriesEnabled : current.futureCategoriesEnabled
+  };
+  await query(
+    `INSERT INTO system_settings (key, value_json, description, updated_by, updated_at)
+     VALUES ('referral_config', $1::jsonb, 'Founder-configurable referral value qualification rules', $2, NOW())
+     ON CONFLICT (key) DO UPDATE SET value_json = EXCLUDED.value_json, updated_by = $2, updated_at = NOW()`,
+    [JSON.stringify(updated), founderId]
+  );
+  await recordFounderAction(
+    founderId,
+    "UPDATE_REFERRAL_CONFIG",
+    null,
+    "system_settings",
+    `Updated referral config (enabled=${updated.enabled}, valuePerReferral=${updated.valuePerReferral})`
+  );
+  res.json({ referralConfig: updated, message: "Referral value rules saved." });
+});
+foundersRouter.post("/founders/broadcasts/:id/decide", async (req, res) => {
+  const founderId = req.founderUser.id;
+  const messageId = String(req.params.id);
+  const { decision, reason = "" } = req.body || {};
+  if (!["APPROVED", "REJECTED"].includes(String(decision))) {
+    res.status(400).json({ error: "Decision must be APPROVED or REJECTED." });
+    return;
+  }
+  const msgRes = await query(`SELECT * FROM messages WHERE id = $1`, [messageId]);
+  if (msgRes.rows.length === 0) {
+    res.status(404).json({ error: "Broadcast submission not found." });
+    return;
+  }
+  const msg = msgRes.rows[0];
+  if (msg.approval_status !== "PENDING_APPROVAL") {
+    res.status(400).json({ error: `Broadcast has already been ${msg.approval_status.toLowerCase()}.` });
+    return;
+  }
+  const cleanReason = String(reason || "").trim();
+  if (decision === "REJECTED") {
+    await query(
+      `UPDATE messages
+       SET approval_status = 'REJECTED',
+           approved_by_founder_id = $2,
+           approved_at = NOW(),
+           rejection_reason = $3,
+           recipient_count = 0
+       WHERE id = $1`,
+      [messageId, founderId, cleanReason || "Rejected by Founder"]
+    );
+    await query(
+      `INSERT INTO notifications (user_id, notif_type, title, body, action_tab)
+       VALUES ($1, 'ADMIN_MESSAGE', $2, $3, 'admin')`,
+      [
+        msg.sender_user_id,
+        `Broadcast Rejected: "${msg.subject}"`,
+        cleanReason || "Your submitted broadcast was not approved by Founders."
+      ]
+    );
+    await recordFounderAction(
+      founderId,
+      "BROADCAST_REJECTED",
+      msg.sender_user_id,
+      "messages",
+      `Rejected broadcast "${msg.subject}" (${msg.recipient_scope})${cleanReason ? `: ${cleanReason}` : ""}`,
+      { messageId, recipientScope: msg.recipient_scope }
+    );
+    res.json({
+      approvalStatus: "REJECTED",
+      message: `Broadcast "${msg.subject}" rejected. Zero messages delivered.`
+    });
+    return;
+  }
+  const recipientIds = await resolveBroadcastRecipientIds(
+    msg.recipient_scope,
+    msg.recipient_user_id,
+    msg.recipient_pod_id
+  );
+  await query(
+    `UPDATE messages
+     SET approval_status = 'APPROVED',
+         approved_by_founder_id = $2,
+         approved_at = NOW(),
+         dispatched_at = NOW(),
+         recipient_count = $3
+     WHERE id = $1`,
+    [messageId, founderId, recipientIds.length]
+  );
+  for (const uid of recipientIds) {
+    await query(
+      `INSERT INTO notifications (user_id, notif_type, title, body, action_tab)
+       VALUES ($1, 'ADMIN_MESSAGE', $2, $3, 'notifications')`,
+      [uid, `[GEN V Broadcast] ${msg.subject}`, msg.body]
+    );
+  }
+  await query(
+    `INSERT INTO notifications (user_id, notif_type, title, body, action_tab)
+     VALUES ($1, 'ADMIN_MESSAGE', $2, $3, 'admin')`,
+    [
+      msg.sender_user_id,
+      `Broadcast Approved & Delivered: "${msg.subject}"`,
+      `Approved by Founder and delivered to ${recipientIds.length} recipient(s).`
+    ]
+  );
+  await recordFounderAction(
+    founderId,
+    "BROADCAST_APPROVED",
+    msg.sender_user_id,
+    "messages",
+    `Approved & delivered broadcast "${msg.subject}" (${msg.recipient_scope}, ${recipientIds.length} recipients)`,
+    { messageId, recipientScope: msg.recipient_scope, recipientCount: recipientIds.length }
+  );
+  res.json({
+    approvalStatus: "APPROVED",
+    recipientCount: recipientIds.length,
+    message: `Broadcast approved and delivered to ${recipientIds.length} recipient(s).`
+  });
 });
 foundersRouter.put("/founders/automation", async (req, res) => {
   const founderId = req.founderUser.id;
@@ -6573,10 +8958,10 @@ foundersRouter.post("/founders/interventions/run", async (req, res) => {
       "INTERVENTION_DAILY_DISTRIBUTION",
       null,
       "assignments",
-      `Distributed ${result.assignmentsCreated} assignments across ${result.membersProcessed} members`
+      `Distributed ${result.assignmentsCreated} check-ins across ${result.membersProcessed} members`
     );
     res.json({
-      message: `Distributed ${result.assignmentsCreated} new assignments across ${result.membersProcessed} eligible creators.`
+      message: `Distributed ${result.assignmentsCreated} daily discovery check-ins across ${result.membersProcessed} eligible creators.`
     });
     return;
   }
@@ -6602,9 +8987,9 @@ foundersRouter.post("/founders/interventions/run", async (req, res) => {
       "INTERVENTION_RECALCULATE_RANKINGS",
       null,
       "ranking",
-      "Recalculated community and pod consistency rankings"
+      "Recalculated community and pod Leaderboards"
     );
-    res.json({ message: "Community and Pod rankings recalculated." });
+    res.json({ message: "Community and Pod Leaderboards recalculated." });
     return;
   }
   res.status(400).json({ error: "Unknown intervention action." });
@@ -6614,7 +8999,16 @@ foundersRouter.put("/founders/settings", async (req, res) => {
   const { updates, runtimeYoutubeApiKey } = req.body || {};
   if (updates && typeof updates === "object") {
     for (const [key, val] of Object.entries(updates)) {
-      if (key === "automation_controller" || key === "organization_meta") continue;
+      if ([
+        "automation_controller",
+        "organization_meta",
+        "subscription_plans_config",
+        "multi_account_discount_config",
+        "referral_config",
+        "pod_rotation_config"
+      ].includes(key)) {
+        continue;
+      }
       const numVal = Number(val);
       if (Number.isFinite(numVal)) {
         await query(
@@ -6637,33 +9031,50 @@ foundersRouter.put("/founders/settings", async (req, res) => {
 });
 foundersRouter.post("/founders/broadcast", async (req, res) => {
   const founderId = req.founderUser.id;
-  const { recipientScope = "ALL_CREATORS", subject, body } = req.body || {};
-  if (!subject || !body) {
+  const { recipientScope = "ALL_CREATORS", recipientUserId = null, subject, body } = req.body || {};
+  const cleanTitle = String(subject || "").trim();
+  const cleanBody = String(body || "").trim();
+  if (!cleanTitle || !cleanBody) {
     res.status(400).json({ error: "Subject and message body are required." });
     return;
   }
-  let targetsSql = `SELECT user_id FROM creator_profiles WHERE member_status <> 'EVICTED'`;
-  if (recipientScope === "POD_LEADERS") {
-    targetsSql = `SELECT DISTINCT ur.user_id FROM user_roles ur JOIN roles r ON r.id = ur.role_id WHERE r.slug = 'pod_leader'`;
-  } else if (recipientScope === "ADMINS") {
-    targetsSql = `SELECT DISTINCT ur.user_id FROM user_roles ur JOIN roles r ON r.id = ur.role_id WHERE r.permission_tier IN ('admin_moderator', 'community_admin')`;
-  }
-  const recipients = await query(targetsSql);
-  for (const rec of recipients.rows) {
+  const recipientIds = await resolveBroadcastRecipientIds(
+    String(recipientScope),
+    recipientUserId ? String(recipientUserId) : null,
+    null
+  );
+  const ins = await query(
+    `INSERT INTO messages (
+       sender_user_id, recipient_scope, recipient_user_id, subject, body,
+       message_type, approval_status, approved_by_founder_id, approved_at,
+       dispatched_at, recipient_count
+     ) VALUES ($1, $2, $3, $4, $5, 'BROADCAST', 'APPROVED', $1, NOW(), NOW(), $6)
+     RETURNING id`,
+    [
+      founderId,
+      String(recipientScope),
+      recipientUserId || null,
+      cleanTitle,
+      cleanBody,
+      recipientIds.length
+    ]
+  );
+  for (const uid of recipientIds) {
     await query(
       `INSERT INTO notifications (user_id, notif_type, title, body, action_tab)
-       VALUES ($1, 'ADMIN_MESSAGE', $2, $3, 'dashboard')`,
-      [rec.user_id, `[Founders Notice] ${String(subject).trim()}`, String(body).trim()]
+       VALUES ($1, 'ADMIN_MESSAGE', $2, $3, 'notifications')`,
+      [uid, `[Founders Notice] ${cleanTitle}`, cleanBody]
     );
   }
   await recordFounderAction(
     founderId,
     "EXECUTIVE_BROADCAST",
-    null,
-    "notifications",
-    `${recipientScope}: ${String(subject).trim()} (${recipients.rows.length} recipients)`
+    recipientUserId || null,
+    "messages",
+    `${recipientScope}: "${cleanTitle}" (${recipientIds.length} recipients)`,
+    { messageId: ins.rows[0].id }
   );
-  res.json({ message: `Directive sent to ${recipients.rows.length} recipient(s).` });
+  res.json({ message: `Founders directive sent to ${recipientIds.length} recipient(s).` });
 });
 
 // server/app.ts

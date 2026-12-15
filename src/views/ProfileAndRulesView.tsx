@@ -1,31 +1,47 @@
 import React, { useEffect, useState } from 'react';
 import {
+  CheckCircle2,
   CreditCard,
   Download,
   Lock,
+  PlusCircle,
   Settings,
+  Sparkles,
   Trash2,
+  Users,
 } from 'lucide-react';
-import { apiFetch } from '../lib/api';
+import { PrimaryAccountBadge } from '../components/GoogleOAuthAndPassword';
+import { apiFetch, setStoredToken } from '../lib/api';
 import { SUPPORTED_TIMEZONES, validateClientPhone } from '../lib/timezones';
 
 interface ProfileProps {
   user: any;
   onUpdatedUser: (u: any) => void;
+  onStartAddAccount?: () => void;
+  onSwitchLinkedAccount?: (targetUserId: string) => void;
   onLoggedOut: () => void;
 }
 
 export function ProfileAndRulesView({
   user,
   onUpdatedUser,
+  onStartAddAccount,
+  onSwitchLinkedAccount,
   onLoggedOut,
 }: ProfileProps) {
   const [subTab, setSubTab] = useState<'profile' | 'billing' | 'privacy'>('profile');
   const [accountDetails, setAccountDetails] = useState<any>(null);
+  const [plansPayload, setPlansPayload] = useState<any>(null);
+  const [selectedPlanCode, setSelectedPlanCode] = useState<string>(
+    user?.subscription_plan || 'MONTHLY'
+  );
+  const [pendingRef, setPendingRef] = useState<string>('');
+  const [payBusy, setPayBusy] = useState(false);
+
   const [feedback, setFeedback] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
 
-  // Editable profile fields
+  // Editable profile fields (Open to Collab & Available to Mentor removed — Part 13.4)
   const [displayName, setDisplayName] = useState(user?.display_name || '');
   const [city, setCity] = useState(user?.city || '');
   const [country, setCountry] = useState(user?.country || 'Nigeria');
@@ -34,19 +50,32 @@ export function ProfileAndRulesView({
   const [altPhone, setAltPhone] = useState('');
   const [bio, setBio] = useState(user?.bio || '');
   const [postingFreq, setPostingFreq] = useState(user?.posting_frequency_monthly || 4);
-  const [openCollab, setOpenCollab] = useState(Boolean(user?.open_to_collab));
-  const [openMentor, setOpenMentor] = useState(Boolean(user?.open_to_mentor));
 
   async function loadAll() {
-    const acc = await apiFetch('/profile/account-details');
-    setAccountDetails(acc);
-    setWhatsappPhone(acc.whatsappPhone || acc.phone || '');
-    setAltPhone(acc.altPhone || '');
+    try {
+      const [acc, plans] = await Promise.all([
+        apiFetch('/profile/account-details'),
+        apiFetch('/subscriptions/plans'),
+      ]);
+      setAccountDetails(acc);
+      setPlansPayload(plans);
+      setWhatsappPhone(acc.whatsappPhone || acc.phone || '');
+      setAltPhone(acc.altPhone || '');
+      if (plans?.currentPlanCode) {
+        setSelectedPlanCode(plans.currentPlanCode);
+      }
+      const latestPending = (plans?.payments || []).find((p: any) => p.status === 'PENDING');
+      if (latestPending?.reference) {
+        setPendingRef(latestPending.reference);
+      }
+    } catch {
+      // ignore
+    }
   }
 
   useEffect(() => {
     loadAll();
-  }, []);
+  }, [user?.id]);
 
   async function handleSaveProfile(e: React.FormEvent) {
     e.preventDefault();
@@ -76,8 +105,6 @@ export function ProfileAndRulesView({
           altPhone,
           bio,
           postingFrequencyMonthly: postingFreq,
-          openToCollab: openCollab,
-          openToMentor: openMentor,
         }),
       });
       setFeedback(res.message);
@@ -88,19 +115,50 @@ export function ProfileAndRulesView({
     }
   }
 
-  async function handlePayMembership() {
+  async function handleInitializePlan() {
+    setPayBusy(true);
     setErr(null);
     setFeedback(null);
     try {
-      const res = await apiFetch('/profile/membership/pay', { method: 'POST' });
-      if (res.mode === 'PAYSTACK_REDIRECT' && res.authorizationUrl) {
+      const res = await apiFetch('/subscriptions/initialize', {
+        method: 'POST',
+        body: JSON.stringify({ planCode: selectedPlanCode }),
+      });
+      setPendingRef(res.reference);
+      if (res.authorizationUrl) {
         window.open(res.authorizationUrl, '_blank', 'noopener,noreferrer');
-      } else {
-        setFeedback(res.message);
-        await loadAll();
       }
+      setFeedback(
+        `Payment reference ${res.reference} created (Pending). Click "Verify & Activate Plan" once paid.`
+      );
+      await loadAll();
     } catch (e: any) {
       setErr(e.message);
+    } finally {
+      setPayBusy(false);
+    }
+  }
+
+  async function handleVerifyPlan() {
+    if (!pendingRef) return;
+    setPayBusy(true);
+    setErr(null);
+    setFeedback(null);
+    try {
+      const res = await apiFetch('/subscriptions/verify', {
+        method: 'POST',
+        body: JSON.stringify({ reference: pendingRef }),
+      });
+      if (res.token) setStoredToken(res.token);
+      if (res.user) onUpdatedUser(res.user);
+      setPendingRef('');
+      setFeedback(res.message);
+      await loadAll();
+    } catch (e: any) {
+      setErr(e.message);
+      await loadAll();
+    } finally {
+      setPayBusy(false);
     }
   }
 
@@ -132,14 +190,17 @@ export function ProfileAndRulesView({
     }
   }
 
-  const monthlyFeeNgn = Number(accountDetails?.monthlyFeeNgn || 1000);
+  const quotes: any[] = plansPayload?.quotes || [];
+  const activeQuote = quotes.find((q) => q.plan.code === selectedPlanCode) || quotes[0];
+  const paymentStatus = plansPayload?.currentPaymentStatus || 'Successful';
+  const linkedAccounts: any[] = Array.isArray(user?.linked_accounts) ? user.linked_accounts : [];
 
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap gap-2">
         {[
           { id: 'profile', label: 'Account Settings', icon: Settings },
-          { id: 'billing', label: `₦${monthlyFeeNgn.toLocaleString()} Membership`, icon: CreditCard },
+          { id: 'billing', label: 'Subscription Plans', icon: CreditCard },
           { id: 'privacy', label: 'Data & Privacy', icon: Lock },
         ].map((t) => (
           <button
@@ -168,175 +229,319 @@ export function ProfileAndRulesView({
       )}
 
       {subTab === 'profile' && (
-        <form
-          onSubmit={handleSaveProfile}
-          className="p-6 rounded-2xl border border-slate-800 bg-[#11131C] space-y-4 studio-surface"
-        >
-          <h2 className="text-lg font-semibold">Profile & Channel Preferences</h2>
-
-          <div className="grid sm:grid-cols-2 gap-4">
-            <div>
-              <label className="block text-xs font-medium text-slate-400 mb-1">Display Name *</label>
-              <input
-                type="text"
-                required
-                value={displayName}
-                onChange={(e) => setDisplayName(e.target.value)}
-                className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-medium text-slate-400 mb-1">Time Zone *</label>
-              <select
-                value={timezone}
-                onChange={(e) => setTimezone(e.target.value)}
-                className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs"
-              >
-                {SUPPORTED_TIMEZONES.map((tz) => (
-                  <option key={tz.value} value={tz.value}>
-                    {tz.label}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div>
-              <label className="block text-xs font-medium text-slate-400 mb-1">Country *</label>
-              <input
-                type="text"
-                required
-                value={country}
-                onChange={(e) => setCountry(e.target.value)}
-                className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-medium text-slate-400 mb-1">City *</label>
-              <input
-                type="text"
-                required
-                value={city}
-                onChange={(e) => setCity(e.target.value)}
-                className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-medium text-slate-400 mb-1">
-                WhatsApp Phone Number *
-              </label>
-              <input
-                type="tel"
-                required
-                value={whatsappPhone}
-                onChange={(e) => setWhatsappPhone(e.target.value)}
-                placeholder="+234 803 000 0000"
-                className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-medium text-slate-400 mb-1">
-                Alternative Phone Number <span className="text-slate-500 font-normal">(Optional)</span>
-              </label>
-              <input
-                type="tel"
-                value={altPhone}
-                onChange={(e) => setAltPhone(e.target.value)}
-                placeholder="+234 809 000 0000"
-                className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-medium text-slate-400 mb-1">
-                Monthly Upload Target (Min 4) *
-              </label>
-              <input
-                type="number"
-                min={4}
-                required
-                value={postingFreq}
-                onChange={(e) => setPostingFreq(Math.max(4, Number(e.target.value)))}
-                className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs"
-              />
-            </div>
-          </div>
-
-          <div>
-            <label className="block text-xs font-medium text-slate-400 mb-1">
-              Tell us about your Channel *
-            </label>
-            <textarea
-              rows={3}
-              required
-              value={bio}
-              onChange={(e) => setBio(e.target.value)}
-              placeholder="Describe what your YouTube channel covers, the topics you make videos about, and who your videos are for."
-              className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs leading-relaxed"
-            />
-          </div>
-
-          <div className="flex flex-wrap gap-5 text-xs">
-            <label className="flex items-center gap-2 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={openCollab}
-                onChange={(e) => setOpenCollab(e.target.checked)}
-                className="accent-rose-500"
-              />
-              <span>Open to collaborations</span>
-            </label>
-            <label className="flex items-center gap-2 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={openMentor}
-                onChange={(e) => setOpenMentor(e.target.checked)}
-                className="accent-emerald-500"
-              />
-              <span>Available to mentor newer creators</span>
-            </label>
-          </div>
-
-          <button
-            type="submit"
-            className="px-5 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white keep-white text-xs font-medium transition"
+        <div className="space-y-6">
+          <form
+            onSubmit={handleSaveProfile}
+            className="p-6 rounded-2xl border border-slate-800 bg-[#11131C] space-y-4 studio-surface"
           >
-            Save Changes
-          </button>
-        </form>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-lg font-semibold">Profile &amp; Channel Preferences</h2>
+              <PrimaryAccountBadge
+                isPrimaryAccount={user?.is_primary_account}
+                accountSequence={user?.account_sequence}
+              />
+            </div>
+
+            <div className="grid sm:grid-cols-2 gap-4">
+              <div>
+                <label className="block text-xs font-medium text-slate-400 mb-1">
+                  Display Name *
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={displayName}
+                  onChange={(e) => setDisplayName(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-400 mb-1">Time Zone *</label>
+                <select
+                  value={timezone}
+                  onChange={(e) => setTimezone(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs"
+                >
+                  {SUPPORTED_TIMEZONES.map((tz) => (
+                    <option key={tz.value} value={tz.value}>
+                      {tz.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-400 mb-1">Country *</label>
+                <input
+                  type="text"
+                  required
+                  value={country}
+                  onChange={(e) => setCountry(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-400 mb-1">City *</label>
+                <input
+                  type="text"
+                  required
+                  value={city}
+                  onChange={(e) => setCity(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-400 mb-1">
+                  WhatsApp Phone Number (Also Your Referral Phone) *
+                </label>
+                <input
+                  type="tel"
+                  required
+                  value={whatsappPhone}
+                  onChange={(e) => setWhatsappPhone(e.target.value)}
+                  placeholder="+234 803 000 0000"
+                  className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-400 mb-1">
+                  Alternative Phone Number{' '}
+                  <span className="text-slate-500 font-normal">(Optional)</span>
+                </label>
+                <input
+                  type="tel"
+                  value={altPhone}
+                  onChange={(e) => setAltPhone(e.target.value)}
+                  placeholder="+234 809 000 0000"
+                  className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-400 mb-1">
+                  Monthly Upload Target (Min 4) *
+                </label>
+                <input
+                  type="number"
+                  min={4}
+                  required
+                  value={postingFreq}
+                  onChange={(e) => setPostingFreq(Math.max(4, Number(e.target.value)))}
+                  className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-slate-400 mb-1">
+                Tell us about your Channel *
+              </label>
+              <textarea
+                rows={3}
+                required
+                value={bio}
+                onChange={(e) => setBio(e.target.value)}
+                placeholder="Describe what your YouTube channel covers…"
+                className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs leading-relaxed"
+              />
+            </div>
+
+            <button
+              type="submit"
+              className="px-5 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white keep-white text-xs font-semibold transition"
+            >
+              Save Changes
+            </button>
+          </form>
+
+          {/* Linked YouTube Accounts & Add Account (Part 4) */}
+          <div className="p-6 rounded-2xl border border-slate-800 bg-[#11131C] space-y-4 studio-surface">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <h3 className="text-base font-semibold inline-flex items-center gap-2">
+                  <Users className="w-4 h-4 text-sky-400" /> Linked YouTube Accounts
+                </h3>
+                <p className="text-xs text-slate-400 mt-0.5">
+                  Your first account is your Primary Account (full standard pricing). Add secondary YouTube channels under your Primary Account via Google OAuth.
+                </p>
+              </div>
+              {onStartAddAccount && (
+                <button
+                  type="button"
+                  onClick={onStartAddAccount}
+                  className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white keep-white text-xs font-semibold inline-flex items-center gap-1.5 shrink-0"
+                >
+                  <PlusCircle className="w-3.5 h-3.5" /> Add Account
+                </button>
+              )}
+            </div>
+
+            <div className="space-y-2">
+              {(linkedAccounts.length > 0 ? linkedAccounts : [user]).map((acc: any) => {
+                const isCurrent = acc.id === user.id;
+                return (
+                  <div
+                    key={acc.id}
+                    className={`p-3.5 rounded-xl border flex items-center justify-between gap-3 text-xs ${
+                      isCurrent
+                        ? 'border-emerald-500/35 bg-emerald-500/5'
+                        : 'border-slate-800 bg-slate-950/60'
+                    }`}
+                  >
+                    <div>
+                      <div className="flex items-center gap-2">
+                        <span className="font-semibold text-white">
+                          {acc.channel_name || acc.display_name}
+                        </span>
+                        <PrimaryAccountBadge
+                          isPrimaryAccount={acc.is_primary_account}
+                          accountSequence={acc.account_sequence}
+                        />
+                      </div>
+                      <div className="text-[11px] text-slate-400 mt-0.5">{acc.email}</div>
+                    </div>
+
+                    {isCurrent ? (
+                      <span className="px-2.5 py-1 rounded-lg bg-emerald-500/15 text-emerald-300 font-semibold inline-flex items-center gap-1">
+                        <CheckCircle2 className="w-3.5 h-3.5" /> Active
+                      </span>
+                    ) : (
+                      onSwitchLinkedAccount && (
+                        <button
+                          type="button"
+                          onClick={() => onSwitchLinkedAccount(acc.id)}
+                          className="px-3 py-1.5 rounded-lg border border-slate-700 hover:border-slate-500 text-sky-300 font-medium"
+                        >
+                          Switch to Account
+                        </button>
+                      )
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </div>
       )}
 
       {subTab === 'billing' && (
-        <div className="p-6 rounded-2xl border border-slate-800 bg-[#11131C] space-y-4 studio-surface">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div className="p-6 rounded-2xl border border-slate-800 bg-[#11131C] space-y-5 studio-surface">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div>
-              <h2 className="text-lg font-semibold">
-                GEN V Monthly Subscription (₦{monthlyFeeNgn.toLocaleString()} / Month)
-              </h2>
+              <h2 className="text-lg font-semibold">GEN V Subscription Plans</h2>
               <p className="text-xs text-slate-400 mt-0.5">
-                Current Membership Status:{' '}
-                <strong className="text-emerald-400">{user.membership_status}</strong>
+                Current Status:{' '}
+                <strong className="text-emerald-400">{paymentStatus}</strong>
+                {plansPayload?.subscriptionExpiresAt
+                  ? ` · Expires ${new Date(plansPayload.subscriptionExpiresAt).toLocaleDateString()}`
+                  : ''}
               </p>
             </div>
-            <button
-              onClick={handlePayMembership}
-              className="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white keep-white text-xs font-medium shrink-0 transition"
-            >
-              Renew ₦{monthlyFeeNgn.toLocaleString()} Monthly Pass
-            </button>
+            <PrimaryAccountBadge
+              isPrimaryAccount={user?.is_primary_account}
+              accountSequence={user?.account_sequence}
+            />
           </div>
 
+          {quotes.length > 0 && (
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+              {quotes.map((q: any) => {
+                const selected = q.plan.code === selectedPlanCode;
+                return (
+                  <button
+                    key={q.plan.code}
+                    type="button"
+                    onClick={() => setSelectedPlanCode(q.plan.code)}
+                    className={`p-3.5 rounded-xl border text-left transition flex flex-col justify-between ${
+                      selected
+                        ? 'border-rose-500 bg-rose-500/15 text-white'
+                        : 'border-slate-800 bg-slate-950/70 text-slate-300 hover:border-slate-700'
+                    }`}
+                  >
+                    <div>
+                      <div className="text-xs font-bold">{q.plan.toggleLabel}</div>
+                      <div className="text-lg font-black mt-1">
+                        ₦{Number(q.payableAmountNgn).toLocaleString()}
+                      </div>
+                    </div>
+                    {q.plan.savingsNgn > 0 ? (
+                      <div className="mt-2 inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-400">
+                        <Sparkles className="w-3 h-3" /> Save ₦{Number(q.plan.savingsNgn).toLocaleString()}
+                      </div>
+                    ) : (
+                      <div className="mt-2 text-[11px] text-slate-500">30 days</div>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
+          {activeQuote && (
+            <div className="p-4 rounded-xl bg-slate-950/80 border border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-4 text-xs">
+              <div className="space-y-1">
+                <div className="font-semibold text-white text-sm">
+                  {activeQuote.plan.label} ({activeQuote.plan.durationDays} days) — ₦
+                  {Number(activeQuote.payableAmountNgn).toLocaleString()}
+                </div>
+                <div className="text-slate-400">
+                  {activeQuote.planSavingsNgn > 0
+                    ? `Saves ₦${Number(activeQuote.planSavingsNgn).toLocaleString()} vs monthly rate`
+                    : 'Standard 30-day billing cycle'}
+                  {activeQuote.multiAccountDiscountPct > 0
+                    ? ` · Includes ${activeQuote.multiAccountDiscountPct}% multi-account discount`
+                    : ''}
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  disabled={payBusy}
+                  onClick={handleInitializePlan}
+                  className="px-3.5 py-2 rounded-xl border border-slate-700 hover:border-slate-500 text-white font-semibold"
+                >
+                  {payBusy ? 'Processing…' : 'Initialize Renewal'}
+                </button>
+                {pendingRef && (
+                  <button
+                    type="button"
+                    disabled={payBusy}
+                    onClick={handleVerifyPlan}
+                    className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white keep-white font-semibold"
+                  >
+                    Verify &amp; Activate Plan
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+
           <div className="space-y-2 pt-2">
-            {(accountDetails?.payments || []).map((pay: any) => (
+            <div className="text-xs font-semibold text-slate-300">Payment History</div>
+            {(plansPayload?.payments || accountDetails?.payments || []).map((pay: any) => (
               <div
                 key={pay.id}
                 className="p-3 rounded-xl bg-slate-950/70 border border-slate-800 flex items-center justify-between text-xs studio-surface-muted"
               >
                 <div>
                   <div className="font-medium text-slate-200">
-                    ₦{Number(pay.amount_ngn || monthlyFeeNgn).toLocaleString()} · {pay.provider}
+                    ₦{Number(pay.amount_ngn || 1000).toLocaleString()} ·{' '}
+                    {pay.plan_code || 'MONTHLY'} ({pay.provider})
                   </div>
-                  <div className="text-[11px] text-slate-500 font-mono">{pay.reference}</div>
+                  <div className="text-[11px] text-slate-500 font-mono">
+                    {pay.reference}
+                    {pay.billing_period_end ? ` · Until ${String(pay.billing_period_end).slice(0, 10)}` : ''}
+                  </div>
                 </div>
-                <span className="px-2 py-0.5 rounded bg-emerald-500/12 text-emerald-400 font-medium">
-                  {pay.status}
+                <span
+                  className={`px-2 py-0.5 rounded font-medium ${
+                    pay.status === 'SUCCESSFUL' || pay.status === 'PAID'
+                      ? 'bg-emerald-500/12 text-emerald-400'
+                      : pay.status === 'FAILED' || pay.status === 'EXPIRED'
+                      ? 'bg-rose-500/12 text-rose-400'
+                      : 'bg-amber-500/12 text-amber-400'
+                  }`}
+                >
+                  {pay.status === 'PAID' ? 'SUCCESSFUL' : pay.status}
                 </span>
               </div>
             ))}
@@ -347,7 +552,7 @@ export function ProfileAndRulesView({
       {subTab === 'privacy' && (
         <div className="p-6 rounded-2xl border border-slate-800 bg-[#11131C] space-y-5 studio-surface">
           <div>
-            <h2 className="text-lg font-semibold">Data Protection & Privacy</h2>
+            <h2 className="text-lg font-semibold">Data Protection &amp; Privacy</h2>
             <p className="text-xs text-slate-400 mt-1 leading-relaxed">
               Export a copy of your account records or permanently delete your account in accordance with the Nigeria Data Protection Act (NDPA).
             </p>

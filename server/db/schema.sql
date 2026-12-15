@@ -8,6 +8,8 @@ CREATE TABLE IF NOT EXISTS users (
   email TEXT NOT NULL UNIQUE,
   password_hash TEXT NOT NULL,
   google_id TEXT UNIQUE,
+  primary_account_id UUID REFERENCES users(id) ON DELETE SET NULL,
+  account_sequence INTEGER NOT NULL DEFAULT 1,
   email_verified BOOLEAN NOT NULL DEFAULT FALSE,
   verification_token TEXT,
   reset_token TEXT,
@@ -48,7 +50,9 @@ CREATE TABLE IF NOT EXISTS profiles (
   timezone TEXT NOT NULL DEFAULT 'Africa/Lagos',
   bio TEXT DEFAULT '',
   phone_encrypted TEXT,
+  phone_hash TEXT,
   alt_phone_encrypted TEXT,
+  referred_by_phone TEXT,
   date_of_birth DATE,
   adult_confirmed BOOLEAN NOT NULL DEFAULT FALSE,
   ndpa_consent BOOLEAN NOT NULL DEFAULT FALSE,
@@ -102,8 +106,11 @@ CREATE TABLE IF NOT EXISTS creator_profiles (
   current_streak INTEGER NOT NULL DEFAULT 0,
   longest_streak INTEGER NOT NULL DEFAULT 0,
   reciprocity_balance INTEGER NOT NULL DEFAULT 0,
+  referral_value_earned INTEGER NOT NULL DEFAULT 0,
   current_rank TEXT NOT NULL DEFAULT 'Seed' CHECK (current_rank IN ('Seed', 'Spark', 'Riser', 'Builder', 'Trailblazer', 'Icon')),
-  membership_status TEXT NOT NULL DEFAULT 'ACTIVE' CHECK (membership_status IN ('PENDING', 'ACTIVE', 'PAST_DUE', 'WAIVED')),
+  membership_status TEXT NOT NULL DEFAULT 'PENDING' CHECK (membership_status IN ('PENDING', 'ACTIVE', 'PAST_DUE', 'EXPIRED', 'WAIVED')),
+  subscription_plan TEXT NOT NULL DEFAULT 'MONTHLY',
+  subscription_expires_at TIMESTAMPTZ,
   membership_approved_at TIMESTAMPTZ DEFAULT NOW(),
   target_completion_date DATE DEFAULT (CURRENT_DATE + INTERVAL '360 days'),
   open_to_collab BOOLEAN NOT NULL DEFAULT TRUE,
@@ -153,8 +160,9 @@ CREATE TABLE IF NOT EXISTS youtube_channels (
   description TEXT DEFAULT '',
   category TEXT DEFAULT 'Entertainment',
   thumbnail_url TEXT,
-  verification_mode TEXT NOT NULL DEFAULT 'MANUAL_ADMIN' CHECK (verification_mode IN ('OAUTH_API', 'PUBLIC_API', 'MANUAL_ADMIN')),
+  verification_mode TEXT NOT NULL DEFAULT 'OAUTH_API' CHECK (verification_mode IN ('OAUTH_API', 'PUBLIC_API', 'MANUAL_ADMIN')),
   verification_status TEXT NOT NULL DEFAULT 'VERIFIED' CHECK (verification_status IN ('PENDING', 'VERIFIED', 'REJECTED')),
+  google_oauth_verified BOOLEAN NOT NULL DEFAULT FALSE,
   oauth_token_encrypted TEXT,
   subscribers_count INTEGER NOT NULL DEFAULT 0,
   watch_hours INTEGER NOT NULL DEFAULT 0,
@@ -170,8 +178,9 @@ CREATE TABLE IF NOT EXISTS pods (
   pod_number INTEGER NOT NULL UNIQUE,
   name TEXT NOT NULL,
   description TEXT NOT NULL DEFAULT '',
-  capacity INTEGER NOT NULL DEFAULT 40,
+  capacity INTEGER NOT NULL DEFAULT 20,
   leader_user_id UUID REFERENCES users(id) ON DELETE SET NULL,
+  supervising_admin_id UUID REFERENCES users(id) ON DELETE SET NULL,
   whatsapp_link TEXT DEFAULT '',
   focus_niches JSONB NOT NULL DEFAULT '[]'::jsonb,
   cohort_cycle TEXT NOT NULL DEFAULT 'Cohort 1 — 360-Day Cycle',
@@ -355,17 +364,24 @@ CREATE TABLE IF NOT EXISTS ranking (
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
--- 9. Membership Subscriptions (₦1,000/month)
+-- 9. Membership Subscriptions (4 Plans + Multi-Account Discount Support)
 CREATE TABLE IF NOT EXISTS subscription_payments (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  plan_code TEXT NOT NULL DEFAULT 'MONTHLY' CHECK (plan_code IN ('MONTHLY', 'QUARTERLY', 'SIX_MONTHS', 'ANNUAL')),
+  duration_days INTEGER NOT NULL DEFAULT 30,
+  base_amount_ngn INTEGER NOT NULL DEFAULT 1000,
+  savings_ngn INTEGER NOT NULL DEFAULT 0,
+  discount_pct NUMERIC(5,2) NOT NULL DEFAULT 0,
+  discount_amount_ngn INTEGER NOT NULL DEFAULT 0,
   amount_ngn INTEGER NOT NULL DEFAULT 1000,
   currency TEXT NOT NULL DEFAULT 'NGN',
-  provider TEXT NOT NULL DEFAULT 'PAYSTACK' CHECK (provider IN ('PAYSTACK', 'MANUAL_ADMIN', 'DEMO_GRANT')),
+  provider TEXT NOT NULL DEFAULT 'PAYSTACK' CHECK (provider IN ('PAYSTACK', 'MANUAL_ADMIN', 'DEMO_GRANT', 'VERIFIED_GATEWAY')),
   reference TEXT NOT NULL UNIQUE,
   billing_period_start DATE NOT NULL DEFAULT CURRENT_DATE,
   billing_period_end DATE NOT NULL DEFAULT (CURRENT_DATE + INTERVAL '30 days'),
-  status TEXT NOT NULL DEFAULT 'PAID' CHECK (status IN ('PAID', 'PENDING', 'FAILED')),
+  status TEXT NOT NULL DEFAULT 'PENDING' CHECK (status IN ('PENDING', 'SUCCESSFUL', 'PAID', 'FAILED', 'EXPIRED')),
+  verified_at TIMESTAMPTZ,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
@@ -514,18 +530,40 @@ CREATE TABLE IF NOT EXISTS reports (
   category TEXT NOT NULL CHECK (category IN ('SPAM', 'HARASSMENT', 'FAKE_ACTIVITY', 'INAPPROPRIATE_CONTENT', 'IP_VIOLATION', 'RULE_VIOLATION', 'SYSTEM_ABUSE', 'POD_AUDIT_FLAG', 'OTHER')),
   description TEXT NOT NULL,
   evidence_url TEXT DEFAULT '',
-  status TEXT NOT NULL DEFAULT 'OPEN' CHECK (status IN ('OPEN', 'UNDER_REVIEW', 'RESOLVED', 'DISMISSED')),
+  status TEXT NOT NULL DEFAULT 'OPEN' CHECK (status IN ('OPEN', 'UNDER_REVIEW', 'DEFERRED', 'ESCALATED_TO_POD_LEADER', 'RESOLVED', 'DISMISSED')),
   assigned_moderator_id UUID REFERENCES users(id) ON DELETE SET NULL,
+  tagged_pod_leader_id UUID REFERENCES users(id) ON DELETE SET NULL,
+  tagged_pod_id UUID REFERENCES pods(id) ON DELETE SET NULL,
+  tagged_at TIMESTAMPTZ,
+  tagged_by_admin_id UUID REFERENCES users(id) ON DELETE SET NULL,
+  contacted_pod_leader_at TIMESTAMPTZ,
+  deferred_at TIMESTAMPTZ,
+  pod_leader_response TEXT,
+  pod_leader_responded_at TIMESTAMPTZ,
   resolution_note TEXT,
   sla_due_at TIMESTAMPTZ NOT NULL DEFAULT (NOW() + INTERVAL '72 hours'),
   resolved_at TIMESTAMPTZ,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
+CREATE TABLE IF NOT EXISTS report_audit_logs (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  report_id UUID NOT NULL REFERENCES reports(id) ON DELETE CASCADE,
+  reporter_user_id UUID REFERENCES users(id) ON DELETE SET NULL,
+  reported_user_id UUID REFERENCES users(id) ON DELETE SET NULL,
+  admin_user_id UUID REFERENCES users(id) ON DELETE SET NULL,
+  tagged_pod_leader_id UUID REFERENCES users(id) ON DELETE SET NULL,
+  action_type TEXT NOT NULL,
+  previous_status TEXT,
+  new_status TEXT NOT NULL,
+  note TEXT DEFAULT '',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
 CREATE TABLE IF NOT EXISTS notifications (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-  notif_type TEXT NOT NULL CHECK (notif_type IN ('DAILY_ASSIGNMENTS', 'DEADLINE_APPROACHING', 'MILESTONE_REACHED', 'WEEKLY_COMMITMENT', 'ACCOUNT_STATUS', 'ADMIN_MESSAGE', 'POD_ALERT', 'EVENT_REMINDER')),
+  notif_type TEXT NOT NULL CHECK (notif_type IN ('DAILY_ASSIGNMENTS', 'DEADLINE_APPROACHING', 'MILESTONE_REACHED', 'WEEKLY_COMMITMENT', 'ACCOUNT_STATUS', 'ADMIN_MESSAGE', 'POD_ALERT', 'POD_ROTATION', 'REPORT_TAGGED', 'BROADCAST_APPROVAL', 'REFERRAL_REWARD', 'EVENT_REMINDER')),
   title TEXT NOT NULL,
   body TEXT NOT NULL,
   action_tab TEXT DEFAULT 'dashboard',
@@ -536,12 +574,82 @@ CREATE TABLE IF NOT EXISTS notifications (
 CREATE TABLE IF NOT EXISTS messages (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   sender_user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-  recipient_scope TEXT NOT NULL CHECK (recipient_scope IN ('INDIVIDUAL', 'POD', 'ALL_CREATORS', 'POD_LEADERS')),
+  recipient_scope TEXT NOT NULL CHECK (recipient_scope IN ('INDIVIDUAL', 'INDIVIDUAL_CREATOR', 'INDIVIDUAL_POD_LEADER', 'POD', 'ALL_CREATORS', 'POD_LEADERS', 'ALL_POD_LEADERS', 'ADMINS')),
   recipient_user_id UUID REFERENCES users(id) ON DELETE CASCADE,
   recipient_pod_id UUID REFERENCES pods(id) ON DELETE CASCADE,
   subject TEXT NOT NULL,
   body TEXT NOT NULL,
   message_type TEXT NOT NULL DEFAULT 'BROADCAST' CHECK (message_type IN ('QUERY', 'FLAG', 'BROADCAST', 'ENCOURAGEMENT')),
+  approval_status TEXT NOT NULL DEFAULT 'PENDING_APPROVAL' CHECK (approval_status IN ('PENDING_APPROVAL', 'APPROVED', 'REJECTED')),
+  approved_by_founder_id UUID REFERENCES users(id) ON DELETE SET NULL,
+  approved_at TIMESTAMPTZ,
+  rejection_reason TEXT,
+  dispatched_at TIMESTAMPTZ,
+  recipient_count INTEGER NOT NULL DEFAULT 0,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+-- 12. Video Logs, Weekly Video Reviews, Referrals & Quarterly Pod Rotations
+CREATE TABLE IF NOT EXISTS video_logs (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  video_title TEXT NOT NULL,
+  video_url TEXT DEFAULT '',
+  published_at DATE NOT NULL DEFAULT CURRENT_DATE,
+  notes TEXT DEFAULT '',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS weekly_video_reviews (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  week_start DATE NOT NULL,
+  review_slot INTEGER NOT NULL CHECK (review_slot IN (1, 2)),
+  scheduled_day_of_week INTEGER NOT NULL CHECK (scheduled_day_of_week IN (1, 4)),
+  reviewer_user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  target_user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  target_channel_id UUID REFERENCES youtube_channels(id) ON DELETE SET NULL,
+  target_video_id UUID REFERENCES video_logs(id) ON DELETE SET NULL,
+  watched_video_title TEXT DEFAULT '',
+  constructive_feedback TEXT DEFAULT '',
+  key_takeaway TEXT DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'PENDING' CHECK (status IN ('PENDING', 'COMPLETED')),
+  completed_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  UNIQUE (reviewer_user_id, week_start, review_slot),
+  CHECK (reviewer_user_id <> target_user_id)
+);
+
+CREATE TABLE IF NOT EXISTS referrals (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  referrer_user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  referred_user_id UUID NOT NULL UNIQUE REFERENCES users(id) ON DELETE CASCADE,
+  referrer_phone_entered TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'PENDING' CHECK (status IN ('PENDING', 'SUCCESSFUL', 'REJECTED')),
+  value_awarded INTEGER NOT NULL DEFAULT 0,
+  qualified_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  CHECK (referrer_user_id <> referred_user_id)
+);
+
+CREATE TABLE IF NOT EXISTS pod_rotations (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  rotation_cycle_number INTEGER NOT NULL DEFAULT 1,
+  executed_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  next_scheduled_at TIMESTAMPTZ NOT NULL DEFAULT (NOW() + INTERVAL '90 days'),
+  triggered_by TEXT NOT NULL DEFAULT 'AUTOMATION_SCHEDULE',
+  actor_user_id UUID REFERENCES users(id) ON DELETE SET NULL,
+  members_rotated_count INTEGER NOT NULL DEFAULT 0,
+  pods_used_count INTEGER NOT NULL DEFAULT 0,
+  summary_json JSONB NOT NULL DEFAULT '{}'::jsonb
+);
+
+CREATE TABLE IF NOT EXISTS pod_rotation_history (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  rotation_id UUID NOT NULL REFERENCES pod_rotations(id) ON DELETE CASCADE,
+  user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  previous_pod_id UUID REFERENCES pods(id) ON DELETE SET NULL,
+  new_pod_id UUID NOT NULL REFERENCES pods(id) ON DELETE CASCADE,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
@@ -594,3 +702,8 @@ CREATE INDEX IF NOT EXISTS idx_notifications_user_unread ON notifications(user_i
 CREATE INDEX IF NOT EXISTS idx_reports_status ON reports(status, sla_due_at);
 CREATE INDEX IF NOT EXISTS idx_ledger_user ON reciprocity_ledger(user_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_activity_logs_user ON activity_logs(user_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_video_logs_user ON video_logs(user_id, published_at DESC);
+CREATE INDEX IF NOT EXISTS idx_weekly_reviews_reviewer ON weekly_video_reviews(reviewer_user_id, week_start);
+CREATE INDEX IF NOT EXISTS idx_referrals_referrer ON referrals(referrer_user_id, status);
+CREATE INDEX IF NOT EXISTS idx_profiles_phone_hash ON profiles(phone_hash);
+CREATE INDEX IF NOT EXISTS idx_users_primary_account ON users(primary_account_id);

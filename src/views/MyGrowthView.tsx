@@ -1,12 +1,22 @@
 import React, { useEffect, useState } from 'react';
-import { Award, CheckCircle2, Flame, Lock, TrendingUp, Trophy } from 'lucide-react';
-import { DemoBadge, RankBadge } from '../components/BrandLogo';
+import {
+  Award,
+  CheckCircle2,
+  Copy,
+  Gift,
+  Lock,
+  Phone,
+  TrendingUp,
+  Trophy,
+} from 'lucide-react';
+import { RankBadge } from '../components/BrandLogo';
 import { apiFetch } from '../lib/api';
 
 export function MyGrowthView({ userId }: { userId: string }) {
   const [data, setData] = useState<any | null>(null);
   const [loading, setLoading] = useState(true);
   const [boardTab, setBoardTab] = useState<'pod' | 'community'>('pod');
+  const [copiedPhone, setCopiedPhone] = useState(false);
 
   useEffect(() => {
     setLoading(true);
@@ -27,6 +37,22 @@ export function MyGrowthView({ userId }: { userId: string }) {
   const snapshots: any[] = data.snapshots || [];
   const achievedSet = new Set((data.achievedMilestones || []).map((m: any) => m.threshold));
   const leaderboard = boardTab === 'pod' ? data.podLeaderboard : data.communityLeaderboard;
+  const referralSetup = data.referralSetup || {
+    ownReferralPhone: '',
+    valuePerReferral: 1,
+    totalSuccessfulReferrals: 0,
+    pendingReferralsCount: 0,
+    totalValueEarned: 0,
+    history: [],
+  };
+
+  // Never display "First Scheduled Upload" (Part 7.2)
+  const cleanAchievements = (data.achievements || []).filter(
+    (b: any) =>
+      b.badge_slug !== 'first_scheduled_upload' &&
+      b.badge_slug !== 'first_upload_on_time' &&
+      !String(b.badge_name || '').toLowerCase().includes('scheduled upload')
+  );
 
   const chartPoints =
     snapshots.length >= 2
@@ -53,6 +79,13 @@ export function MyGrowthView({ userId }: { userId: string }) {
     })
     .join(' ');
 
+  function handleCopyPhone() {
+    if (!referralSetup.ownReferralPhone) return;
+    navigator.clipboard?.writeText(referralSetup.ownReferralPhone);
+    setCopiedPhone(true);
+    setTimeout(() => setCopiedPhone(false), 2000);
+  }
+
   return (
     <div className="space-y-6">
       {/* Header */}
@@ -62,7 +95,7 @@ export function MyGrowthView({ userId }: { userId: string }) {
           <p className="text-xs sm:text-sm text-slate-400 mt-1">
             Started at <strong>{meta.baseline_subscribers || 0}</strong> subscribers · Current:{' '}
             <strong className="text-emerald-400">{(meta.subscribers_count || 0).toLocaleString()}</strong> · Goal:{' '}
-            <strong>1,000</strong>
+            <strong>{(meta.target_subscribers || 1000).toLocaleString()}</strong>
           </p>
         </div>
         <RankBadge rank={meta.current_rank || 'Seed'} size="md" />
@@ -109,7 +142,7 @@ export function MyGrowthView({ userId }: { userId: string }) {
               <TrendingUp className="w-4 h-4 text-rose-400" /> Subscriber Progress
             </h2>
             <span className="text-xs text-slate-400">
-              {meta.watch_hours || 0} watch hrs · {meta.videos_count || 0} videos
+              {meta.videos_count || 0} published videos
             </span>
           </div>
 
@@ -165,12 +198,12 @@ export function MyGrowthView({ userId }: { userId: string }) {
             <Award className="w-4 h-4 text-amber-400" /> Achievements
           </h2>
           <div className="space-y-2.5">
-            {(data.achievements || []).length === 0 ? (
+            {cleanAchievements.length === 0 ? (
               <div className="text-xs text-slate-500">
-                Complete daily actions and publish videos to unlock achievements.
+                Stay consistent with your daily check-ins, weekly reviews, and publishing schedule to unlock achievements.
               </div>
             ) : (
-              data.achievements.map((b: any) => (
+              cleanAchievements.map((b: any) => (
                 <div
                   key={b.badge_slug}
                   className="p-3 rounded-xl bg-slate-950/70 border border-slate-800 studio-surface-muted"
@@ -184,12 +217,12 @@ export function MyGrowthView({ userId }: { userId: string }) {
         </div>
       </div>
 
-      {/* Consistency Leaderboard & Reciprocity Ledger */}
+      {/* Leaderboard (Renamed from Consistency Ranking — Part 7.1) & Referral Setup (Part 7.3 & Part 8) */}
       <div className="grid lg:grid-cols-12 gap-5">
         <div className="lg:col-span-7 p-5 rounded-2xl border border-slate-800 bg-[#11131C] studio-surface">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
             <h2 className="text-sm font-semibold inline-flex items-center gap-1.5">
-              <Trophy className="w-4 h-4 text-emerald-400" /> Consistency Ranking
+              <Trophy className="w-4 h-4 text-emerald-400" /> Leaderboard
             </h2>
 
             <div className="inline-flex p-1 rounded-xl bg-slate-950 border border-slate-800 text-xs font-medium studio-surface-muted">
@@ -212,7 +245,7 @@ export function MyGrowthView({ userId }: { userId: string }) {
             </div>
           </div>
 
-          <div className="space-y-2 max-h-72 overflow-y-auto">
+          <div className="space-y-2 max-h-80 overflow-y-auto">
             {(leaderboard || []).map((row: any, idx: number) => {
               const pos = boardTab === 'pod' ? row.pod_rank_pos : row.community_rank_pos;
               const isMe = row.user_id === userId;
@@ -228,18 +261,17 @@ export function MyGrowthView({ userId }: { userId: string }) {
                   <div className="flex items-center gap-2.5 min-w-0">
                     <span className="w-6 text-center font-semibold text-slate-400">#{pos}</span>
                     <div className="truncate">
-                      <div className="font-medium text-slate-100 flex items-center gap-1.5">
-                        <span className="truncate">{row.display_name}</span>
-                        {row.is_demo && <DemoBadge />}
+                      <div className="font-medium text-slate-100 truncate">{row.display_name}</div>
+                      <div className="text-[11px] text-slate-400">
+                        {row.niche_name || 'Creator'}
+                        {row.pod_number
+                          ? ` · Pod ${String(row.pod_number).padStart(2, '0')}`
+                          : ''}
                       </div>
-                      <div className="text-[11px] text-slate-400">{row.niche_name || 'Creator'}</div>
                     </div>
                   </div>
 
                   <div className="flex items-center gap-3 shrink-0">
-                    <span className="inline-flex items-center gap-1 text-amber-400 font-medium">
-                      <Flame className="w-3.5 h-3.5" /> {row.current_streak}d
-                    </span>
                     <RankBadge rank={row.current_rank} />
                     <span className="font-semibold text-emerald-400">{row.consistency_score} pts</span>
                   </div>
@@ -249,31 +281,96 @@ export function MyGrowthView({ userId }: { userId: string }) {
           </div>
         </div>
 
-        <div className="lg:col-span-5 p-5 rounded-2xl border border-slate-800 bg-[#11131C] studio-surface">
-          <h2 className="text-sm font-semibold mb-3">Reciprocity Credit History</h2>
-          <div className="space-y-2 max-h-72 overflow-y-auto">
-            {(data.ledger || []).map((item: any) => (
-              <div
-                key={item.id}
-                className="p-2.5 rounded-xl bg-slate-950/60 border border-slate-800/80 flex items-center justify-between gap-2 text-xs studio-surface-muted"
-              >
-                <div className="min-w-0">
-                  <div className="font-medium text-slate-200 truncate">{item.description}</div>
-                  <div className="text-[10px] text-slate-500">
-                    {new Date(item.created_at).toLocaleDateString()} · Balance: {item.balance_after}
-                  </div>
-                </div>
-                <span
-                  className={`font-semibold px-2 py-0.5 rounded shrink-0 ${
-                    item.delta > 0
-                      ? 'bg-emerald-500/12 text-emerald-400'
-                      : 'bg-rose-500/12 text-rose-400'
-                  }`}
+        {/* Referral Setup Section (Part 7.3 & Part 8: 1 Successful Referral = 1 Value) */}
+        <div className="lg:col-span-5 p-5 rounded-2xl border border-slate-800 bg-[#11131C] space-y-4 studio-surface">
+          <div className="flex items-center justify-between">
+            <h2 className="text-sm font-semibold inline-flex items-center gap-1.5">
+              <Gift className="w-4 h-4 text-rose-400" /> Referral Setup
+            </h2>
+            <span className="px-2.5 py-0.5 rounded-full bg-emerald-500/12 border border-emerald-500/30 text-[10px] font-semibold text-emerald-300">
+              1 Referral = {referralSetup.valuePerReferral} Value
+            </span>
+          </div>
+
+          <div className="p-3.5 rounded-xl bg-slate-950/80 border border-slate-800 space-y-2">
+            <div className="text-[11px] text-slate-400 flex items-center gap-1.5">
+              <Phone className="w-3.5 h-3.5 text-rose-400" />
+              Your Registered Referral Phone Number
+            </div>
+            <div className="flex items-center justify-between gap-2">
+              <code className="text-xs sm:text-sm font-bold text-white">
+                {referralSetup.ownReferralPhone || 'Add WhatsApp phone in Account Settings'}
+              </code>
+              {referralSetup.ownReferralPhone && (
+                <button
+                  type="button"
+                  onClick={handleCopyPhone}
+                  className="px-2.5 py-1 rounded-lg border border-slate-700 hover:border-slate-500 text-[11px] font-medium text-slate-200 inline-flex items-center gap-1"
                 >
-                  {item.delta > 0 ? `+${item.delta}` : item.delta}
-                </span>
+                  <Copy className="w-3 h-3" /> {copiedPhone ? 'Copied!' : 'Copy'}
+                </button>
+              )}
+            </div>
+            <p className="text-[11px] text-slate-500 leading-relaxed">
+              New creators enter your registered phone number in &ldquo;Referrer&apos;s Phone Number&rdquo; during registration. Value is credited automatically once their payment and Google OAuth onboarding complete.
+            </p>
+          </div>
+
+          <div className="grid grid-cols-3 gap-2.5 text-center">
+            <div className="p-3 rounded-xl bg-slate-950/70 border border-slate-800">
+              <div className="text-lg font-bold text-emerald-400">
+                {referralSetup.totalSuccessfulReferrals}
               </div>
-            ))}
+              <div className="text-[10px] text-slate-400 mt-0.5">Successful</div>
+            </div>
+            <div className="p-3 rounded-xl bg-slate-950/70 border border-slate-800">
+              <div className="text-lg font-bold text-amber-400">
+                {referralSetup.pendingReferralsCount}
+              </div>
+              <div className="text-[10px] text-slate-400 mt-0.5">Pending</div>
+            </div>
+            <div className="p-3 rounded-xl bg-slate-950/70 border border-slate-800">
+              <div className="text-lg font-bold text-rose-400">
+                {referralSetup.totalValueEarned}
+              </div>
+              <div className="text-[10px] text-slate-400 mt-0.5">Value Earned</div>
+            </div>
+          </div>
+
+          <div>
+            <div className="text-xs font-semibold text-slate-300 mb-2">Referral Activity</div>
+            {(referralSetup.history || []).length === 0 ? (
+              <div className="p-3 rounded-xl bg-slate-950/60 border border-slate-800/80 text-xs text-slate-500 text-center">
+                No referrals recorded yet. Share your registered phone number with fellow creators!
+              </div>
+            ) : (
+              <div className="space-y-2 max-h-44 overflow-y-auto">
+                {referralSetup.history.map((r: any) => (
+                  <div
+                    key={r.id}
+                    className="p-2.5 rounded-xl bg-slate-950/60 border border-slate-800/80 flex items-center justify-between gap-2 text-xs"
+                  >
+                    <div className="min-w-0">
+                      <div className="font-medium text-slate-200 truncate">
+                        {r.referred_display_name}
+                      </div>
+                      <div className="text-[10px] text-slate-500">
+                        {new Date(r.created_at).toLocaleDateString()} · {r.status}
+                      </div>
+                    </div>
+                    <span
+                      className={`px-2 py-0.5 rounded font-semibold text-[11px] shrink-0 ${
+                        r.status === 'SUCCESSFUL'
+                          ? 'bg-emerald-500/15 text-emerald-400'
+                          : 'bg-amber-500/15 text-amber-400'
+                      }`}
+                    >
+                      {r.status === 'SUCCESSFUL' ? `+${r.value_awarded} Value` : 'Pending Setup'}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         </div>
       </div>

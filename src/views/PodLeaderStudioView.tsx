@@ -1,10 +1,12 @@
 import React, { useEffect, useState } from 'react';
 import {
+  AlertTriangle,
   ClipboardCheck,
   ExternalLink,
-  Flame,
+  FileText,
   MessageCircle,
   ShieldCheck,
+  X,
 } from 'lucide-react';
 import { RankBadge, StatusBadge } from '../components/BrandLogo';
 import { apiFetch } from '../lib/api';
@@ -17,6 +19,12 @@ export function PodLeaderStudioView() {
   const [auditTargetId, setAuditTargetId] = useState('');
   const [auditViolation, setAuditViolation] = useState('');
   const [feedback, setFeedback] = useState<string | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+
+  // Tagged Report detail modal (Part 10.1)
+  const [openedReport, setOpenedReport] = useState<any | null>(null);
+  const [reviewNote, setReviewNote] = useState('');
+  const [savingNote, setSavingNote] = useState(false);
 
   async function loadStudio() {
     setLoading(true);
@@ -35,30 +43,72 @@ export function PodLeaderStudioView() {
 
   async function handleSaveWhatsapp(e: React.FormEvent) {
     e.preventDefault();
-    const res = await apiFetch('/pod-leader/whatsapp', {
-      method: 'PUT',
-      body: JSON.stringify({ podId: data?.pod?.id, whatsappLink: whatsappInput }),
-    });
-    setFeedback(res.message);
-    await loadStudio();
+    setErr(null);
+    try {
+      const res = await apiFetch('/pod-leader/whatsapp', {
+        method: 'PUT',
+        body: JSON.stringify({ podId: data?.pod?.id, whatsappLink: whatsappInput }),
+      });
+      setFeedback(res.message);
+      await loadStudio();
+    } catch (e: any) {
+      setErr(e.message);
+    }
+  }
+
+  async function handleOpenTaggedReport(reportId: string) {
+    setErr(null);
+    try {
+      const res = await apiFetch(`/pod-leader/reports/${reportId}`);
+      setOpenedReport(res.report);
+      setReviewNote('');
+    } catch (e: any) {
+      setErr(e.message);
+    }
+  }
+
+  async function handleSubmitReportNote(e: React.FormEvent) {
+    e.preventDefault();
+    if (!openedReport || !reviewNote.trim()) return;
+    setSavingNote(true);
+    setErr(null);
+    try {
+      const res = await apiFetch(`/pod-leader/reports/${openedReport.id}/review-note`, {
+        method: 'POST',
+        body: JSON.stringify({ note: reviewNote.trim() }),
+      });
+      setFeedback(res.message);
+      setOpenedReport(null);
+      setReviewNote('');
+      await loadStudio();
+    } catch (e: any) {
+      setErr(e.message);
+    } finally {
+      setSavingNote(false);
+    }
   }
 
   async function handleQuarterlyAudit(e: React.FormEvent) {
     e.preventDefault();
-    const res = await apiFetch('/pod-leader/audit', {
-      method: 'POST',
-      body: JSON.stringify({
-        podId: data?.pod?.id,
-        auditNotes,
-        flaggedTargetUserId: auditTargetId || undefined,
-        violationDescription: auditViolation || undefined,
-      }),
-    });
-    setFeedback(res.message);
-    setAuditNotes('');
-    setAuditTargetId('');
-    setAuditViolation('');
-    await loadStudio();
+    setErr(null);
+    try {
+      const res = await apiFetch('/pod-leader/audit', {
+        method: 'POST',
+        body: JSON.stringify({
+          podId: data?.pod?.id,
+          auditNotes,
+          flaggedTargetUserId: auditTargetId || undefined,
+          violationDescription: auditViolation || undefined,
+        }),
+      });
+      setFeedback(res.message);
+      setAuditNotes('');
+      setAuditTargetId('');
+      setAuditViolation('');
+      await loadStudio();
+    } catch (e: any) {
+      setErr(e.message);
+    }
   }
 
   if (loading) {
@@ -67,6 +117,7 @@ export function PodLeaderStudioView() {
 
   const pod = data?.pod;
   const members: any[] = data?.members || [];
+  const taggedReports: any[] = data?.taggedReports || [];
 
   if (!pod) {
     return (
@@ -87,11 +138,13 @@ export function PodLeaderStudioView() {
       <div className="p-5 sm:p-6 rounded-2xl border border-cyan-500/35 bg-[#11131C] flex flex-col lg:flex-row lg:items-center justify-between gap-4 studio-surface">
         <div>
           <div className="text-xs font-medium text-cyan-400 inline-flex items-center gap-1.5 mb-1">
-            <ShieldCheck className="w-3.5 h-3.5" /> Pod Leader Studio · Pod #{String(pod.pod_number).padStart(2, '0')}
+            <ShieldCheck className="w-3.5 h-3.5" /> Pod Leader Studio · Pod{' '}
+            {String(pod.pod_number).padStart(2, '0')}
           </div>
           <h1 className="text-xl sm:text-2xl font-semibold tracking-tight">{pod.name}</h1>
           <p className="text-xs text-slate-400 mt-1">
-            {members.length} / {pod.capacity} creators · {activeCount} active · {pausedCount} paused
+            {members.length} / {Math.min(20, Number(pod.capacity || 20))} creators · {activeCount}{' '}
+            active · {pausedCount} paused · Auto-rotates every 90 days
           </p>
         </div>
 
@@ -117,14 +170,73 @@ export function PodLeaderStudioView() {
           {feedback}
         </div>
       )}
+      {err && (
+        <div className="p-3.5 rounded-xl bg-rose-500/12 border border-rose-500/30 text-xs text-rose-300">
+          {err}
+        </div>
+      )}
 
-      {/* Clean Pod Member Roster (Removed Balance column & Leader Action column; WhatsApp Outreach button shown for Paused accounts) */}
+      {/* Tagged Reports from Admins (Part 10.1 — Pod Leaders can open & review reports tagged to them) */}
+      <div className="p-5 rounded-2xl border border-amber-500/30 bg-[#11131C] space-y-3 studio-surface">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <AlertTriangle className="w-4 h-4 text-amber-400" />
+            <h2 className="text-sm font-semibold">
+              Reports Tagged to You by Admins ({taggedReports.length})
+            </h2>
+          </div>
+          <span className="text-[11px] text-slate-400">
+            Reporter identity remains strictly confidential
+          </span>
+        </div>
+
+        {taggedReports.length === 0 ? (
+          <div className="p-3.5 rounded-xl bg-slate-950/60 border border-slate-800/80 text-xs text-slate-400">
+            No reports are currently tagged to you. When an Admin clicks &ldquo;Tag Pod Leader&rdquo; on a report involving a creator in your Pod, it appears here and in your Notifications.
+          </div>
+        ) : (
+          <div className="space-y-2.5">
+            {taggedReports.map((r: any) => (
+              <div
+                key={r.id}
+                className="p-3.5 rounded-xl border border-slate-800 bg-slate-950/70 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+              >
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                    <span className="px-2 py-0.5 rounded bg-amber-500/15 text-amber-300 font-semibold">
+                      {r.category}
+                    </span>
+                    <span className="text-slate-400">Status: {r.status}</span>
+                    {r.tagged_by_admin_name && (
+                      <span className="text-slate-500">· Tagged by Admin {r.tagged_by_admin_name}</span>
+                    )}
+                  </div>
+                  <div className="text-sm font-semibold text-white mt-1">
+                    Reported Creator: {r.target_name} ({r.target_channel_name || 'Channel'})
+                  </div>
+                  <p className="text-xs text-slate-400 mt-0.5 line-clamp-2">{r.description}</p>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => handleOpenTaggedReport(r.id)}
+                  className="px-3.5 py-2 rounded-xl bg-amber-600 hover:bg-amber-500 text-white keep-white text-xs font-semibold inline-flex items-center gap-1.5 shrink-0"
+                >
+                  <FileText className="w-3.5 h-3.5" /> Open Report
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {/* Pod Member Roster (<= 20 Capacity; Pod Assignments Managed Automatically) */}
       <div className="p-5 rounded-2xl border border-slate-800 bg-[#11131C] studio-surface">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-4">
           <div>
             <h2 className="text-sm font-semibold">Pod Member Accountability</h2>
             <p className="text-xs text-slate-400 mt-0.5">
-              Account status and verification are managed automatically by GEN V. Reach out to paused members via WhatsApp.
+              Pod assignments and status enforcement are managed automatically by GEN V. Reach out to paused members via WhatsApp.
             </p>
           </div>
         </div>
@@ -134,7 +246,7 @@ export function PodLeaderStudioView() {
             <thead>
               <tr className="border-b border-slate-800 text-slate-400">
                 <th className="py-2.5 pr-3 font-medium">Member</th>
-                <th className="py-2.5 px-3 font-medium">Channel & Niche</th>
+                <th className="py-2.5 px-3 font-medium">Channel &amp; Niche</th>
                 <th className="py-2.5 px-3 font-medium">Status</th>
                 <th className="py-2.5 px-3 font-medium">Weekly Progress</th>
                 <th className="py-2.5 pl-3 text-right font-medium">Outreach</th>
@@ -147,8 +259,8 @@ export function PodLeaderStudioView() {
                     <div className="font-medium text-slate-100">{m.display_name}</div>
                     <div className="mt-1 flex items-center gap-2">
                       <RankBadge rank={m.current_rank} />
-                      <span className="text-[11px] text-amber-400 inline-flex items-center gap-0.5">
-                        <Flame className="w-3 h-3" /> {m.current_streak}d
+                      <span className="text-[11px] text-slate-400">
+                        {m.videos_count || 0} videos
                       </span>
                     </div>
                   </td>
@@ -174,7 +286,8 @@ export function PodLeaderStudioView() {
 
                   <td className="py-3 px-3">
                     <div className="font-medium text-slate-200">
-                      {m.weekly_actions_done} / {m.weekly_actions_target} actions ({Math.round(m.weekly_completion_pct)}%)
+                      {m.weekly_actions_done} / {m.weekly_actions_target} actions (
+                      {Math.round(m.weekly_completion_pct)}%)
                     </div>
                     <div className="text-[11px] text-slate-400">
                       {m.weekly_videos_published} video(s) this week
@@ -238,7 +351,7 @@ export function PodLeaderStudioView() {
         </div>
 
         <p className="text-xs text-slate-400 mb-4 leading-relaxed">
-          Every three months (90 days), review the channels in your Pod to confirm they follow GEN V content guidelines. If a channel needs review by Moderators, select it below.
+          Every three months (90 days), review the channels in your Pod to confirm they follow GEN V content guidelines. If a channel needs review by Admins, select it below.
         </p>
 
         <form onSubmit={handleQuarterlyAudit} className="grid sm:grid-cols-2 gap-3">
@@ -256,7 +369,7 @@ export function PodLeaderStudioView() {
             onChange={(e) => setAuditTargetId(e.target.value)}
             className="px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs"
           >
-            <option value="">Optional: Flag a channel for Moderator review…</option>
+            <option value="">Optional: Flag a channel for Admin review…</option>
             {members.map((m) => (
               <option key={m.user_id} value={m.user_id}>
                 {m.display_name} ({m.channel_name})
@@ -282,6 +395,92 @@ export function PodLeaderStudioView() {
           </div>
         </form>
       </div>
+
+      {/* Opened Tagged Report Modal */}
+      {openedReport && (
+        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="w-full max-w-lg rounded-2xl border border-slate-800 bg-[#11131C] p-6 space-y-4 studio-surface">
+            <div className="flex items-center justify-between">
+              <div>
+                <span className="text-[11px] font-semibold text-amber-400">
+                  Tagged Report · {openedReport.category}
+                </span>
+                <h3 className="text-base font-semibold text-white mt-0.5">
+                  {openedReport.target_name} ({openedReport.pod_name || 'Your Pod'})
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setOpenedReport(null)}
+                className="p-1.5 rounded-lg text-slate-400 hover:text-white"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-3.5 rounded-xl bg-slate-950/80 border border-slate-800 space-y-2 text-xs">
+              <div className="flex items-center justify-between text-slate-400">
+                <span>Report Status: <strong className="text-white">{openedReport.status}</strong></span>
+                <span>
+                  Tagged:{' '}
+                  {openedReport.tagged_at
+                    ? new Date(openedReport.tagged_at).toLocaleString()
+                    : 'Recently'}
+                </span>
+              </div>
+              <div className="text-slate-200 leading-relaxed">{openedReport.description}</div>
+              {openedReport.target_channel_url && (
+                <a
+                  href={openedReport.target_channel_url}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-1 text-rose-400 hover:underline"
+                >
+                  Open {openedReport.target_channel_name || 'Creator Channel'}{' '}
+                  <ExternalLink className="w-3 h-3" />
+                </a>
+              )}
+              {openedReport.resolution_note && (
+                <div className="pt-2 border-t border-slate-800 text-[11px] text-slate-400">
+                  Admin / Review Notes: {openedReport.resolution_note}
+                </div>
+              )}
+            </div>
+
+            <form onSubmit={handleSubmitReportNote} className="space-y-3">
+              <div>
+                <label className="block text-xs font-medium text-slate-300 mb-1">
+                  Add Pod Leader Follow-Up Note for Admins
+                </label>
+                <textarea
+                  rows={3}
+                  required
+                  value={reviewNote}
+                  onChange={(e) => setReviewNote(e.target.value)}
+                  placeholder="Share findings or guidance provided to this creator in your Pod…"
+                  className="w-full p-3 rounded-xl bg-slate-950 border border-slate-800 text-xs"
+                />
+              </div>
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setOpenedReport(null)}
+                  className="px-4 py-2 rounded-xl border border-slate-800 text-xs"
+                >
+                  Close
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingNote}
+                  className="px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-500 text-white keep-white text-xs font-semibold"
+                >
+                  {savingNote ? 'Saving…' : 'Send Note to Admins'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

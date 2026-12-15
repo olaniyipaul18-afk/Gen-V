@@ -4,11 +4,43 @@ import { requireAuth } from '../middleware/auth.js';
 
 export const communityRouter = Router();
 
-// Full Academy, Events (Conferences/Workshops/Masterclasses), Mentorship/Collabs, Challenges & Discussions Hub
+// Approved Broadcasts & Direct Messages Inbox (Part 11 — ONLY Founder-approved messages are visible)
+communityRouter.get('/messages', requireAuth, async (req, res) => {
+  const userId = req.user!.id;
+  const isPodLeader = req.user!.roles.includes('pod_leader');
+
+  const msgsRes = await query<any>(
+    `SELECT
+       m.id,
+       m.recipient_scope,
+       m.subject,
+       m.body,
+       m.message_type,
+       m.dispatched_at AS delivered_at,
+       m.created_at,
+       sp.display_name AS sender_name
+     FROM messages m
+     LEFT JOIN profiles sp ON sp.user_id = m.sender_user_id
+     WHERE m.approval_status = 'APPROVED'
+       AND (
+         m.recipient_scope = 'ALL_CREATORS'
+         OR (m.recipient_scope IN ('INDIVIDUAL', 'INDIVIDUAL_CREATOR', 'INDIVIDUAL_POD_LEADER') AND m.recipient_user_id = $1)
+         OR (m.recipient_scope IN ('ALL_POD_LEADERS', 'POD_LEADERS') AND $2::boolean = TRUE)
+         OR (m.recipient_scope = 'POD' AND m.recipient_pod_id IN (SELECT pod_id FROM pod_members WHERE user_id = $1))
+       )
+     ORDER BY COALESCE(m.dispatched_at, m.created_at) DESC
+     LIMIT 40`,
+    [userId, isPodLeader]
+  );
+
+  res.json({ messages: msgsRes.rows });
+});
+
+// Community Hub (Challenges & Discussions preserved; Academy & Events removed from primary side nav)
 communityRouter.get('/community/hub', requireAuth, async (req, res) => {
   const userId = req.user!.id;
 
-  const [programsRes, eventsRes, collabsRes, challengesRes, threadsRes, townHallsRes] = await Promise.all([
+  const [programsRes, eventsRes, challengesRes, threadsRes, townHallsRes] = await Promise.all([
     query<any>(
       `SELECT
          tp.*,
@@ -26,28 +58,6 @@ communityRouter.get('/community/hub', requireAuth, async (req, res) => {
        FROM events ev
        LEFT JOIN event_rsvps er ON er.event_id = ev.id AND er.user_id = $1
        ORDER BY ev.starts_at ASC`,
-      [userId]
-    ),
-    query<any>(
-      `SELECT
-         col.*,
-         p.display_name AS creator_name,
-         p.city AS creator_city,
-         cp.current_rank AS creator_rank,
-         n.name AS niche_name,
-         yc.channel_handle,
-         yc.subscribers_count,
-         (SELECT COUNT(*)::int FROM collaboration_responses cr WHERE cr.collaboration_id = col.id) AS responses_count,
-         EXISTS(
-           SELECT 1 FROM collaboration_responses cr2
-           WHERE cr2.collaboration_id = col.id AND cr2.responder_user_id = $1
-         ) AS has_responded
-       FROM collaborations col
-       JOIN profiles p ON p.user_id = col.creator_user_id
-       JOIN creator_profiles cp ON cp.user_id = col.creator_user_id
-       LEFT JOIN niches n ON n.id = col.niche_id
-       LEFT JOIN youtube_channels yc ON yc.user_id = col.creator_user_id
-       ORDER BY col.created_at DESC`,
       [userId]
     ),
     query<any>(
@@ -109,151 +119,11 @@ communityRouter.get('/community/hub', requireAuth, async (req, res) => {
   res.json({
     programs: programsRes.rows,
     events: eventsRes.rows,
-    collaborations: collabsRes.rows,
+    collaborations: [],
     challenges: challengesRes.rows,
     threads: threadsRes.rows,
     townHalls: townHallsRes.rows,
   });
-});
-
-// Toggle Training Module Completion inside Creator Academy
-communityRouter.post('/community/programs/:id/toggle-module', requireAuth, async (req, res) => {
-  const userId = req.user!.id;
-  const programId = req.params.id;
-  const { moduleIndex } = req.body || {};
-  const idx = Number(moduleIndex);
-
-  const progRes = await query<{ modules_json: string[] }>(
-    `SELECT modules_json FROM training_programs WHERE id = $1`,
-    [programId]
-  );
-  if (progRes.rows.length === 0) {
-    res.status(404).json({ error: 'Training program not found.' });
-    return;
-  }
-  const totalModules = Math.max(1, (progRes.rows[0].modules_json || []).length);
-
-  const enrollRes = await query<{ completed_modules: number[] }>(
-    `SELECT completed_modules FROM program_enrollments WHERE program_id = $1 AND user_id = $2`,
-    [programId, userId]
-  );
-
-  let currentMods: number[] = enrollRes.rows[0]?.completed_modules || [];
-  const wasNewEnrollment = enrollRes.rows.length === 0;
-
-  if (currentMods.includes(idx)) {
-    currentMods = currentMods.filter((m) => m !== idx);
-  } else {
-    currentMods = [...currentMods, idx];
-  }
-
-  const pct = Math.min(100, Math.round((currentMods.length / totalModules) * 100));
-
-  await query(
-    `INSERT INTO program_enrollments (program_id, user_id, completed_modules, progress_pct, completed_at)
-     VALUES ($1, $2, $3::jsonb, $4, CASE WHEN $4 = 100 THEN NOW() ELSE NULL END)
-     ON CONFLICT (program_id, user_id) DO UPDATE SET
-       completed_modules = EXCLUDED.completed_modules,
-       progress_pct = EXCLUDED.progress_pct,
-       completed_at = CASE WHEN EXCLUDED.progress_pct = 100 THEN NOW() ELSE NULL END`,
-    [programId, userId, JSON.stringify(currentMods), pct]
-  );
-
-  if (wasNewEnrollment) {
-    await query(`UPDATE training_programs SET enrolled_count = enrolled_count + 1 WHERE id = $1`, [programId]);
-  }
-
-  if (pct === 100) {
-    await query(
-      `INSERT INTO achievements (user_id, badge_slug, badge_name, badge_description)
-       VALUES ($1, 'academy_grad', 'Academy Masterclass Finisher', 'Completed 100% of a GEN V Creator Capacity Training Programme.')
-       ON CONFLICT DO NOTHING`,
-      [userId]
-    );
-  }
-
-  res.json({ completedModules: currentMods, progressPct: pct });
-});
-
-// RSVP to Physical/Virtual Conferences, Workshops & Masterclasses
-communityRouter.post('/community/events/:id/rsvp', requireAuth, async (req, res) => {
-  const userId = req.user!.id;
-  const eventId = req.params.id;
-  const { status = 'GOING' } = req.body || {};
-
-  const existing = await query(`SELECT id FROM event_rsvps WHERE event_id = $1 AND user_id = $2`, [
-    eventId,
-    userId,
-  ]);
-
-  await query(
-    `INSERT INTO event_rsvps (event_id, user_id, status)
-     VALUES ($1, $2, $3)
-     ON CONFLICT (event_id, user_id) DO UPDATE SET status = EXCLUDED.status`,
-    [eventId, userId, status === 'INTERESTED' ? 'INTERESTED' : 'GOING']
-  );
-
-  if (existing.rows.length === 0) {
-    await query(`UPDATE events SET rsvp_count = rsvp_count + 1 WHERE id = $1`, [eventId]);
-  }
-
-  res.json({ message: `RSVP saved (${status})!` });
-});
-
-// Create Collaboration or Mentorship Listing
-communityRouter.post('/community/collaborations', requireAuth, async (req, res) => {
-  const userId = req.user!.id;
-  const { collabType = 'COLLAB_REQUEST', title, nicheId, location, description, spotsAvailable = 2 } =
-    req.body || {};
-
-  if (!title || !description) {
-    res.status(400).json({ error: 'Title and description are required.' });
-    return;
-  }
-
-  await query(
-    `INSERT INTO collaborations (creator_user_id, collab_type, title, niche_id, location, description, spots_available)
-     VALUES ($1, $2, $3, $4, $5, $6, $7)`,
-    [
-      userId,
-      collabType,
-      String(title).trim(),
-      nicheId ? Number(nicheId) : null,
-      String(location || 'Remote / Pan-African').trim(),
-      String(description).trim(),
-      Math.max(1, Number(spotsAvailable) || 2),
-    ]
-  );
-
-  res.status(201).json({ message: 'Collaboration / Mentorship opportunity published to the community!' });
-});
-
-// Respond / Pitch to a Collaboration or Mentorship Listing
-communityRouter.post('/community/collaborations/:id/respond', requireAuth, async (req, res) => {
-  const userId = req.user!.id;
-  const collabId = req.params.id;
-  const { pitchMessage } = req.body || {};
-
-  if (!pitchMessage || String(pitchMessage).trim().length < 5) {
-    res.status(400).json({ error: 'Please write a short collaboration or mentorship note.' });
-    return;
-  }
-
-  await query(
-    `INSERT INTO collaboration_responses (collaboration_id, responder_user_id, pitch_message)
-     VALUES ($1, $2, $3)
-     ON CONFLICT (collaboration_id, responder_user_id) DO UPDATE SET pitch_message = EXCLUDED.pitch_message`,
-    [collabId, userId, String(pitchMessage).trim()]
-  );
-
-  await query(
-    `INSERT INTO achievements (user_id, badge_slug, badge_name, badge_description)
-     VALUES ($1, 'collab_pioneer', 'Collaborative Builder', 'Initiated a creator collaboration or mentorship connection inside GEN V.')
-     ON CONFLICT DO NOTHING`,
-    [userId]
-  );
-
-  res.json({ message: 'Your pitch has been sent to the creator!' });
 });
 
 // Submit Creative Challenge Entry & Vote

@@ -1,6 +1,5 @@
 import React, { useState } from 'react';
 import {
-  Flame,
   TrendingUp,
   CheckCircle2,
   AlertTriangle,
@@ -9,6 +8,10 @@ import {
   Users,
   CalendarClock,
   ExternalLink,
+  Pencil,
+  Trash2,
+  Plus,
+  CreditCard,
 } from 'lucide-react';
 import { RankBadge, StatusBadge } from '../components/BrandLogo';
 import { apiFetch } from '../lib/api';
@@ -22,7 +25,13 @@ interface CreatorDashboardProps {
 export function CreatorDashboard({ dashboard, onNavigate, onRefresh }: CreatorDashboardProps) {
   const [uploadTitle, setUploadTitle] = useState('');
   const [uploadUrl, setUploadUrl] = useState('');
+  const [uploadDate, setUploadDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [uploadBusy, setUploadBusy] = useState(false);
+
+  const [editingVideoId, setEditingVideoId] = useState<string | null>(null);
+  const [editTitle, setEditTitle] = useState('');
+  const [editUrl, setEditUrl] = useState('');
+  const [editDate, setEditDate] = useState('');
 
   const [leaveOpen, setLeaveOpen] = useState(false);
   const [leaveCategory, setLeaveCategory] = useState('PRODUCTION_BREAK');
@@ -38,16 +47,19 @@ export function CreatorDashboard({ dashboard, onNavigate, onRefresh }: CreatorDa
   const assignments = [...(dashboard?.assignments || [])].sort(
     (a, b) => Number(a.slot_number || 0) - Number(b.slot_number || 0)
   );
+  const videoLogs: any[] = dashboard?.videoLogs || [];
   const commitment = dashboard?.weeklyCommitment || {};
   const pod = dashboard?.pod;
   const analytics = dashboard?.analytics;
 
   if (!creator) return null;
 
-  const subs = creator.subscribers_count || 0;
-  const targetSubs = 1000;
-  const pctTo1000 = Math.min(100, Math.round((subs / targetSubs) * 100));
+  const subs = Number(creator.subscribers_count || 0);
+  const targetSubs = Number(creator.target_subscribers || 1000);
+  const pctToTarget = Math.min(100, Math.round((subs / Math.max(1, targetSubs)) * 100));
   const completedToday = assignments.filter((a: any) => a.status === 'VERIFIED').length;
+  const totalVideoCount = Number(creator.videos_count ?? 0);
+  const baselineVideos = Number(creator.baseline_videos_count ?? 0);
 
   async function handleLogUpload(e: React.FormEvent) {
     e.preventDefault();
@@ -56,13 +68,65 @@ export function CreatorDashboard({ dashboard, onNavigate, onRefresh }: CreatorDa
     setErr(null);
     setMsg(null);
     try {
-      const res = await apiFetch('/uploads/log', {
+      const res = await apiFetch('/videos', {
         method: 'POST',
-        body: JSON.stringify({ videoTitle: uploadTitle, videoUrl: uploadUrl }),
+        body: JSON.stringify({
+          videoTitle: uploadTitle.trim(),
+          videoUrl: uploadUrl.trim(),
+          publishedAt: uploadDate,
+        }),
       });
       setMsg(res.message);
       setUploadTitle('');
       setUploadUrl('');
+      await onRefresh();
+    } catch (e: any) {
+      setErr(e.message);
+    } finally {
+      setUploadBusy(false);
+    }
+  }
+
+  function startEditVideo(v: any) {
+    setEditingVideoId(v.id);
+    setEditTitle(v.video_title || '');
+    setEditUrl(v.video_url || '');
+    setEditDate(v.published_at || new Date().toISOString().slice(0, 10));
+  }
+
+  async function handleSaveVideoEdit(videoId: string) {
+    if (!editTitle.trim()) return;
+    setUploadBusy(true);
+    setErr(null);
+    setMsg(null);
+    try {
+      const res = await apiFetch(`/videos/${videoId}`, {
+        method: 'PUT',
+        body: JSON.stringify({
+          videoTitle: editTitle.trim(),
+          videoUrl: editUrl.trim(),
+          publishedAt: editDate,
+        }),
+      });
+      setMsg(res.message);
+      setEditingVideoId(null);
+      await onRefresh();
+    } catch (e: any) {
+      setErr(e.message);
+    } finally {
+      setUploadBusy(false);
+    }
+  }
+
+  async function handleDeleteVideo(videoId: string) {
+    setUploadBusy(true);
+    setErr(null);
+    setMsg(null);
+    try {
+      const res = await apiFetch(`/videos/${videoId}`, {
+        method: 'DELETE',
+      });
+      setMsg(res.message);
       await onRefresh();
     } catch (e: any) {
       setErr(e.message);
@@ -129,8 +193,8 @@ export function CreatorDashboard({ dashboard, onNavigate, onRefresh }: CreatorDa
               </div>
               <p className="text-xs opacity-90 mt-0.5 leading-relaxed">
                 {creator.member_status === 'WARNING'
-                  ? 'You missed a daily deadline. Complete today’s assignments to return to Active status.'
-                  : `Your inbound subscriber slots are paused (${creator.pause_reason || 'missed daily actions'}). Complete your pending assignments to restore Active status or submit an appeal.`}
+                  ? 'You missed a daily check-in window. Complete today’s Daily Actions to return to Active status.'
+                  : `Your account is currently paused (${creator.pause_reason || 'missed daily check-ins'}). Complete your pending Daily Actions or submit an appeal for Admin review.`}
               </p>
             </div>
           </div>
@@ -139,7 +203,7 @@ export function CreatorDashboard({ dashboard, onNavigate, onRefresh }: CreatorDa
               onClick={() => onNavigate('actions')}
               className="px-3.5 py-2 rounded-xl bg-rose-600 text-white keep-white text-xs font-medium"
             >
-              Open Assignments
+              Open Daily Actions
             </button>
             <button
               onClick={() => setAppealOpen(true)}
@@ -162,7 +226,7 @@ export function CreatorDashboard({ dashboard, onNavigate, onRefresh }: CreatorDa
         </div>
       )}
 
-      {/* Channel Header & 1,000 Subscriber Progress */}
+      {/* Channel Header & Subscriber Progress */}
       <div className="p-5 sm:p-6 rounded-2xl border border-slate-800 bg-[#11131C] studio-surface">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-5">
           <div>
@@ -172,6 +236,13 @@ export function CreatorDashboard({ dashboard, onNavigate, onRefresh }: CreatorDa
               {creator.niche_name && (
                 <span className="text-xs text-slate-400">· {creator.niche_name}</span>
               )}
+              <span className="px-2 py-0.5 rounded-full bg-slate-900 border border-slate-800 text-[10px] font-semibold text-slate-300 inline-flex items-center gap-1">
+                <CreditCard className="w-3 h-3 text-emerald-400" />
+                {creator.subscription_plan || 'MONTHLY'} · {creator.membership_status || 'ACTIVE'}
+                {creator.subscription_expires_at
+                  ? ` (Exp. ${new Date(creator.subscription_expires_at).toLocaleDateString()})`
+                  : ''}
+              </span>
             </div>
             <h1 className="text-xl sm:text-2xl font-semibold tracking-tight">
               {creator.display_name}
@@ -195,36 +266,40 @@ export function CreatorDashboard({ dashboard, onNavigate, onRefresh }: CreatorDa
             onClick={() => onNavigate('actions')}
             className="px-4 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white keep-white text-xs font-medium inline-flex items-center justify-center gap-1.5 transition shrink-0"
           >
-            Daily Assignments ({completedToday}/{Math.max(3, assignments.length)}) <ArrowRight className="w-4 h-4" />
+            Daily Actions ({completedToday}/{Math.max(3, assignments.length)}) <ArrowRight className="w-4 h-4" />
           </button>
         </div>
 
         {/* Clean Progress Bar */}
         <div className="p-4 rounded-xl bg-slate-950/70 border border-slate-800/80 studio-surface-muted">
           <div className="flex items-center justify-between text-xs mb-2">
-            <span className="text-slate-400">Progress to 1,000 Subscribers</span>
+            <span className="text-slate-400">
+              Progress to {targetSubs.toLocaleString()} Subscribers
+            </span>
             <span className="font-semibold text-slate-100">
-              {subs.toLocaleString()} / 1,000 ({pctTo1000}%)
+              {subs.toLocaleString()} / {targetSubs.toLocaleString()} ({pctToTarget}%)
             </span>
           </div>
           <div className="h-2.5 rounded-full bg-slate-900 overflow-hidden">
             <div
               className="h-full rounded-full bg-gradient-to-r from-rose-500 to-emerald-400 transition-all duration-500"
-              style={{ width: `${Math.max(2, pctTo1000)}%` }}
+              style={{ width: `${Math.max(2, pctToTarget)}%` }}
             />
           </div>
         </div>
       </div>
 
-      {/* Essential Metrics Strip */}
+      {/* Essential Metrics Strip (Daily Streak Removed per Part 13.1; Video Count Synced per Part 14) */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
         <div className="p-4 rounded-xl border border-slate-800 bg-[#11131C] studio-surface">
           <div className="flex items-center justify-between text-xs text-slate-400 mb-1">
-            <span>Daily Streak</span>
-            <Flame className="w-4 h-4 text-amber-400" />
+            <span>Video Count</span>
+            <Video className="w-4 h-4 text-sky-400" />
           </div>
-          <div className="text-xl font-semibold">{creator.current_streak} days</div>
-          <div className="text-[11px] text-slate-500 mt-0.5">Best: {creator.longest_streak} days</div>
+          <div className="text-xl font-semibold">{totalVideoCount.toLocaleString()}</div>
+          <div className="text-[11px] text-slate-500 mt-0.5">
+            Baseline {baselineVideos} + {videoLogs.length} logged
+          </div>
         </div>
 
         <div className="p-4 rounded-xl border border-slate-800 bg-[#11131C] studio-surface">
@@ -242,8 +317,8 @@ export function CreatorDashboard({ dashboard, onNavigate, onRefresh }: CreatorDa
 
         <div className="p-4 rounded-xl border border-slate-800 bg-[#11131C] studio-surface">
           <div className="flex items-center justify-between text-xs text-slate-400 mb-1">
-            <span>Videos (30d)</span>
-            <Video className="w-4 h-4 text-sky-400" />
+            <span>Uploads (30d)</span>
+            <Video className="w-4 h-4 text-amber-400" />
           </div>
           <div className="text-xl font-semibold">
             {analytics?.videos_published_30d || 0} / {creator.posting_frequency_monthly || 4}
@@ -253,93 +328,208 @@ export function CreatorDashboard({ dashboard, onNavigate, onRefresh }: CreatorDa
 
         <div className="p-4 rounded-xl border border-slate-800 bg-[#11131C] studio-surface">
           <div className="flex items-center justify-between text-xs text-slate-400 mb-1">
-            <span>Reciprocity Credits</span>
+            <span>Leaderboard</span>
             <TrendingUp className="w-4 h-4 text-rose-400" />
           </div>
           <div className="text-xl font-semibold">
-            {creator.reciprocity_balance >= 0
-              ? `+${creator.reciprocity_balance}`
-              : creator.reciprocity_balance}
+            #{creator.community_rank_pos || '—'}
           </div>
           <div className="text-[11px] text-slate-500 mt-0.5">
-            Rank #{creator.community_rank_pos || '—'} overall
+            Referral Value: {Number(creator.referral_value_earned || 0)}
           </div>
         </div>
       </div>
 
       {/* Main Two-Column Content */}
       <div className="grid lg:grid-cols-12 gap-5">
-        {/* Today's Assignments Summary */}
-        <div className="lg:col-span-7 p-5 rounded-2xl border border-slate-800 bg-[#11131C] studio-surface">
-          <div className="flex items-center justify-between mb-4">
-            <h2 className="text-sm font-semibold">Today’s Assigned Channels</h2>
-            <button
-              onClick={() => onNavigate('actions')}
-              className="text-xs font-medium text-rose-400 hover:text-rose-300 inline-flex items-center gap-1"
-            >
-              Manage all <ArrowRight className="w-3.5 h-3.5" />
-            </button>
+        {/* Left Column: Today's Discovery Check-Ins & Synchronized Video Log */}
+        <div className="lg:col-span-7 space-y-5">
+          <div className="p-5 rounded-2xl border border-slate-800 bg-[#11131C] studio-surface">
+            <div className="flex items-center justify-between mb-4">
+              <h2 className="text-sm font-semibold">Today’s Creator Discovery &amp; Watch</h2>
+              <button
+                onClick={() => onNavigate('actions')}
+                className="text-xs font-medium text-rose-400 hover:text-rose-300 inline-flex items-center gap-1"
+              >
+                Open Daily Actions <ArrowRight className="w-3.5 h-3.5" />
+              </button>
+            </div>
+
+            <div className="space-y-2.5">
+              {assignments.map((a: any, idx: number) => (
+                <div
+                  key={a.id}
+                  className="p-3.5 rounded-xl border border-slate-800/80 bg-slate-950/60 flex items-center justify-between gap-3 studio-surface-muted"
+                >
+                  <div className="min-w-0">
+                    <div className="text-[11px] text-slate-400">
+                      Channel Discovery {idx + 1} · {a.target_niche || 'General'}
+                    </div>
+                    <div className="text-sm font-medium text-slate-100 truncate mt-0.5">
+                      {a.target_channel_name || a.target_display_name}
+                    </div>
+                  </div>
+                  {a.status === 'VERIFIED' ? (
+                    <span className="px-2.5 py-1 rounded-lg bg-emerald-500/12 text-emerald-400 text-xs font-medium shrink-0">
+                      Completed
+                    </span>
+                  ) : (
+                    <button
+                      onClick={() => onNavigate('actions')}
+                      className="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-white keep-white text-xs font-medium shrink-0"
+                    >
+                      Explore Channel
+                    </button>
+                  )}
+                </div>
+              ))}
+            </div>
           </div>
 
-          <div className="space-y-2.5">
-            {assignments.map((a: any, idx: number) => (
-              <div
-                key={a.id}
-                className="p-3.5 rounded-xl border border-slate-800/80 bg-slate-950/60 flex items-center justify-between gap-3 studio-surface-muted"
-              >
-                <div className="min-w-0">
-                  <div className="text-[11px] text-slate-400">
-                    Assignment {idx + 1} · {a.target_niche || 'General'}
-                  </div>
-                  <div className="text-sm font-medium text-slate-100 truncate mt-0.5">
-                    {a.target_channel_name || a.target_display_name}
-                  </div>
-                </div>
-                {a.status === 'VERIFIED' ? (
-                  <span className="px-2.5 py-1 rounded-lg bg-emerald-500/12 text-emerald-400 text-xs font-medium shrink-0">
-                    Verified
-                  </span>
-                ) : (
-                  <button
-                    onClick={() => onNavigate('actions')}
-                    className="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-white keep-white text-xs font-medium shrink-0"
-                  >
-                    Subscribe
-                  </button>
-                )}
+          {/* Synchronized Video Log List (Add / Edit / Delete -> Updates Video Count Immediately) */}
+          <div className="p-5 rounded-2xl border border-slate-800 bg-[#11131C] studio-surface">
+            <div className="flex items-center justify-between mb-3">
+              <div>
+                <h2 className="text-sm font-semibold">Published Video Log</h2>
+                <p className="text-xs text-slate-400">
+                  Single source of truth synced directly to your Dashboard Video Count ({totalVideoCount}).
+                </p>
               </div>
-            ))}
+              <span className="text-xs font-semibold text-sky-400">
+                {videoLogs.length} logged
+              </span>
+            </div>
+
+            {videoLogs.length === 0 ? (
+              <div className="p-4 rounded-xl bg-slate-950/60 border border-slate-800/80 text-xs text-slate-400 text-center">
+                No post-onboarding videos logged yet. Add a published video on the right to update your Video Count.
+              </div>
+            ) : (
+              <div className="space-y-2.5 max-h-80 overflow-y-auto pr-1">
+                {videoLogs.map((v: any) => (
+                  <div
+                    key={v.id}
+                    className="p-3.5 rounded-xl border border-slate-800/80 bg-slate-950/60 studio-surface-muted"
+                  >
+                    {editingVideoId === v.id ? (
+                      <div className="space-y-2">
+                        <input
+                          type="text"
+                          value={editTitle}
+                          onChange={(e) => setEditTitle(e.target.value)}
+                          className="w-full px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs"
+                        />
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                          <input
+                            type="url"
+                            value={editUrl}
+                            onChange={(e) => setEditUrl(e.target.value)}
+                            placeholder="https://youtube.com/watch?v=..."
+                            className="px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs"
+                          />
+                          <input
+                            type="date"
+                            value={editDate}
+                            onChange={(e) => setEditDate(e.target.value)}
+                            className="px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs"
+                          />
+                        </div>
+                        <div className="flex justify-end gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setEditingVideoId(null)}
+                            className="px-2.5 py-1 rounded-lg border border-slate-700 text-xs text-slate-300"
+                          >
+                            Cancel
+                          </button>
+                          <button
+                            type="button"
+                            disabled={uploadBusy}
+                            onClick={() => handleSaveVideoEdit(v.id)}
+                            className="px-3 py-1 rounded-lg bg-emerald-600 text-white keep-white text-xs font-medium"
+                          >
+                            Save
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="flex items-center justify-between gap-3">
+                        <div className="min-w-0">
+                          <div className="text-xs font-semibold text-slate-100 truncate">
+                            {v.video_title}
+                          </div>
+                          <div className="text-[11px] text-slate-400 flex items-center gap-2 mt-0.5">
+                            <span>Published: {v.published_at}</span>
+                            {v.video_url && (
+                              <a
+                                href={v.video_url}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="text-rose-400 hover:underline inline-flex items-center gap-0.5"
+                              >
+                                Watch <ExternalLink className="w-3 h-3" />
+                              </a>
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => startEditVideo(v)}
+                            title="Edit video log"
+                            className="p-1.5 rounded-lg border border-slate-800 hover:border-slate-700 text-slate-400 hover:text-white"
+                          >
+                            <Pencil className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            disabled={uploadBusy}
+                            onClick={() => handleDeleteVideo(v.id)}
+                            title="Remove video from log"
+                            className="p-1.5 rounded-lg border border-slate-800 hover:border-rose-500/40 text-slate-400 hover:text-rose-400"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         </div>
 
-        {/* Right Column: Pod & Publishing */}
+        {/* Right Column: Assigned Pod (<= 20) & Add Video to Video Log */}
         <div className="lg:col-span-5 space-y-5">
-          {pod && (
-            <div className="p-5 rounded-2xl border border-slate-800 bg-[#11131C] studio-surface">
-              <div className="flex items-center justify-between mb-2">
-                <span className="text-xs text-slate-400 inline-flex items-center gap-1.5">
-                  <Users className="w-3.5 h-3.5 text-cyan-400" /> Pod #{String(pod.pod_number).padStart(2, '0')}
-                </span>
-                <span className="text-xs text-slate-400">
-                  {pod.member_count}/{pod.capacity} members
-                </span>
-              </div>
-              <h3 className="text-sm font-semibold">{pod.name}</h3>
-              <p className="text-xs text-slate-400 mt-1">Pod Leader: {pod.leader_name || 'Assigned'}</p>
-              <button
-                onClick={() => onNavigate('pod')}
-                className="mt-3 w-full py-2 rounded-xl border border-slate-800 hover:border-slate-700 text-xs font-medium transition"
-              >
-                Open My Pod
-              </button>
-            </div>
-          )}
-
-          {/* Log Published Video */}
           <div className="p-5 rounded-2xl border border-slate-800 bg-[#11131C] studio-surface">
-            <h3 className="text-sm font-semibold mb-1">Log New Video Upload</h3>
+            <div className="flex items-center justify-between mb-2">
+              <span className="text-xs text-slate-400 inline-flex items-center gap-1.5">
+                <Users className="w-3.5 h-3.5 text-cyan-400" />
+                Pod: {pod ? `Pod ${String(pod.pod_number).padStart(2, '0')}` : 'Pod 01'}
+              </span>
+              <span className="text-xs text-slate-400">
+                {pod?.member_count || 1}/{Math.min(20, Number(pod?.capacity || 20))} members
+              </span>
+            </div>
+            <h3 className="text-sm font-semibold">{pod?.name || 'Pod 01'}</h3>
+            <p className="text-xs text-slate-400 mt-1">
+              Pod Leader: {pod?.leader_name || 'Assigned Pod Leader'} · Auto-rotates every 90 days
+            </p>
+            <button
+              onClick={() => onNavigate('pod')}
+              className="mt-3 w-full py-2 rounded-xl border border-slate-800 hover:border-slate-700 text-xs font-medium transition"
+            >
+              Open My Pod
+            </button>
+          </div>
+
+          {/* Add Published Video to Video Log */}
+          <div className="p-5 rounded-2xl border border-slate-800 bg-[#11131C] studio-surface">
+            <h3 className="text-sm font-semibold mb-1">Add to Video Log</h3>
             <p className="text-xs text-slate-400 mb-3">
-              Record published videos toward your monthly 4-video target.
+              Logging a new YouTube upload immediately updates your channel Video Count.
             </p>
             <form onSubmit={handleLogUpload} className="space-y-2.5">
               <input
@@ -347,7 +537,7 @@ export function CreatorDashboard({ dashboard, onNavigate, onRefresh }: CreatorDa
                 required
                 value={uploadTitle}
                 onChange={(e) => setUploadTitle(e.target.value)}
-                placeholder="Published video title"
+                placeholder="Published video title *"
                 className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs"
               />
               <input
@@ -357,12 +547,19 @@ export function CreatorDashboard({ dashboard, onNavigate, onRefresh }: CreatorDa
                 placeholder="https://youtube.com/watch?v=... (optional)"
                 className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs"
               />
+              <input
+                type="date"
+                value={uploadDate}
+                onChange={(e) => setUploadDate(e.target.value)}
+                className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs"
+              />
               <button
                 type="submit"
                 disabled={uploadBusy}
-                className="w-full py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-white keep-white text-xs font-medium transition"
+                className="w-full py-2.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white keep-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition"
               >
-                {uploadBusy ? 'Saving…' : 'Record Upload'}
+                <Plus className="w-3.5 h-3.5" />
+                {uploadBusy ? 'Syncing Video Count…' : 'Add Video & Sync Count'}
               </button>
             </form>
 
@@ -429,7 +626,7 @@ export function CreatorDashboard({ dashboard, onNavigate, onRefresh }: CreatorDa
           <div className="w-full max-w-md rounded-2xl border border-slate-800 bg-[#11131C] p-6 studio-surface">
             <h3 className="text-base font-semibold mb-1">Submit Status Appeal</h3>
             <p className="text-xs text-slate-400 mb-4">
-              Appeals are reviewed within 72 hours.
+              Appeals are reviewed by GEN V Admins within 72 hours.
             </p>
             <form onSubmit={handleSubmitAppeal} className="space-y-3">
               <textarea

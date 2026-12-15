@@ -100,20 +100,27 @@ CREATE POLICY verification_select_policy ON verification_records
     )
   );
 
--- 5. Reports: reporter can see own submitted status; target NEVER sees reporter identity (§15); admins/moderators see all
+-- 5. Reports: reporter can see own submitted status; tagged Pod Leader can see tagged reports; target NEVER sees reporter identity; admins/founders see all
 DROP POLICY IF EXISTS reports_select_policy ON reports;
 CREATE POLICY reports_select_policy ON reports
-  FOR SELECT USING (reporter_user_id = app_uid() OR app_is_admin());
+  FOR SELECT USING (
+    reporter_user_id = app_uid()
+    OR tagged_pod_leader_id = app_uid()
+    OR app_is_admin()
+  );
 
 DROP POLICY IF EXISTS reports_insert_policy ON reports;
 CREATE POLICY reports_insert_policy ON reports
   FOR INSERT WITH CHECK (reporter_user_id = app_uid() OR app_is_admin());
 
--- 6. Admin Actions: strictly visible/writable only to admins
+-- 6. Admin Actions: Admins/Founders can INSERT audit rows; ONLY Founders can SELECT/UPDATE/DELETE Admin Actions logs
 DROP POLICY IF EXISTS admin_actions_policy ON admin_actions;
-CREATE POLICY admin_actions_policy ON admin_actions
-  FOR ALL USING (app_is_admin())
-  WITH CHECK (app_is_admin());
+DROP POLICY IF EXISTS admin_actions_insert_policy ON admin_actions;
+DROP POLICY IF EXISTS admin_actions_founder_read_policy ON admin_actions;
+CREATE POLICY admin_actions_insert_policy ON admin_actions
+  FOR INSERT WITH CHECK (app_is_admin());
+CREATE POLICY admin_actions_founder_read_policy ON admin_actions
+  FOR SELECT USING (app_role() = 'founder');
 
 -- 7. Notifications: strictly scoped to recipient or admin
 DROP POLICY IF EXISTS notifications_policy ON notifications;

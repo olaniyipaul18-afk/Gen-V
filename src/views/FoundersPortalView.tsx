@@ -2,26 +2,26 @@ import React, { useEffect, useState } from 'react';
 import {
   Activity,
   ArrowLeft,
-  Cpu,
+  CheckCircle2,
+  CreditCard,
   Crown,
-  KeyRound,
   Layers,
   Lock,
   LogOut,
   Mail,
+  Megaphone,
   PauseCircle,
   PlayCircle,
-  Plus,
   RefreshCw,
+  RotateCw,
   Search,
-  Settings,
+  ShieldAlert,
   ShieldCheck,
-  Trash2,
-  UserCheck,
   Users,
-  X,
+  XCircle,
 } from 'lucide-react';
 import { BrandLogo, RankBadge, StatusBadge } from '../components/BrandLogo';
+import { PasswordInput, PrimaryAccountBadge } from '../components/GoogleOAuthAndPassword';
 import {
   foundersApiFetch,
   getStoredFoundersToken,
@@ -37,52 +37,81 @@ export function FoundersPortalView({ onExitPortal }: FoundersPortalProps) {
   const [founder, setFounder] = useState<any | null>(null);
   const [checkingAuth, setCheckingAuth] = useState(true);
 
-  // Isolated Login state
+  // Isolated Login state (Show/Hide Password toggle via PasswordInput; NO credentials exposed!)
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [authBusy, setAuthBusy] = useState(false);
   const [authErr, setAuthErr] = useState<string | null>(null);
 
-  // Dashboard state
+  // Executive tabs
   const [tab, setTab] = useState<
-    'overview' | 'users' | 'roles' | 'pods' | 'automation' | 'logs'
+    'overview' | 'broadcasts' | 'users' | 'admins_pods' | 'pricing' | 'logs'
   >('overview');
   const [data, setData] = useState<any>(null);
   const [loadingData, setLoadingData] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  // User search & role editor modal
+  // User search & Founder-exclusive Subscriber Override / Pod Move
   const [userSearch, setUserSearch] = useState('');
   const [roleFilter, setRoleFilter] = useState('ALL');
-  const [editingUser, setEditingUser] = useState<any | null>(null);
-  const [editingUserRoles, setEditingUserRoles] = useState<string[]>([]);
+  const [subscriberInputs, setSubscriberInputs] = useState<Record<string, string>>({});
 
-  // Create custom administrative role form
-  const [newRoleName, setNewRoleName] = useState('');
-  const [newRoleTier, setNewRoleTier] = useState('admin_moderator');
-  const [newRoleDesc, setNewRoleDesc] = useState('');
-  const [newRoleAssignUser, setNewRoleAssignUser] = useState('');
+  // Broadcast review notes
+  const [broadcastReasons, setBroadcastReasons] = useState<Record<string, string>>({});
 
-  // Settings & Broadcast
-  const [editableSettings, setEditableSettings] = useState<Record<string, number>>({});
+  // Direct Executive Broadcast
   const [bScope, setBScope] = useState('ALL_CREATORS');
   const [bSubject, setBSubject] = useState('');
   const [bBody, setBBody] = useState('');
-  const [logSearch, setLogSearch] = useState('');
+
+  // Editable Pricing, Multi-Account Discounts, Referral & Rotation configs
+  const [plansEdit, setPlansEdit] = useState<any[]>([]);
+  const [discountEnabled, setDiscountEnabled] = useState(false);
+  const [discountAcct2, setDiscountAcct2] = useState(0);
+  const [discountAcct3, setDiscountAcct3] = useState(0);
+  const [discountAcct4, setDiscountAcct4] = useState(0);
+  const [referralEnabled, setReferralEnabled] = useState(true);
+  const [valuePerReferral, setValuePerReferral] = useState(1);
+  const [autoRotationEnabled, setAutoRotationEnabled] = useState(true);
+  const [rotationIntervalDays, setRotationIntervalDays] = useState(90);
+
+  // Admin 6-Pod assignment text inputs (comma-separated pod numbers)
+  const [adminPodInputs, setAdminPodInputs] = useState<Record<string, string>>({});
 
   async function loadOverview() {
     setLoadingData(true);
+    setErrorMsg(null);
     try {
       const res = await foundersApiFetch('/founders/overview');
       setData(res);
-      const sMap: Record<string, number> = {};
-      for (const s of res.settings || []) {
-        if (s.value_json?.value !== undefined) {
-          sMap[s.key] = Number(s.value_json.value);
+
+      const subMap: Record<string, string> = {};
+      const admMap: Record<string, string> = {};
+      for (const u of res.users || []) {
+        subMap[u.user_id] = String(u.subscribers_count ?? 0);
+        if (Array.isArray(u.supervised_pod_numbers)) {
+          admMap[u.user_id] = u.supervised_pod_numbers.join(', ');
         }
       }
-      setEditableSettings(sMap);
+      setSubscriberInputs(subMap);
+      setAdminPodInputs(admMap);
+
+      setPlansEdit(res.subscriptionPlans || []);
+      const disc = res.multiAccountDiscounts || { enabled: false, tiers: [] };
+      setDiscountEnabled(Boolean(disc.enabled));
+      const t2 = (disc.tiers || []).find((t: any) => Number(t.accountNumber) === 2);
+      const t3 = (disc.tiers || []).find((t: any) => Number(t.accountNumber) === 3);
+      const t4 = (disc.tiers || []).find((t: any) => Number(t.accountNumber) >= 4);
+      setDiscountAcct2(Number(t2?.discountPct || 0));
+      setDiscountAcct3(Number(t3?.discountPct || 0));
+      setDiscountAcct4(Number(t4?.discountPct || 0));
+
+      setReferralEnabled(res.referralConfig?.enabled !== false);
+      setValuePerReferral(Number(res.referralConfig?.valuePerReferral ?? 1));
+
+      setAutoRotationEnabled(res.podRotation?.config?.autoRotationEnabled !== false);
+      setRotationIntervalDays(Number(res.podRotation?.config?.intervalDays ?? 90));
     } catch (e: any) {
       setErrorMsg(e.message);
     } finally {
@@ -139,22 +168,15 @@ export function FoundersPortalView({ onExitPortal }: FoundersPortalProps) {
     setData(null);
   }
 
-  async function handleQuickRoleToggle(user: any, targetRole: string) {
+  async function handleDecideBroadcast(messageId: string, decision: 'APPROVED' | 'REJECTED') {
     setFeedback(null);
     setErrorMsg(null);
-    const current: string[] = Array.isArray(user.roles) ? user.roles : ['creator'];
-    const hasRole = current.includes(targetRole);
-    let next = hasRole ? current.filter((r) => r !== targetRole) : [...current, targetRole];
-    if (next.length === 0) next = ['creator'];
-
     try {
-      const res = await foundersApiFetch(`/founders/users/${user.user_id}/roles`, {
+      const res = await foundersApiFetch(`/founders/broadcasts/${messageId}/decide`, {
         method: 'POST',
         body: JSON.stringify({
-          roles: next,
-          reason: hasRole
-            ? `Founder removed ${targetRole} from ${user.display_name}`
-            : `Founder appointed ${user.display_name} to ${targetRole}`,
+          decision,
+          reason: broadcastReasons[messageId] || '',
         }),
       });
       setFeedback(res.message);
@@ -164,21 +186,57 @@ export function FoundersPortalView({ onExitPortal }: FoundersPortalProps) {
     }
   }
 
-  async function handleSaveUserRolesModal(e: React.FormEvent) {
-    e.preventDefault();
-    if (!editingUser) return;
+  async function handleSaveSubscriberOverride(userId: string) {
     setFeedback(null);
     setErrorMsg(null);
     try {
-      const res = await foundersApiFetch(`/founders/users/${editingUser.user_id}/roles`, {
+      const count = Number(subscriberInputs[userId] ?? 0);
+      const res = await foundersApiFetch(`/founders/users/${userId}/subscribers`, {
         method: 'POST',
         body: JSON.stringify({
-          roles: editingUserRoles.length > 0 ? editingUserRoles : ['creator'],
-          reason: `Updated role assignments via Founders Control Center`,
+          subscribersCount: count,
+          reason: 'Manual subscriber override via Founders Portal',
         }),
       });
       setFeedback(res.message);
-      setEditingUser(null);
+      await loadOverview();
+    } catch (e: any) {
+      setErrorMsg(e.message);
+    }
+  }
+
+  async function handleMoveUserPod(userId: string, podId: string) {
+    if (!podId) return;
+    setFeedback(null);
+    setErrorMsg(null);
+    try {
+      const res = await foundersApiFetch(`/founders/users/${userId}/pod`, {
+        method: 'POST',
+        body: JSON.stringify({ podId }),
+      });
+      setFeedback(res.message);
+      await loadOverview();
+    } catch (e: any) {
+      setErrorMsg(e.message);
+    }
+  }
+
+  async function handleToggleUserRole(u: any, slug: string) {
+    setFeedback(null);
+    setErrorMsg(null);
+    const current: string[] = Array.isArray(u.roles) ? u.roles : ['creator'];
+    const has = current.includes(slug);
+    let next = has ? current.filter((r) => r !== slug) : [...current, slug];
+    if (next.length === 0) next = ['creator'];
+    try {
+      const res = await foundersApiFetch(`/founders/users/${u.user_id}/roles`, {
+        method: 'POST',
+        body: JSON.stringify({
+          roles: next,
+          reason: has ? `Removed ${slug} role` : `Appointed ${slug} role`,
+        }),
+      });
+      setFeedback(res.message);
       await loadOverview();
     } catch (e: any) {
       setErrorMsg(e.message);
@@ -191,10 +249,7 @@ export function FoundersPortalView({ onExitPortal }: FoundersPortalProps) {
     try {
       const res = await foundersApiFetch(`/founders/users/${userId}/status`, {
         method: 'POST',
-        body: JSON.stringify({
-          newStatus,
-          reason: `Executive status update to ${newStatus} by Founder`,
-        }),
+        body: JSON.stringify({ newStatus }),
       });
       setFeedback(res.message);
       await loadOverview();
@@ -203,36 +258,18 @@ export function FoundersPortalView({ onExitPortal }: FoundersPortalProps) {
     }
   }
 
-  async function handleCreateAdminRole(e: React.FormEvent) {
-    e.preventDefault();
+  async function handleSaveAdminPods(adminUserId: string) {
     setFeedback(null);
     setErrorMsg(null);
+    const raw = adminPodInputs[adminUserId] || '';
+    const podNumbers = raw
+      .split(',')
+      .map((x) => Number(x.trim()))
+      .filter((n) => Number.isInteger(n) && n >= 1 && n <= 30);
     try {
-      const res = await foundersApiFetch('/founders/roles', {
+      const res = await foundersApiFetch(`/founders/admins/${adminUserId}/pods`, {
         method: 'POST',
-        body: JSON.stringify({
-          name: newRoleName,
-          permissionTier: newRoleTier,
-          description: newRoleDesc,
-          assignToUserId: newRoleAssignUser || undefined,
-        }),
-      });
-      setFeedback(res.message);
-      setNewRoleName('');
-      setNewRoleDesc('');
-      setNewRoleAssignUser('');
-      await loadOverview();
-    } catch (e: any) {
-      setErrorMsg(e.message);
-    }
-  }
-
-  async function handleDeleteAdminRole(roleId: number) {
-    setFeedback(null);
-    setErrorMsg(null);
-    try {
-      const res = await foundersApiFetch(`/founders/roles/${roleId}`, {
-        method: 'DELETE',
+        body: JSON.stringify({ podNumbers }),
       });
       setFeedback(res.message);
       await loadOverview();
@@ -256,13 +293,28 @@ export function FoundersPortalView({ onExitPortal }: FoundersPortalProps) {
     }
   }
 
-  async function handleUpdateAutomation(patch: Record<string, any>) {
+  async function handleRebalancePods() {
     setFeedback(null);
     setErrorMsg(null);
     try {
-      const res = await foundersApiFetch('/founders/automation', {
+      const res = await foundersApiFetch('/founders/pods/rebalance', { method: 'POST' });
+      setFeedback(res.message);
+      await loadOverview();
+    } catch (e: any) {
+      setErrorMsg(e.message);
+    }
+  }
+
+  async function handleSaveRotationConfig() {
+    setFeedback(null);
+    setErrorMsg(null);
+    try {
+      const res = await foundersApiFetch('/founders/pods/rotation-config', {
         method: 'PUT',
-        body: JSON.stringify(patch),
+        body: JSON.stringify({
+          autoRotationEnabled,
+          intervalDays: rotationIntervalDays,
+        }),
       });
       setFeedback(res.message);
       await loadOverview();
@@ -271,14 +323,11 @@ export function FoundersPortalView({ onExitPortal }: FoundersPortalProps) {
     }
   }
 
-  async function handleIntervention(action: string) {
+  async function handleRunRotationNow() {
     setFeedback(null);
     setErrorMsg(null);
     try {
-      const res = await foundersApiFetch('/founders/interventions/run', {
-        method: 'POST',
-        body: JSON.stringify({ action }),
-      });
+      const res = await foundersApiFetch('/founders/pods/rotate', { method: 'POST' });
       setFeedback(res.message);
       await loadOverview();
     } catch (e: any) {
@@ -286,14 +335,24 @@ export function FoundersPortalView({ onExitPortal }: FoundersPortalProps) {
     }
   }
 
-  async function handleSavePlatformSettings(e: React.FormEvent) {
+  async function handleSavePricingAndDiscounts(e: React.FormEvent) {
     e.preventDefault();
     setFeedback(null);
     setErrorMsg(null);
     try {
-      const res = await foundersApiFetch('/founders/settings', {
+      const res = await foundersApiFetch('/founders/config/subscriptions', {
         method: 'PUT',
-        body: JSON.stringify({ updates: editableSettings }),
+        body: JSON.stringify({
+          plans: plansEdit,
+          multiAccountDiscounts: {
+            enabled: discountEnabled,
+            tiers: [
+              { accountNumber: 2, discountPct: discountAcct2 },
+              { accountNumber: 3, discountPct: discountAcct3 },
+              { accountNumber: 4, discountPct: discountAcct4 },
+            ],
+          },
+        }),
       });
       setFeedback(res.message);
       await loadOverview();
@@ -302,14 +361,37 @@ export function FoundersPortalView({ onExitPortal }: FoundersPortalProps) {
     }
   }
 
-  async function handleSendExecutiveBroadcast(e: React.FormEvent) {
+  async function handleSaveReferralConfig(e: React.FormEvent) {
+    e.preventDefault();
+    setFeedback(null);
+    setErrorMsg(null);
+    try {
+      const res = await foundersApiFetch('/founders/config/referrals', {
+        method: 'PUT',
+        body: JSON.stringify({
+          enabled: referralEnabled,
+          valuePerReferral,
+        }),
+      });
+      setFeedback(res.message);
+      await loadOverview();
+    } catch (e: any) {
+      setErrorMsg(e.message);
+    }
+  }
+
+  async function handleExecutiveBroadcast(e: React.FormEvent) {
     e.preventDefault();
     setFeedback(null);
     setErrorMsg(null);
     try {
       const res = await foundersApiFetch('/founders/broadcast', {
         method: 'POST',
-        body: JSON.stringify({ recipientScope: bScope, subject: bSubject, body: bBody }),
+        body: JSON.stringify({
+          recipientScope: bScope,
+          subject: bSubject.trim(),
+          body: bBody.trim(),
+        }),
       });
       setFeedback(res.message);
       setBSubject('');
@@ -320,49 +402,64 @@ export function FoundersPortalView({ onExitPortal }: FoundersPortalProps) {
     }
   }
 
+  async function handleToggleAutomationPause(pausedByAdmin: boolean) {
+    setFeedback(null);
+    setErrorMsg(null);
+    try {
+      const res = await foundersApiFetch('/founders/automation', {
+        method: 'PUT',
+        body: JSON.stringify({ pausedByAdmin }),
+      });
+      setFeedback(res.message);
+      await loadOverview();
+    } catch (e: any) {
+      setErrorMsg(e.message);
+    }
+  }
+
   if (checkingAuth) {
     return (
-      <div className="min-h-screen bg-[#07080D] text-slate-100 flex items-center justify-center">
-        <div className="text-xs text-slate-400">Verifying Founders credentials…</div>
+      <div className="min-h-screen bg-[#090A0F] text-slate-100 flex items-center justify-center text-xs text-slate-400">
+        Verifying Founders Portal session…
       </div>
     );
   }
 
-  // ISOLATED FOUNDERS LOGIN SCREEN
+  // Isolated Founders Portal Sign-In (NO credentials exposed!)
   if (!founder) {
     return (
-      <div className="min-h-screen bg-[#07080D] text-slate-100 flex flex-col justify-between p-4">
-        <div className="max-w-5xl w-full mx-auto pt-4 flex items-center justify-between">
-          <BrandLogo size="sm" />
-          <button
-            onClick={onExitPortal}
-            className="inline-flex items-center gap-1.5 text-xs text-slate-400 hover:text-slate-200 transition"
-          >
-            <ArrowLeft className="w-3.5 h-3.5" /> Return to public site
-          </button>
-        </div>
-
-        <div className="w-full max-w-md mx-auto my-12 rounded-2xl border border-amber-500/30 bg-[#0E1018] p-7 shadow-2xl">
-          <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-amber-500/12 border border-amber-500/30 text-amber-300 text-[11px] font-medium mb-4">
-            <Crown className="w-3.5 h-3.5" /> Isolated Founders Authentication
+      <div className="min-h-screen studio-bg bg-[#090A0F] text-slate-100 flex flex-col items-center justify-center p-4">
+        <div className="w-full max-w-md rounded-2xl border border-amber-500/35 bg-[#11131C] p-6 sm:p-8 shadow-2xl space-y-5 studio-surface">
+          <div className="flex items-center justify-between">
+            <BrandLogo size="sm" />
+            <button
+              type="button"
+              onClick={onExitPortal}
+              className="text-xs text-slate-400 hover:text-white inline-flex items-center gap-1"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" /> Return to GEN V
+            </button>
           </div>
 
-          <h1 className="text-xl font-semibold tracking-tight text-white mb-1">
-            GEN V Founders Portal
-          </h1>
-          <p className="text-xs text-slate-400 leading-relaxed mb-6">
-            Restricted executive sign-in for authorized GEN V Founders. Regular Creator, Pod Leader, and Admin credentials are not accepted here.
-          </p>
+          <div>
+            <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-amber-500/15 border border-amber-500/35 text-amber-300 text-[11px] font-bold mb-2">
+              <Crown className="w-3.5 h-3.5" /> Founders Executive Access
+            </div>
+            <h1 className="text-xl font-bold">Founders Control Portal</h1>
+            <p className="text-xs text-slate-400 mt-1">
+              Restricted exclusively to the 2 authorized GEN V Founders.
+            </p>
+          </div>
 
           {authErr && (
-            <div className="mb-4 p-3 rounded-xl bg-rose-500/12 border border-rose-500/35 text-xs text-rose-300">
+            <div className="p-3 rounded-xl bg-rose-500/15 border border-rose-500/40 text-xs text-rose-300">
               {authErr}
             </div>
           )}
 
           <form onSubmit={handleFounderLogin} className="space-y-4">
             <div>
-              <label className="block text-xs font-medium text-slate-300 mb-1">
+              <label className="block text-xs font-semibold text-slate-300 mb-1">
                 Founder Email *
               </label>
               <div className="relative">
@@ -372,25 +469,24 @@ export function FoundersPortalView({ onExitPortal }: FoundersPortalProps) {
                   required
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
-                  placeholder="founder@genv.africa"
-                  className="w-full pl-9 pr-3 py-2.5 rounded-xl bg-[#07080D] border border-slate-800 text-sm text-white focus:outline-none focus:border-amber-500"
+                  placeholder="Enter authorized Founder email"
+                  className="w-full pl-9 pr-3 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-sm focus:outline-none focus:border-amber-500"
                 />
               </div>
             </div>
 
             <div>
-              <label className="block text-xs font-medium text-slate-300 mb-1">
-                Password *
+              <label className="block text-xs font-semibold text-slate-300 mb-1">
+                Founder Password *
               </label>
               <div className="relative">
-                <Lock className="w-4 h-4 text-slate-500 absolute left-3 top-2.5" />
-                <input
-                  type="password"
+                <Lock className="w-4 h-4 text-slate-500 absolute left-3 top-2.5 z-10 pointer-events-none" />
+                <PasswordInput
                   required
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
-                  placeholder="Enter Founder password"
-                  className="w-full pl-9 pr-3 py-2.5 rounded-xl bg-[#07080D] border border-slate-800 text-sm text-white focus:outline-none focus:border-amber-500"
+                  placeholder="••••••••"
+                  className="w-full pl-9 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-sm focus:outline-none focus:border-amber-500"
                 />
               </div>
             </div>
@@ -398,107 +494,115 @@ export function FoundersPortalView({ onExitPortal }: FoundersPortalProps) {
             <button
               type="submit"
               disabled={authBusy}
-              className="w-full py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-semibold text-sm transition flex items-center justify-center gap-2"
+              className="w-full py-3 rounded-xl bg-gradient-to-r from-amber-500 to-rose-600 text-white keep-white font-bold text-sm shadow-lg transition"
             >
-              <KeyRound className="w-4 h-4" />
-              {authBusy ? 'Verifying…' : 'Sign In to Founders Control Center'}
+              {authBusy ? 'Authenticating…' : 'Sign In as Founder'}
             </button>
           </form>
-        </div>
-
-        <div className="text-center text-[11px] text-slate-600 pb-4">
-          GEN V Executive Governance · Server-Enforced Founders Session
         </div>
       </div>
     );
   }
 
-  // AUTHENTICATED FOUNDERS EXECUTIVE CONTROL CENTER
   const metrics = data?.metrics || {};
-  const allRoles: any[] = data?.roles || [];
-  const allUsers: any[] = data?.users || [];
-  const allPods: any[] = data?.pods || [];
-  const autoCtrl = data?.automationController || {};
-  const activityLogs: any[] = data?.activityLogs || [];
+  const users: any[] = data?.users || [];
+  const pods: any[] = data?.pods || [];
+  const broadcastQueue: any[] = data?.broadcastQueue || [];
+  const reportAuditLogs: any[] = data?.reportAuditLogs || [];
+  const adminActions: any[] = data?.adminActions || [];
 
-  const filteredUsers = allUsers.filter((u) => {
-    const q = userSearch.trim().toLowerCase();
-    const matchesSearch =
-      !q ||
-      String(u.display_name || '').toLowerCase().includes(q) ||
-      String(u.full_name || '').toLowerCase().includes(q) ||
-      String(u.email || '').toLowerCase().includes(q) ||
-      String(u.channel_name || '').toLowerCase().includes(q);
-    const matchesRole =
-      roleFilter === 'ALL' || (Array.isArray(u.roles) && u.roles.includes(roleFilter));
-    return matchesSearch && matchesRole;
+  const adminUsers = users.filter(
+    (u) =>
+      !u.roles?.includes('founder') &&
+      (u.roles?.includes('admin_moderator') || u.roles?.includes('community_admin'))
+  );
+
+  const filteredUsers = users.filter((u) => {
+    if (roleFilter === 'FOUNDERS' && !u.roles?.includes('founder')) return false;
+    if (
+      roleFilter === 'ADMINS' &&
+      !(u.roles?.includes('admin_moderator') || u.roles?.includes('community_admin'))
+    ) {
+      return false;
+    }
+    if (roleFilter === 'POD_LEADERS' && !u.roles?.includes('pod_leader')) return false;
+    if (userSearch.trim()) {
+      const q = userSearch.trim().toLowerCase();
+      return (
+        String(u.display_name || '').toLowerCase().includes(q) ||
+        String(u.email || '').toLowerCase().includes(q) ||
+        String(u.channel_name || '').toLowerCase().includes(q)
+      );
+    }
+    return true;
   });
 
-  const filteredLogs = activityLogs.filter((l) => {
-    const q = logSearch.trim().toLowerCase();
-    if (!q) return true;
-    return (
-      String(l.event_type || '').toLowerCase().includes(q) ||
-      String(l.display_name || '').toLowerCase().includes(q) ||
-      JSON.stringify(l.metadata || {}).toLowerCase().includes(q)
-    );
-  });
+  const pendingBroadcastCount = Number(metrics.pending_broadcasts || 0);
 
   return (
-    <div className="min-h-screen bg-[#07080D] text-slate-100">
-      {/* Isolated Top Header */}
-      <header className="sticky top-0 z-40 border-b border-amber-500/25 bg-[#0B0D15]/95 backdrop-blur-md">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
-          <div className="flex items-center gap-3">
-            <BrandLogo size="sm" />
-            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-amber-500/15 border border-amber-500/35 text-amber-300 text-xs font-medium">
-              <Crown className="w-3.5 h-3.5" /> Founders Control Center
-            </span>
-          </div>
+    <div className="min-h-screen studio-bg bg-[#090A0F] text-slate-100">
+      <header className="sticky top-0 z-40 h-16 border-b border-amber-500/25 bg-[#0D0F17]/95 backdrop-blur-xl px-4 sm:px-6 flex items-center justify-between gap-3 studio-surface">
+        <div className="flex items-center gap-3">
+          <BrandLogo size="sm" />
+          <span className="px-2.5 py-0.5 rounded-full bg-amber-500/15 border border-amber-500/35 text-amber-300 text-[11px] font-bold inline-flex items-center gap-1">
+            <Crown className="w-3.5 h-3.5" /> Founders
+          </span>
+        </div>
 
-          <div className="flex items-center gap-3">
-            <span className="hidden sm:inline text-xs text-slate-400">
-              {founder.displayName} ({founder.email})
-            </span>
-            <button
-              onClick={loadOverview}
-              disabled={loadingData}
-              className="p-2 rounded-lg border border-slate-800 text-slate-400 hover:text-white"
-              title="Refresh data"
-            >
-              <RefreshCw className={`w-4 h-4 ${loadingData ? 'animate-spin' : ''}`} />
-            </button>
-            <button
-              onClick={handleFounderLogout}
-              className="px-3 py-1.5 rounded-lg border border-slate-800 hover:border-rose-500/40 text-xs font-medium text-slate-300 hover:text-rose-300 inline-flex items-center gap-1.5"
-            >
-              <LogOut className="w-3.5 h-3.5" /> Sign Out
-            </button>
-          </div>
+        <div className="flex items-center gap-2">
+          <span className="hidden sm:inline text-xs font-medium text-slate-300">
+            {founder.displayName}
+          </span>
+          <button
+            type="button"
+            onClick={loadOverview}
+            className="p-2 rounded-lg border border-slate-800 text-slate-300 hover:text-white"
+            title="Refresh"
+          >
+            <RefreshCw className={`w-4 h-4 ${loadingData ? 'animate-spin' : ''}`} />
+          </button>
+          <button
+            type="button"
+            onClick={onExitPortal}
+            className="px-3 py-1.5 rounded-lg border border-slate-800 text-xs text-slate-300 hover:text-white"
+          >
+            Exit Portal
+          </button>
+          <button
+            type="button"
+            onClick={handleFounderLogout}
+            className="p-2 rounded-lg border border-slate-800 text-slate-400 hover:text-rose-400"
+            title="Sign out"
+          >
+            <LogOut className="w-4 h-4" />
+          </button>
         </div>
       </header>
 
-      <main className="max-w-7xl mx-auto px-4 sm:px-6 py-6 space-y-6">
-        {/* Navigation Tabs */}
+      <div className="max-w-7xl mx-auto p-4 sm:p-6 lg:p-8 space-y-6">
         <div className="flex flex-wrap gap-2">
           {[
-            { id: 'overview', label: 'Executive Overview', icon: Crown },
-            { id: 'users', label: 'Users & Admin Appointments', icon: Users },
-            { id: 'roles', label: 'Administrative Roles', icon: ShieldCheck },
-            { id: 'pods', label: '30-Pod Governance', icon: Layers },
-            { id: 'automation', label: 'Automation & Settings', icon: Cpu },
-            { id: 'logs', label: 'System Activity Logs', icon: Activity },
-          ].map((item) => (
+            { id: 'overview', label: 'Executive Overview', icon: Activity },
+            {
+              id: 'broadcasts',
+              label: `Broadcast Approvals${pendingBroadcastCount > 0 ? ` (${pendingBroadcastCount})` : ''}`,
+              icon: Megaphone,
+            },
+            { id: 'users', label: 'Users & Subscriber Overrides', icon: Users },
+            { id: 'admins_pods', label: '5 Admins & 90-Day Pods', icon: Layers },
+            { id: 'pricing', label: 'Plans, Discounts & Referrals', icon: CreditCard },
+            { id: 'logs', label: 'Founder-Only Escalation & Admin Logs', icon: ShieldAlert },
+          ].map((t) => (
             <button
-              key={item.id}
-              onClick={() => setTab(item.id as any)}
-              className={`px-3.5 py-2 rounded-xl text-xs font-medium flex items-center gap-1.5 border transition ${
-                tab === item.id
-                  ? 'bg-amber-500 text-slate-950 border-amber-400 font-semibold'
-                  : 'bg-[#11131C] text-slate-300 border-slate-800 hover:border-slate-700'
+              key={t.id}
+              onClick={() => setTab(t.id as any)}
+              className={`px-3.5 py-2 rounded-xl text-xs font-semibold flex items-center gap-1.5 border transition ${
+                tab === t.id
+                  ? 'bg-amber-500 text-slate-950 border-amber-400 font-bold'
+                  : 'bg-[#11131C] text-slate-300 border-slate-800 hover:border-slate-700 studio-surface'
               }`}
             >
-              <item.icon className="w-3.5 h-3.5" /> {item.label}
+              <t.icon className="w-3.5 h-3.5" /> {t.label}
             </button>
           ))}
         </div>
@@ -514,268 +618,368 @@ export function FoundersPortalView({ onExitPortal }: FoundersPortalProps) {
           </div>
         )}
 
-        {/* TAB 1: EXECUTIVE OVERVIEW & INTERVENTIONS */}
+        {/* TAB 1: OVERVIEW */}
         {tab === 'overview' && (
           <div className="space-y-6">
-            <div className="grid grid-cols-2 lg:grid-cols-5 gap-3.5">
-              <div className="p-4 rounded-xl border border-slate-800 bg-[#11131C]">
-                <div className="text-xs text-slate-400">Total Users</div>
-                <div className="text-2xl font-semibold mt-1">{metrics.total_users || 0}</div>
-                <div className="text-[11px] text-slate-500 mt-0.5">
-                  {metrics.active_creators || 0} active · {metrics.paused_creators || 0} paused
-                </div>
-              </div>
-
-              <div className="p-4 rounded-xl border border-slate-800 bg-[#11131C]">
-                <div className="text-xs text-slate-400">Appointed Admins</div>
-                <div className="text-2xl font-semibold text-amber-400 mt-1">
-                  {metrics.total_admins || 0}
+            <div className="grid grid-cols-2 lg:grid-cols-5 gap-4">
+              <div className="p-4 rounded-xl border border-slate-800 bg-[#11131C] studio-surface">
+                <div className="text-xs text-slate-400">Active Creators</div>
+                <div className="text-2xl font-bold text-emerald-400 mt-1">
+                  {metrics.active_creators || 0}
                 </div>
                 <div className="text-[11px] text-slate-500 mt-0.5">
                   {metrics.total_pod_leaders || 0} Pod Leaders
                 </div>
               </div>
-
-              <div className="p-4 rounded-xl border border-slate-800 bg-[#11131C]">
-                <div className="text-xs text-slate-400">Pods Active</div>
-                <div className="text-2xl font-semibold text-cyan-400 mt-1">
+              <div className="p-4 rounded-xl border border-slate-800 bg-[#11131C] studio-surface">
+                <div className="text-xs text-slate-400">Platform Admins</div>
+                <div className="text-2xl font-bold text-amber-400 mt-1">
+                  {metrics.total_admins || 0}
+                </div>
+                <div className="text-[11px] text-slate-500 mt-0.5">5 Admins × 6 Pods</div>
+              </div>
+              <div className="p-4 rounded-xl border border-slate-800 bg-[#11131C] studio-surface">
+                <div className="text-xs text-slate-400">Active Pods</div>
+                <div className="text-2xl font-bold text-cyan-400 mt-1">
                   {metrics.active_pods || 0} / {metrics.total_pods || 30}
                 </div>
-                <div className="text-[11px] text-slate-500 mt-0.5">40 creators per Pod</div>
+                <div className="text-[11px] text-slate-500 mt-0.5">Max 20 creators / Pod</div>
               </div>
-
-              <div className="p-4 rounded-xl border border-slate-800 bg-[#11131C]">
-                <div className="text-xs text-slate-400">Subscriptions (₦1,000)</div>
-                <div className="text-2xl font-semibold text-emerald-400 mt-1">
-                  ₦{Number(metrics.total_revenue_ngn || 0).toLocaleString()}
+              <div className="p-4 rounded-xl border border-slate-800 bg-[#11131C] studio-surface">
+                <div className="text-xs text-slate-400">Pending Broadcasts</div>
+                <div className="text-2xl font-bold text-rose-400 mt-1">
+                  {metrics.pending_broadcasts || 0}
                 </div>
-                <div className="text-[11px] text-slate-500 mt-0.5">
-                  {metrics.paid_subscriptions_count || 0} paid records
-                </div>
+                <div className="text-[11px] text-slate-500 mt-0.5">Require Founder approval</div>
               </div>
-
-              <div className="p-4 rounded-xl border border-slate-800 bg-[#11131C]">
-                <div className="text-xs text-slate-400">Today’s Actions</div>
-                <div className="text-2xl font-semibold text-rose-400 mt-1">
-                  {metrics.verified_today || 0} / {metrics.assignments_today || 0}
+              <div className="p-4 rounded-xl border border-slate-800 bg-[#11131C] studio-surface">
+                <div className="text-xs text-slate-400">Successful Referrals</div>
+                <div className="text-2xl font-bold text-sky-400 mt-1">
+                  {metrics.successful_referrals || 0}
                 </div>
-                <div className="text-[11px] text-slate-500 mt-0.5">Centrally verified</div>
+                <div className="text-[11px] text-slate-500 mt-0.5">1 referral = 1 value</div>
               </div>
             </div>
 
             <div className="grid lg:grid-cols-2 gap-6">
-              {/* System Interventions */}
-              <div className="p-5 rounded-2xl border border-slate-800 bg-[#11131C] space-y-4">
-                <div>
-                  <h2 className="text-base font-semibold">System Interventions</h2>
-                  <p className="text-xs text-slate-400 mt-0.5">
-                    Execute immediate platform-wide operations or override automated schedules.
-                  </p>
-                </div>
-
-                <div className="grid sm:grid-cols-3 gap-2.5">
-                  <button
-                    onClick={() => handleIntervention('FORCE_DAILY_DISTRIBUTION')}
-                    className="p-3 rounded-xl border border-slate-800 hover:border-amber-500/40 bg-slate-950/70 text-left transition"
-                  >
-                    <div className="text-xs font-medium text-amber-300">Distribute Assignments</div>
-                    <div className="text-[11px] text-slate-400 mt-0.5">Run cohort assignment pass</div>
-                  </button>
-
-                  <button
-                    onClick={() => handleIntervention('FORCE_ACCOUNTABILITY_SCAN')}
-                    className="p-3 rounded-xl border border-slate-800 hover:border-amber-500/40 bg-slate-950/70 text-left transition"
-                  >
-                    <div className="text-xs font-medium text-emerald-400">Status & Audit Scan</div>
-                    <div className="text-[11px] text-slate-400 mt-0.5">Check deadlines & 90d audits</div>
-                  </button>
-
-                  <button
-                    onClick={() => handleIntervention('RECALCULATE_LEADERBOARDS')}
-                    className="p-3 rounded-xl border border-slate-800 hover:border-amber-500/40 bg-slate-950/70 text-left transition"
-                  >
-                    <div className="text-xs font-medium text-cyan-400">Refresh Rankings</div>
-                    <div className="text-[11px] text-slate-400 mt-0.5">Recompute Pod & Global ranks</div>
-                  </button>
-                </div>
-              </div>
-
-              {/* Executive Broadcast */}
               <form
-                onSubmit={handleSendExecutiveBroadcast}
-                className="p-5 rounded-2xl border border-slate-800 bg-[#11131C] space-y-3"
+                onSubmit={handleExecutiveBroadcast}
+                className="p-5 rounded-2xl border border-slate-800 bg-[#11131C] space-y-3 studio-surface"
               >
-                <h2 className="text-base font-semibold">Send Founders Directive</h2>
-                <div className="grid sm:grid-cols-2 gap-2.5">
-                  <select
-                    value={bScope}
-                    onChange={(e) => setBScope(e.target.value)}
-                    className="px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs"
-                  >
-                    <option value="ALL_CREATORS">All Active Creators</option>
-                    <option value="POD_LEADERS">All Pod Leaders</option>
-                    <option value="ADMINS">All Appointed Admins</option>
-                  </select>
-                  <input
-                    type="text"
-                    required
-                    value={bSubject}
-                    onChange={(e) => setBSubject(e.target.value)}
-                    placeholder="Directive subject"
-                    className="px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs"
-                  />
-                </div>
+                <h2 className="text-base font-semibold">Send Direct Founders Directive</h2>
+                <select
+                  value={bScope}
+                  onChange={(e) => setBScope(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs"
+                >
+                  <option value="ALL_CREATORS">All Creators</option>
+                  <option value="ALL_POD_LEADERS">All Pod Leaders</option>
+                  <option value="ADMINS">All Admins</option>
+                </select>
+                <input
+                  type="text"
+                  required
+                  value={bSubject}
+                  onChange={(e) => setBSubject(e.target.value)}
+                  placeholder="Directive title *"
+                  className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs"
+                />
                 <textarea
-                  rows={2}
+                  rows={3}
                   required
                   value={bBody}
                   onChange={(e) => setBBody(e.target.value)}
-                  placeholder="Message from Founders…"
+                  placeholder="Executive message body *"
                   className="w-full p-3 rounded-xl bg-slate-950 border border-slate-800 text-xs"
                 />
                 <button
                   type="submit"
-                  className="px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-semibold text-xs"
+                  className="px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-bold"
                 >
-                  Dispatch Directive
+                  Dispatch Founders Directive
                 </button>
               </form>
+
+              <div className="p-5 rounded-2xl border border-slate-800 bg-[#11131C] space-y-4 studio-surface">
+                <h2 className="text-base font-semibold">Autonomous Engine Supervisor</h2>
+                <p className="text-xs text-slate-400 leading-relaxed">
+                  Founders exclusively govern global automation overrides, daily discovery cycles, accountability scans, and 90-day Pod rotations.
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  {data?.automationController?.pausedByAdmin ? (
+                    <button
+                      type="button"
+                      onClick={() => handleToggleAutomationPause(false)}
+                      className="px-4 py-2 rounded-xl bg-emerald-600 text-white keep-white text-xs font-semibold inline-flex items-center gap-1.5"
+                    >
+                      <PlayCircle className="w-4 h-4" /> Resume Autonomous Engine
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => handleToggleAutomationPause(true)}
+                      className="px-4 py-2 rounded-xl bg-rose-600 text-white keep-white text-xs font-semibold inline-flex items-center gap-1.5"
+                    >
+                      <PauseCircle className="w-4 h-4" /> Pause Autonomous Engine
+                    </button>
+                  )}
+                </div>
+              </div>
             </div>
           </div>
         )}
 
-        {/* TAB 2: USERS, ADMIN APPOINTMENTS & PROMOTIONS/DEMOTIONS */}
-        {tab === 'users' && (
-          <div className="space-y-4">
-            <div className="p-4 rounded-2xl border border-slate-800 bg-[#11131C] flex flex-wrap items-center gap-3">
-              <div className="relative flex-1 min-w-[220px]">
-                <Search className="w-4 h-4 text-slate-500 absolute left-3 top-2.5" />
-                <input
-                  type="text"
-                  value={userSearch}
-                  onChange={(e) => setUserSearch(e.target.value)}
-                  placeholder="Search user, email, or channel…"
-                  className="w-full pl-9 pr-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs"
-                />
-              </div>
-
-              <select
-                value={roleFilter}
-                onChange={(e) => setRoleFilter(e.target.value)}
-                className="px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs"
-              >
-                <option value="ALL">All Roles ({allUsers.length})</option>
-                {allRoles.map((r) => (
-                  <option key={r.id} value={r.slug}>
-                    {r.name} ({r.slug})
-                  </option>
-                ))}
-              </select>
+        {/* TAB 2: BROADCAST APPROVAL QUEUE (Part 11.2) */}
+        {tab === 'broadcasts' && (
+          <div className="p-5 rounded-2xl border border-slate-800 bg-[#11131C] space-y-4 studio-surface">
+            <div>
+              <h2 className="text-base font-semibold">Admin Broadcast Approval Queue</h2>
+              <p className="text-xs text-slate-400 mt-0.5">
+                Every Admin broadcast requires Founder approval before recipients receive it. Decisions are logged with Founder and timestamp.
+              </p>
             </div>
 
-            <div className="rounded-2xl border border-slate-800 bg-[#11131C] overflow-x-auto">
+            {broadcastQueue.length === 0 ? (
+              <div className="text-xs text-slate-500 py-6 text-center">
+                No broadcasts submitted yet.
+              </div>
+            ) : (
+              <div className="space-y-3">
+                {broadcastQueue.map((m: any) => (
+                  <div
+                    key={m.id}
+                    className={`p-4 rounded-xl border space-y-2.5 text-xs ${
+                      m.approval_status === 'PENDING_APPROVAL'
+                        ? 'border-amber-500/40 bg-amber-500/5'
+                        : 'border-slate-800 bg-slate-950/70'
+                    }`}
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-bold text-amber-300">{m.recipient_scope}</span>
+                        {m.recipient_name && (
+                          <span className="text-slate-300">→ {m.recipient_name}</span>
+                        )}
+                        <span className="text-slate-400">
+                          · Submitted by {m.sender_name || 'Admin'}
+                        </span>
+                      </div>
+                      <span
+                        className={`px-2 py-0.5 rounded font-bold text-[10px] ${
+                          m.approval_status === 'APPROVED'
+                            ? 'bg-emerald-500/15 text-emerald-400'
+                            : m.approval_status === 'REJECTED'
+                            ? 'bg-rose-500/15 text-rose-400'
+                            : 'bg-amber-500/20 text-amber-300'
+                        }`}
+                      >
+                        {m.approval_status}
+                      </span>
+                    </div>
+
+                    <div className="text-sm font-semibold text-white">{m.subject}</div>
+                    <p className="text-slate-300 whitespace-pre-wrap leading-relaxed">{m.body}</p>
+
+                    {m.approval_status === 'PENDING_APPROVAL' ? (
+                      <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 pt-2">
+                        <input
+                          type="text"
+                          value={broadcastReasons[m.id] || ''}
+                          onChange={(e) =>
+                            setBroadcastReasons((prev) => ({ ...prev, [m.id]: e.target.value }))
+                          }
+                          placeholder="Optional note / rejection reason…"
+                          className="flex-1 px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-800 text-xs"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => handleDecideBroadcast(m.id, 'APPROVED')}
+                          className="px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white keep-white font-bold inline-flex items-center justify-center gap-1"
+                        >
+                          <CheckCircle2 className="w-3.5 h-3.5" /> Approve &amp; Deliver
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDecideBroadcast(m.id, 'REJECTED')}
+                          className="px-3.5 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-white keep-white font-bold inline-flex items-center justify-center gap-1"
+                        >
+                          <XCircle className="w-3.5 h-3.5" /> Reject
+                        </button>
+                      </div>
+                    ) : (
+                      <div className="text-[11px] text-slate-400">
+                        Reviewed by {m.founder_name || 'Founder'} at{' '}
+                        {m.approved_at ? new Date(m.approved_at).toLocaleString() : '—'}
+                        {m.approval_status === 'APPROVED'
+                          ? ` · Delivered to ${m.recipient_count} recipient(s)`
+                          : m.rejection_reason
+                          ? ` · Reason: ${m.rejection_reason}`
+                          : ''}
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* TAB 3: USERS, SUBSCRIBER OVERRIDES & POD MOVES */}
+        {tab === 'users' && (
+          <div className="p-5 rounded-2xl border border-slate-800 bg-[#11131C] space-y-4 studio-surface">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="relative">
+                  <Search className="w-3.5 h-3.5 text-slate-500 absolute left-3 top-2.5" />
+                  <input
+                    type="text"
+                    value={userSearch}
+                    onChange={(e) => setUserSearch(e.target.value)}
+                    placeholder="Search name, email, channel…"
+                    className="pl-8 pr-3 py-1.5 rounded-xl bg-slate-950 border border-slate-800 text-xs"
+                  />
+                </div>
+                <select
+                  value={roleFilter}
+                  onChange={(e) => setRoleFilter(e.target.value)}
+                  className="px-3 py-1.5 rounded-xl bg-slate-950 border border-slate-800 text-xs"
+                >
+                  <option value="ALL">All Users ({users.length})</option>
+                  <option value="FOUNDERS">Founders (2)</option>
+                  <option value="ADMINS">Admins (5)</option>
+                  <option value="POD_LEADERS">Pod Leaders</option>
+                </select>
+              </div>
+            </div>
+
+            <div className="overflow-x-auto">
               <table className="w-full text-left text-xs">
                 <thead>
                   <tr className="border-b border-slate-800 text-slate-400">
-                    <th className="p-3.5 font-medium">User</th>
-                    <th className="p-3.5 font-medium">Current Roles</th>
-                    <th className="p-3.5 font-medium">Pod & Status</th>
-                    <th className="p-3.5 text-right font-medium">Founders Authority</th>
+                    <th className="py-2.5 pr-3">User &amp; Account</th>
+                    <th className="py-2.5 px-3">Roles</th>
+                    <th className="py-2.5 px-3">Founder Subscriber Override</th>
+                    <th className="py-2.5 px-3">Pod Assignment (&lt;= 20)</th>
+                    <th className="py-2.5 pl-3 text-right">Status</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-800/70">
-                  {filteredUsers.map((u) => {
-                    const roles: string[] = u.roles || [];
-                    const isCommunityAdmin = roles.includes('community_admin');
-                    const isPodLeader = roles.includes('pod_leader');
+                  {filteredUsers.map((u: any) => {
+                    const isAdminRole =
+                      u.roles?.includes('admin_moderator') || u.roles?.includes('community_admin');
+                    const isPodLeaderRole = u.roles?.includes('pod_leader');
+                    const isFounderRole = u.roles?.includes('founder');
 
                     return (
                       <tr key={u.user_id}>
-                        <td className="p-3.5">
-                          <div className="font-medium text-slate-100">{u.display_name || u.full_name}</div>
-                          <div className="text-[11px] text-slate-400">{u.email}</div>
-                          {u.whatsappPhone && (
-                            <div className="text-[10px] text-slate-500 mt-0.5">
-                              WhatsApp: {u.whatsappPhone}
-                            </div>
+                        <td className="py-3 pr-3">
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <span className="font-semibold text-white">{u.display_name}</span>
+                            <PrimaryAccountBadge
+                              isPrimaryAccount={u.is_primary_account}
+                              accountSequence={1}
+                            />
+                          </div>
+                          <div className="text-[11px] text-slate-400">
+                            {u.email} · {u.videos_count || 0} videos
+                          </div>
+                        </td>
+
+                        <td className="py-3 px-3">
+                          <div className="flex flex-wrap gap-1.5">
+                            {isFounderRole ? (
+                              <span className="px-2 py-0.5 rounded bg-amber-500/20 text-amber-300 font-bold text-[10px]">
+                                Founders
+                              </span>
+                            ) : (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() => handleToggleUserRole(u, 'community_admin')}
+                                  className={`px-2 py-0.5 rounded border text-[10px] font-semibold ${
+                                    isAdminRole
+                                      ? 'border-amber-500/50 bg-amber-500/15 text-amber-300'
+                                      : 'border-slate-800 text-slate-400'
+                                  }`}
+                                >
+                                  {isAdminRole ? 'Admin ✓' : '+ Admin'}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleToggleUserRole(u, 'pod_leader')}
+                                  className={`px-2 py-0.5 rounded border text-[10px] font-semibold ${
+                                    isPodLeaderRole
+                                      ? 'border-cyan-500/50 bg-cyan-500/15 text-cyan-300'
+                                      : 'border-slate-800 text-slate-400'
+                                  }`}
+                                >
+                                  {isPodLeaderRole ? 'Pod Leader ✓' : '+ Pod Leader'}
+                                </button>
+                              </>
+                            )}
+                          </div>
+                        </td>
+
+                        <td className="py-3 px-3">
+                          <div className="flex items-center gap-1.5">
+                            <input
+                              type="number"
+                              min={0}
+                              value={subscriberInputs[u.user_id] ?? String(u.subscribers_count || 0)}
+                              onChange={(e) =>
+                                setSubscriberInputs((prev) => ({
+                                  ...prev,
+                                  [u.user_id]: e.target.value,
+                                }))
+                              }
+                              className="w-24 px-2 py-1 rounded bg-slate-950 border border-slate-800 text-xs"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => handleSaveSubscriberOverride(u.user_id)}
+                              className="px-2.5 py-1 rounded bg-amber-500 text-slate-950 font-bold text-[11px]"
+                            >
+                              Save
+                            </button>
+                            <RankBadge rank={u.current_rank || 'Seed'} />
+                          </div>
+                        </td>
+
+                        <td className="py-3 px-3">
+                          {isFounderRole ? (
+                            <span className="text-slate-500">—</span>
+                          ) : (
+                            <select
+                              value={u.pod_id || ''}
+                              onChange={(e) => handleMoveUserPod(u.user_id, e.target.value)}
+                              className="px-2 py-1 rounded bg-slate-950 border border-slate-800 text-xs text-cyan-300"
+                            >
+                              <option value="">Assign Pod…</option>
+                              {pods.map((p: any) => (
+                                <option key={p.id} value={p.id}>
+                                  Pod {String(p.pod_number).padStart(2, '0')} ({p.member_count}/20)
+                                </option>
+                              ))}
+                            </select>
                           )}
                         </td>
 
-                        <td className="p-3.5">
-                          <div className="flex flex-wrap gap-1">
-                            {roles.map((rSlug) => (
-                              <span
-                                key={rSlug}
-                                className={`px-2 py-0.5 rounded-md text-[10px] font-medium border ${
-                                  rSlug === 'founder'
-                                    ? 'bg-amber-500/15 border-amber-500/35 text-amber-300'
-                                    : rSlug === 'community_admin' || rSlug === 'admin_moderator'
-                                      ? 'bg-rose-500/15 border-rose-500/30 text-rose-300'
-                                      : rSlug === 'pod_leader'
-                                        ? 'bg-cyan-500/15 border-cyan-500/30 text-cyan-300'
-                                        : 'bg-slate-800/80 border-slate-700 text-slate-300'
-                                }`}
-                              >
-                                {rSlug}
-                              </span>
-                            ))}
-                          </div>
-                        </td>
-
-                        <td className="p-3.5">
-                          <div className="flex items-center gap-2">
-                            <StatusBadge status={u.member_status || 'ACTIVE'} />
-                            {u.current_rank && <RankBadge rank={u.current_rank} />}
-                          </div>
-                          <div className="text-[11px] text-slate-400 mt-1">
-                            {u.pod_name ? `Pod #${String(u.pod_number).padStart(2, '0')} · ${u.pod_name}` : 'No Pod'}
-                          </div>
-                        </td>
-
-                        <td className="p-3.5 text-right space-x-1.5 whitespace-nowrap">
-                          {/* Appoint or Remove Admin */}
-                          <button
-                            onClick={() => handleQuickRoleToggle(u, 'community_admin')}
-                            className={`px-2.5 py-1 rounded text-[11px] font-medium border transition ${
-                              isCommunityAdmin
-                                ? 'border-rose-500/40 bg-rose-500/10 text-rose-300 hover:bg-rose-500/20'
-                                : 'border-amber-500/40 bg-amber-500/10 text-amber-300 hover:bg-amber-500/20'
-                            }`}
-                          >
-                            {isCommunityAdmin ? 'Remove Admin' : 'Appoint Admin'}
-                          </button>
-
-                          {/* Promote or Demote Pod Leader */}
-                          <button
-                            onClick={() => handleQuickRoleToggle(u, 'pod_leader')}
-                            className="px-2.5 py-1 rounded border border-slate-700 hover:border-cyan-500/50 text-[11px] text-slate-300 font-medium"
-                          >
-                            {isPodLeader ? 'Demote Leader' : 'Promote Leader'}
-                          </button>
-
-                          {/* Full Role Assignment Modal */}
-                          <button
-                            onClick={() => {
-                              setEditingUser(u);
-                              setEditingUserRoles([...(u.roles || ['creator'])]);
-                            }}
-                            className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-white text-[11px] font-medium"
-                          >
-                            Edit Roles
-                          </button>
-
-                          {/* Status Selector */}
-                          <select
-                            value={u.member_status || 'ACTIVE'}
-                            onChange={(e) => handleSetUserStatus(u.user_id, e.target.value)}
-                            className="px-2 py-1 rounded bg-slate-950 border border-slate-800 text-[11px]"
-                          >
-                            <option value="ACTIVE">ACTIVE</option>
-                            <option value="WARNING">WARNING</option>
-                            <option value="PAUSED">PAUSED</option>
-                            <option value="SUSPENDED">SUSPENDED</option>
-                            <option value="EVICTED">EVICTED</option>
-                          </select>
+                        <td className="py-3 pl-3 text-right">
+                          {isFounderRole ? (
+                            <StatusBadge status="ACTIVE" />
+                          ) : (
+                            <select
+                              value={u.member_status || 'ACTIVE'}
+                              onChange={(e) => handleSetUserStatus(u.user_id, e.target.value)}
+                              className="px-2 py-1 rounded bg-slate-950 border border-slate-800 text-xs"
+                            >
+                              <option value="ACTIVE">ACTIVE</option>
+                              <option value="WARNING">WARNING</option>
+                              <option value="PAUSED">PAUSED</option>
+                              <option value="SUSPENDED">SUSPENDED</option>
+                              <option value="EVICTED">EVICTED</option>
+                            </select>
+                          )}
                         </td>
                       </tr>
                     );
@@ -786,356 +990,387 @@ export function FoundersPortalView({ onExitPortal }: FoundersPortalProps) {
           </div>
         )}
 
-        {/* TAB 3: CREATE & REMOVE ADMINISTRATIVE ROLES */}
-        {tab === 'roles' && (
-          <div className="grid lg:grid-cols-12 gap-6">
-            <form
-              onSubmit={handleCreateAdminRole}
-              className="lg:col-span-5 p-5 rounded-2xl border border-slate-800 bg-[#11131C] space-y-3.5 h-fit"
-            >
-              <h2 className="text-base font-semibold flex items-center gap-2">
-                <Plus className="w-4 h-4 text-amber-400" /> Create Administrative Role
-              </h2>
-              <p className="text-xs text-slate-400">
-                Create custom administrative roles and assign them to team members across GEN V.
-              </p>
-
+        {/* TAB 4: 5 ADMINS × 6 PODS & AUTOMATIC 90-DAY POD ROTATION */}
+        {tab === 'admins_pods' && (
+          <div className="space-y-6">
+            <div className="p-5 rounded-2xl border border-slate-800 bg-[#11131C] space-y-4 studio-surface">
               <div>
-                <label className="block text-xs font-medium text-slate-300 mb-1">Role Name *</label>
-                <input
-                  type="text"
-                  required
-                  value={newRoleName}
-                  onChange={(e) => setNewRoleName(e.target.value)}
-                  placeholder="e.g. Regional Operations Lead"
-                  className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs"
-                />
+                <h2 className="text-base font-semibold">
+                  Admin Pod Supervision (5 Admins × 6 Pods = 30 Pods)
+                </h2>
+                <p className="text-xs text-slate-400 mt-0.5">
+                  Configure which 6 Pods each Admin oversees.
+                </p>
               </div>
-
-              <div>
-                <label className="block text-xs font-medium text-slate-300 mb-1">
-                  Permission Tier *
-                </label>
-                <select
-                  value={newRoleTier}
-                  onChange={(e) => setNewRoleTier(e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs"
-                >
-                  <option value="community_admin">Full Admin Tier (community_admin)</option>
-                  <option value="admin_moderator">Moderator Tier (admin_moderator)</option>
-                  <option value="pod_leader">Pod Leader Tier (pod_leader)</option>
-                  <option value="creator">Creator Tier (creator)</option>
-                </select>
-              </div>
-
-              <div>
-                <label className="block text-xs font-medium text-slate-300 mb-1">Description</label>
-                <input
-                  type="text"
-                  value={newRoleDesc}
-                  onChange={(e) => setNewRoleDesc(e.target.value)}
-                  placeholder="Scope of responsibilities"
-                  className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-medium text-slate-300 mb-1">
-                  Assign Immediately (Optional)
-                </label>
-                <select
-                  value={newRoleAssignUser}
-                  onChange={(e) => setNewRoleAssignUser(e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs"
-                >
-                  <option value="">Assign later…</option>
-                  {allUsers.map((u) => (
-                    <option key={u.user_id} value={u.user_id}>
-                      {u.display_name} ({u.email})
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <button
-                type="submit"
-                className="w-full py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-semibold text-xs"
-              >
-                Create Role
-              </button>
-            </form>
-
-            <div className="lg:col-span-7 p-5 rounded-2xl border border-slate-800 bg-[#11131C] space-y-3">
-              <h2 className="text-base font-semibold">Platform & Custom Roles</h2>
               <div className="space-y-2.5">
-                {allRoles.map((r) => (
+                {adminUsers.map((adm: any) => (
                   <div
-                    key={r.id}
-                    className="p-3.5 rounded-xl bg-slate-950/70 border border-slate-800 flex items-center justify-between gap-3"
+                    key={adm.user_id}
+                    className="p-3.5 rounded-xl bg-slate-950/70 border border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs"
                   >
                     <div>
-                      <div className="flex items-center gap-2">
-                        <span className="text-sm font-medium text-slate-100">{r.name}</span>
-                        <span className="font-mono text-[11px] text-amber-400">({r.slug})</span>
-                        <span className="px-2 py-0.5 rounded bg-slate-800 text-[10px] text-slate-300">
-                          Tier: {r.permission_tier}
-                        </span>
+                      <div className="font-semibold text-white">
+                        {adm.display_name} ({adm.email})
                       </div>
-                      <p className="text-xs text-slate-400 mt-1">{r.description}</p>
-                      <div className="text-[11px] text-slate-500 mt-1">
-                        Assigned to {r.assigned_count} user(s)
+                      <div className="text-[11px] text-amber-300">
+                        Currently supervising {(adm.supervised_pod_numbers || []).length} Pod(s)
                       </div>
                     </div>
-
-                    {r.is_system_role ? (
-                      <span className="px-2.5 py-1 rounded-lg bg-slate-900 border border-slate-800 text-[11px] text-slate-400 shrink-0">
-                        Core Role
-                      </span>
-                    ) : (
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="text"
+                        value={adminPodInputs[adm.user_id] ?? ''}
+                        onChange={(e) =>
+                          setAdminPodInputs((prev) => ({
+                            ...prev,
+                            [adm.user_id]: e.target.value,
+                          }))
+                        }
+                        placeholder="e.g. 1, 2, 3, 4, 5, 6"
+                        className="w-48 px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-800 text-xs"
+                      />
                       <button
-                        onClick={() => handleDeleteAdminRole(r.id)}
-                        className="px-3 py-1.5 rounded-lg border border-rose-500/40 text-rose-400 hover:bg-rose-500/10 text-xs font-medium inline-flex items-center gap-1 shrink-0"
+                        type="button"
+                        onClick={() => handleSaveAdminPods(adm.user_id)}
+                        className="px-3 py-1.5 rounded-lg bg-amber-500 text-slate-950 font-bold text-xs"
                       >
-                        <Trash2 className="w-3.5 h-3.5" /> Remove Role
+                        Save Pods
                       </button>
-                    )}
+                    </div>
                   </div>
                 ))}
               </div>
             </div>
-          </div>
-        )}
 
-        {/* TAB 4: 30-POD GOVERNANCE */}
-        {tab === 'pods' && (
-          <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
-            {allPods.map((p) => (
-              <div
-                key={p.id}
-                className="p-4 rounded-2xl border border-slate-800 bg-[#11131C] space-y-3"
-              >
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-medium text-cyan-400">
-                    Pod #{String(p.pod_number).padStart(2, '0')}
-                  </span>
-                  <span className="text-xs text-slate-400">
-                    {p.member_count} / {p.capacity} members
-                  </span>
-                </div>
-                <div className="font-semibold text-sm">{p.name}</div>
+            <div className="p-5 rounded-2xl border border-cyan-500/35 bg-[#11131C] space-y-4 studio-surface">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div>
-                  <label className="block text-[11px] text-slate-400 mb-1">Assigned Pod Leader</label>
+                  <h2 className="text-base font-semibold inline-flex items-center gap-2">
+                    <RotateCw className="w-4 h-4 text-cyan-400" /> Automatic Quarterly Pod Rotation (Every 90 Days)
+                  </h2>
+                  <p className="text-xs text-slate-400 mt-0.5">
+                    Next scheduled automatic rotation:{' '}
+                    <strong className="text-cyan-300">
+                      {data?.podRotation?.config?.nextRotationDueAt
+                        ? new Date(data.podRotation.config.nextRotationDueAt).toLocaleDateString()
+                        : 'Scheduled'}
+                    </strong>
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={handleRebalancePods}
+                    className="px-3.5 py-2 rounded-xl border border-slate-700 hover:border-slate-500 text-xs font-semibold"
+                  >
+                    Rebalance Pods (&lt;= 20)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleRunRotationNow}
+                    className="px-4 py-2 rounded-xl bg-cyan-600 hover:bg-cyan-500 text-white keep-white text-xs font-bold inline-flex items-center gap-1.5"
+                  >
+                    <RotateCw className="w-3.5 h-3.5" /> Execute Quarterly Rotation Now
+                  </button>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-4 pt-2 border-t border-slate-800 text-xs">
+                <label className="flex items-center gap-2 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={autoRotationEnabled}
+                    onChange={(e) => setAutoRotationEnabled(e.target.checked)}
+                  />
+                  <span>Automatic 90-Day Rotation Enabled</span>
+                </label>
+                <div className="flex items-center gap-2">
+                  <span className="text-slate-400">Interval (days):</span>
+                  <input
+                    type="number"
+                    min={30}
+                    max={365}
+                    value={rotationIntervalDays}
+                    onChange={(e) => setRotationIntervalDays(Number(e.target.value))}
+                    className="w-20 px-2 py-1 rounded bg-slate-950 border border-slate-800 text-xs"
+                  />
+                </div>
+                <button
+                  type="button"
+                  onClick={handleSaveRotationConfig}
+                  className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-white font-semibold"
+                >
+                  Save Schedule
+                </button>
+              </div>
+            </div>
+
+            <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
+              {pods.map((p: any) => (
+                <div
+                  key={p.id}
+                  className="p-4 rounded-xl border border-slate-800 bg-[#11131C] space-y-2 text-xs studio-surface"
+                >
+                  <div className="flex items-center justify-between">
+                    <span className="font-bold text-cyan-400">
+                      Pod {String(p.pod_number).padStart(2, '0')} · {p.name}
+                    </span>
+                    <span className="font-semibold text-white">
+                      {p.member_count} / {Math.min(20, Number(p.capacity || 20))}
+                    </span>
+                  </div>
+                  <div className="text-[11px] text-slate-400">
+                    Supervising Admin: {p.supervising_admin_name || 'Unassigned'}
+                  </div>
                   <select
                     value={p.leader_user_id || ''}
                     onChange={(e) => handleAssignPodLeader(p.id, e.target.value)}
                     className="w-full px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-800 text-xs"
                   >
-                    <option value="">Unassigned</option>
-                    {allUsers.map((u) => (
-                      <option key={u.user_id} value={u.user_id}>
-                        {u.display_name}
-                      </option>
-                    ))}
+                    <option value="">Select Pod Leader…</option>
+                    {users
+                      .filter((u) => !u.roles?.includes('founder'))
+                      .map((u) => (
+                        <option key={u.user_id} value={u.user_id}>
+                          {u.display_name}
+                        </option>
+                      ))}
                   </select>
                 </div>
-                <div className="text-[11px] text-slate-500">
-                  Next Quarterly Audit:{' '}
-                  {p.next_policy_audit_due_at
-                    ? new Date(p.next_policy_audit_due_at).toLocaleDateString()
-                    : 'Scheduled'}
-                </div>
-              </div>
-            ))}
+              ))}
+            </div>
           </div>
         )}
 
-        {/* TAB 5: AUTOMATION & PLATFORM SETTINGS */}
-        {tab === 'automation' && (
-          <div className="space-y-6">
-            <div className="p-5 rounded-2xl border border-slate-800 bg-[#11131C] space-y-4">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                <div>
-                  <h2 className="text-base font-semibold">Autonomous Engine Controls</h2>
-                  <p className="text-xs text-slate-400 mt-0.5">
-                    Control automated daily assignment distribution, status enforcement, and quarterly audit checks.
-                  </p>
-                </div>
-                <button
-                  onClick={() =>
-                    handleUpdateAutomation({ pausedByAdmin: !autoCtrl.pausedByAdmin })
-                  }
-                  className={`px-4 py-2 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 ${
-                    autoCtrl.pausedByAdmin
-                      ? 'bg-emerald-600 text-white'
-                      : 'bg-amber-500 text-slate-950'
-                  }`}
-                >
-                  {autoCtrl.pausedByAdmin ? (
-                    <>
-                      <PlayCircle className="w-4 h-4" /> Resume Automation
-                    </>
-                  ) : (
-                    <>
-                      <PauseCircle className="w-4 h-4" /> Pause Automation
-                    </>
-                  )}
-                </button>
-              </div>
-            </div>
-
+        {/* TAB 5: SUBSCRIPTION PLANS, MULTI-ACCOUNT DISCOUNTS & REFERRAL RULES */}
+        {tab === 'pricing' && (
+          <div className="grid lg:grid-cols-12 gap-6">
             <form
-              onSubmit={handleSavePlatformSettings}
-              className="p-5 rounded-2xl border border-slate-800 bg-[#11131C] space-y-4"
+              onSubmit={handleSavePricingAndDiscounts}
+              className="lg:col-span-7 p-6 rounded-2xl border border-slate-800 bg-[#11131C] space-y-4 studio-surface"
             >
-              <div className="flex items-center gap-2">
-                <Settings className="w-4 h-4 text-amber-400" />
-                <h2 className="text-base font-semibold">Platform Settings & Pricing</h2>
-              </div>
+              <h2 className="text-base font-semibold">
+                4 Subscription Plans &amp; Multi-Account Discount Rules
+              </h2>
 
-              <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
-                {Object.entries(editableSettings).map(([k, v]) => (
-                  <div key={k} className="p-3 rounded-xl bg-slate-950 border border-slate-800">
-                    <label className="block text-[11px] font-mono text-slate-400 mb-1">{k}</label>
-                    <input
-                      type="number"
-                      value={v}
-                      onChange={(e) =>
-                        setEditableSettings({ ...editableSettings, [k]: Number(e.target.value) })
-                      }
-                      className="w-full px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-sm font-semibold"
-                    />
+              <div className="space-y-3">
+                {plansEdit.map((pl: any, idx: number) => (
+                  <div
+                    key={pl.code}
+                    className="p-3.5 rounded-xl bg-slate-950/70 border border-slate-800 grid grid-cols-3 gap-3 items-center text-xs"
+                  >
+                    <div>
+                      <div className="font-bold text-white">{pl.toggleLabel}</div>
+                      <div className="text-[11px] text-slate-400">{pl.durationDays} days</div>
+                    </div>
+                    <div>
+                      <label className="block text-[10px] text-slate-400 mb-0.5">Price (₦)</label>
+                      <input
+                        type="number"
+                        min={0}
+                        value={pl.amountNgn}
+                        onChange={(e) => {
+                          const next = [...plansEdit];
+                          const amt = Number(e.target.value);
+                          const savings = Math.max(0, Number(pl.regularAmountNgn || amt) - amt);
+                          next[idx] = {
+                            ...pl,
+                            amountNgn: amt,
+                            savingsNgn: savings,
+                            savingsLabel: savings > 0 ? `Save ₦${savings.toLocaleString()}` : null,
+                          };
+                          setPlansEdit(next);
+                        }}
+                        className="w-full px-2.5 py-1.5 rounded bg-slate-900 border border-slate-800"
+                      />
+                    </div>
+                    <div className="text-emerald-400 font-semibold">
+                      {pl.savingsNgn > 0 ? `Saves ₦${Number(pl.savingsNgn).toLocaleString()}` : 'Base Monthly'}
+                    </div>
                   </div>
                 ))}
               </div>
 
+              <div className="pt-3 border-t border-slate-800 space-y-3 text-xs">
+                <label className="flex items-center gap-2 font-semibold text-white cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={discountEnabled}
+                    onChange={(e) => setDiscountEnabled(e.target.checked)}
+                  />
+                  <span>Enable Linked Secondary Account Subscription Discounts</span>
+                </label>
+
+                <div className="grid grid-cols-3 gap-3">
+                  <div>
+                    <label className="block text-[11px] text-slate-400 mb-1">
+                      Account #2 Discount (%)
+                    </label>
+                    <input
+                      type="number"
+                      min={0}
+                      max={100}
+                      value={discountAcct2}
+                      onChange={(e) => setDiscountAcct2(Number(e.target.value))}
+                      className="w-full px-2.5 py-1.5 rounded bg-slate-950 border border-slate-800"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] text-slate-400 mb-1">
+                      Account #3 Discount (%)
+                    </label>
+                    <input
+                      type="number"
+                      min={0}
+                      max={100}
+                      value={discountAcct3}
+                      onChange={(e) => setDiscountAcct3(Number(e.target.value))}
+                      className="w-full px-2.5 py-1.5 rounded bg-slate-950 border border-slate-800"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] text-slate-400 mb-1">
+                      Account #4+ Discount (%)
+                    </label>
+                    <input
+                      type="number"
+                      min={0}
+                      max={100}
+                      value={discountAcct4}
+                      onChange={(e) => setDiscountAcct4(Number(e.target.value))}
+                      className="w-full px-2.5 py-1.5 rounded bg-slate-950 border border-slate-800"
+                    />
+                  </div>
+                </div>
+              </div>
+
               <button
                 type="submit"
-                className="px-5 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-semibold text-xs"
+                className="px-4 py-2 rounded-xl bg-amber-500 text-slate-950 font-bold text-xs"
               >
-                Save Platform Settings
+                Save Plans &amp; Multi-Account Discounts
               </button>
             </form>
-          </div>
-        )}
 
-        {/* TAB 6: LIVE SYSTEM ACTIVITY LOGS */}
-        {tab === 'logs' && (
-          <div className="space-y-4">
-            <div className="p-4 rounded-2xl border border-slate-800 bg-[#11131C]">
-              <div className="relative">
-                <Search className="w-4 h-4 text-slate-500 absolute left-3 top-2.5" />
+            <form
+              onSubmit={handleSaveReferralConfig}
+              className="lg:col-span-5 p-6 rounded-2xl border border-slate-800 bg-[#11131C] space-y-4 studio-surface"
+            >
+              <h2 className="text-base font-semibold">Referral Value Configuration</h2>
+              <p className="text-xs text-slate-400">
+                Active Rule: Referrals are the sole active source of value earned until Founders expand categories.
+              </p>
+
+              <label className="flex items-center gap-2 text-xs font-semibold cursor-pointer">
                 <input
-                  type="text"
-                  value={logSearch}
-                  onChange={(e) => setLogSearch(e.target.value)}
-                  placeholder="Filter timestamped system events…"
-                  className="w-full pl-9 pr-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs"
+                  type="checkbox"
+                  checked={referralEnabled}
+                  onChange={(e) => setReferralEnabled(e.target.checked)}
+                />
+                <span>Enable Referral Value Qualification</span>
+              </label>
+
+              <div>
+                <label className="block text-xs text-slate-400 mb-1">
+                  Value Awarded per Qualified Referral
+                </label>
+                <input
+                  type="number"
+                  min={1}
+                  value={valuePerReferral}
+                  onChange={(e) => setValuePerReferral(Number(e.target.value))}
+                  className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs"
                 />
               </div>
+
+              <button
+                type="submit"
+                className="px-4 py-2 rounded-xl bg-emerald-600 text-white keep-white font-bold text-xs"
+              >
+                Save Referral Rules
+              </button>
+            </form>
+          </div>
+        )}
+
+        {/* TAB 6: FOUNDER-ONLY REPORT ESCALATION AUDIT LOGS & ADMIN ACTIONS */}
+        {tab === 'logs' && (
+          <div className="space-y-6">
+            <div className="p-5 rounded-2xl border border-amber-500/35 bg-[#11131C] space-y-3 studio-surface">
+              <div className="flex items-center gap-2">
+                <ShieldCheck className="w-4 h-4 text-amber-400" />
+                <h2 className="text-base font-semibold">
+                  Founder-Only Report Escalation Audit Logs ({reportAuditLogs.length})
+                </h2>
+              </div>
+              <p className="text-xs text-slate-400">
+                Records every report submission, Dismiss, Resolve, Tag Pod Leader, Contact Pod Leader, Attend to This Later, and Pod Leader follow-up note. Hidden from Admins.
+              </p>
+
+              <div className="space-y-2 max-h-80 overflow-y-auto">
+                {reportAuditLogs.length === 0 ? (
+                  <div className="text-xs text-slate-500 py-4 text-center">
+                    No report audit records yet.
+                  </div>
+                ) : (
+                  reportAuditLogs.map((r: any) => (
+                    <div
+                      key={r.id}
+                      className="p-3 rounded-xl bg-slate-950/70 border border-slate-800 text-xs space-y-1"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="font-mono font-bold text-amber-300">{r.action_type}</span>
+                        <span className="text-[11px] text-slate-500">
+                          {new Date(r.created_at).toLocaleString()}
+                        </span>
+                      </div>
+                      <div className="text-slate-200">
+                        Report <code className="text-slate-400">{String(r.report_id).slice(0, 8)}</code> ·
+                        Reporter: <strong>{r.reporter_name || '—'}</strong> · Reported:{' '}
+                        <strong>{r.reported_creator_name || '—'}</strong> · Status:{' '}
+                        <span className="text-cyan-300">
+                          {r.previous_status || 'NEW'} → {r.new_status || 'OPEN'}
+                        </span>
+                      </div>
+                      <div className="text-[11px] text-slate-400">
+                        {r.acting_admin_name ? `Admin: ${r.acting_admin_name} · ` : ''}
+                        {r.target_pod_leader_name
+                          ? `Target Pod Leader: ${r.target_pod_leader_name} · `
+                          : ''}
+                        {r.note || ''}
+                      </div>
+                    </div>
+                  ))
+                )}
+              </div>
             </div>
 
-            <div className="rounded-2xl border border-slate-800 bg-[#11131C] overflow-x-auto">
-              <table className="w-full text-left text-xs">
-                <thead>
-                  <tr className="border-b border-slate-800 text-slate-400">
-                    <th className="p-3.5 font-medium">Timestamp</th>
-                    <th className="p-3.5 font-medium">Event</th>
-                    <th className="p-3.5 font-medium">Actor</th>
-                    <th className="p-3.5 font-medium">Metadata</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-800/70">
-                  {filteredLogs.map((l) => (
-                    <tr key={l.id}>
-                      <td className="p-3.5 font-mono text-[11px] text-slate-400 whitespace-nowrap">
-                        {new Date(l.created_at).toISOString().replace('T', ' ').slice(0, 19)} UTC
-                      </td>
-                      <td className="p-3.5 font-mono text-[11px] text-amber-300">{l.event_type}</td>
-                      <td className="p-3.5">{l.display_name || 'System Engine'}</td>
-                      <td className="p-3.5 font-mono text-[11px] text-slate-400 max-w-md truncate">
-                        {JSON.stringify(l.metadata || {})}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+            <div className="p-5 rounded-2xl border border-slate-800 bg-[#11131C] space-y-3 studio-surface">
+              <h2 className="text-base font-semibold">
+                Founder-Only Admin Actions Log ({adminActions.length})
+              </h2>
+              <div className="space-y-2 max-h-80 overflow-y-auto">
+                {adminActions.map((aa: any) => (
+                  <div
+                    key={aa.id}
+                    className="p-3 rounded-xl bg-slate-950/70 border border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs"
+                  >
+                    <div>
+                      <span className="font-mono font-bold text-rose-400">{aa.action_type}</span>
+                      <span className="text-slate-300 ml-2">by {aa.actor_name || 'System'}</span>
+                      <div className="text-[11px] text-slate-400 mt-0.5">{aa.reason}</div>
+                    </div>
+                    <span className="text-[11px] text-slate-500 shrink-0">
+                      {new Date(aa.created_at).toLocaleString()}
+                    </span>
+                  </div>
+                ))}
+              </div>
             </div>
           </div>
         )}
-      </main>
-
-      {/* Role Assignment Modal */}
-      {editingUser && (
-        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="w-full max-w-md rounded-2xl border border-slate-800 bg-[#11131C] p-6">
-            <div className="flex items-center justify-between mb-4">
-              <div>
-                <h3 className="text-base font-semibold flex items-center gap-2">
-                  <UserCheck className="w-4 h-4 text-amber-400" /> Manage User Roles
-                </h3>
-                <p className="text-xs text-slate-400 mt-0.5">
-                  {editingUser.display_name} ({editingUser.email})
-                </p>
-              </div>
-              <button
-                onClick={() => setEditingUser(null)}
-                className="p-1 text-slate-400 hover:text-white"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <form onSubmit={handleSaveUserRolesModal} className="space-y-3">
-              <div className="space-y-2 max-h-64 overflow-y-auto">
-                {allRoles.map((r) => {
-                  const checked = editingUserRoles.includes(r.slug);
-                  return (
-                    <label
-                      key={r.id}
-                      className="flex items-start gap-2.5 p-2.5 rounded-xl bg-slate-950 border border-slate-800 cursor-pointer text-xs"
-                    >
-                      <input
-                        type="checkbox"
-                        checked={checked}
-                        onChange={(e) => {
-                          if (e.target.checked) {
-                            setEditingUserRoles([...editingUserRoles, r.slug]);
-                          } else {
-                            setEditingUserRoles(editingUserRoles.filter((x) => x !== r.slug));
-                          }
-                        }}
-                        className="mt-0.5 accent-amber-500"
-                      />
-                      <div>
-                        <div className="font-medium text-slate-100">
-                          {r.name} <span className="text-slate-500 font-mono">({r.slug})</span>
-                        </div>
-                        <div className="text-[11px] text-slate-400">{r.description}</div>
-                      </div>
-                    </label>
-                  );
-                })}
-              </div>
-
-              <div className="flex justify-end gap-2 pt-3 border-t border-slate-800">
-                <button
-                  type="button"
-                  onClick={() => setEditingUser(null)}
-                  className="px-4 py-2 rounded-xl border border-slate-800 text-xs"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  className="px-4 py-2 rounded-xl bg-amber-500 text-slate-950 font-semibold text-xs"
-                >
-                  Save Roles
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
+      </div>
     </div>
   );
 }

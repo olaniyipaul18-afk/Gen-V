@@ -1,10 +1,13 @@
 import bcrypt from 'bcryptjs';
 import { query } from './client.js';
-import { encryptAtRest } from '../lib/crypto.js';
+import { decryptAtRest, encryptAtRest, hashPhoneForLookup } from '../lib/crypto.js';
 import {
   computeEndOfDayForTimezone,
   computeRankFromSubscribers,
+  DEFAULT_SUBSCRIPTION_PLANS,
+  rebalanceAllPodsAndAssignUnassigned,
   recalculateLeaderboards,
+  syncCreatorVideoCount,
   syncMilestonesAndRank,
 } from '../services/engine.js';
 
@@ -1508,7 +1511,7 @@ export async function seedDatabaseIfEmpty(): Promise<void> {
   await query(
     `INSERT INTO notifications (user_id, notif_type, title, body, action_tab, is_read)
      VALUES
-       ($1, 'DAILY_ASSIGNMENTS', 'Today''s 3 Peer Assignments Are Ready (1/3 Completed)', 'Complete your remaining 2 subscriptions before 11:59 PM (Africa/Lagos) to keep your 14-day streak active.', 'actions', FALSE),
+       ($1, 'DAILY_ASSIGNMENTS', 'Today''s 3 Channel Discovery Check-Ins Are Ready (1/3 Completed)', 'Complete your remaining 2 channel discovery check-ins before 11:59 PM (Africa/Lagos).', 'actions', FALSE),
        ($1, 'MILESTONE_REACHED', '3 Subscribers Away from Riser Rank (250)', 'You are at 247 of 1,000 subscribers. Stay consistent this week.', 'growth', FALSE),
        ($2, 'POD_ALERT', 'Paused Member in Pod 01: Dami Street Kitchen', 'Dami Street Kitchen was paused automatically after 48 hours of missed actions. Reach out via WhatsApp from your Pod view.', 'pod-leader', FALSE),
        ($3, 'ADMIN_MESSAGE', 'Open Reports & Appeals Queue', 'Review open member reports and status appeals within the 72-hour response window.', 'admin', FALSE),
@@ -1534,30 +1537,61 @@ export async function seedDatabaseIfEmpty(): Promise<void> {
 
 /**
  * Idempotent non-destructive upgrade routine executed on every boot (both fresh and existing DBs)
- * to ensure ₦1,000 pricing, quarterly audit recurrence, automation controller config, and isolated
- * Founder accounts exist without wiping existing user or payment records.
+ * to enforce role naming ("Founders" / "Admin"), 5 Admins x 6 Pods supervision, <= 20 Pod capacity,
+ * 4-plan subscriptions, multi-account discount config, referral phone hashes, video count sync,
+ * and isolated Founder accounts without wiping existing user or payment records.
  */
 export async function ensureUpgradesAndFounderAccounts(): Promise<void> {
-  // 1. Ensure 5 system roles have proper permission_tier & is_system_role
+  // 1. Ensure system roles use exact required names ("Founders", "Admin", "Pod Leader", "Creator")
   const coreRoles = [
     { slug: 'creator', name: 'Creator', tier: 'creator', desc: 'Active GEN V YouTube creator.' },
-    { slug: 'pod_leader', name: 'Pod Leader', tier: 'pod_leader', desc: 'Coordinates a 40-creator Pod and conducts quarterly audits.' },
-    { slug: 'admin_moderator', name: 'Admin Moderator', tier: 'admin_moderator', desc: 'Reviews reports and appeals.' },
-    { slug: 'community_admin', name: 'Community Admin', tier: 'community_admin', desc: 'Supervises platform operations and automation.' },
-    { slug: 'founder', name: 'Founder', tier: 'founder', desc: 'Executive Founder authority across the entire GEN V platform.' },
+    {
+      slug: 'pod_leader',
+      name: 'Pod Leader',
+      tier: 'pod_leader',
+      desc: 'Coordinates a 20-creator Pod, reviews tagged reports, and conducts quarterly audits.',
+    },
+    {
+      slug: 'admin_moderator',
+      name: 'Admin',
+      tier: 'admin_moderator',
+      desc: 'Supervises assigned Pods, manages reports, tags Pod Leaders, and drafts broadcasts for Founder approval.',
+    },
+    {
+      slug: 'community_admin',
+      name: 'Admin',
+      tier: 'community_admin',
+      desc: 'Supervises assigned Pods, manages reports, tags Pod Leaders, and drafts broadcasts for Founder approval.',
+    },
+    {
+      slug: 'founder',
+      name: 'Founders',
+      tier: 'founder',
+      desc: 'Executive Founders authority across the entire GEN V platform.',
+    },
   ];
   for (const r of coreRoles) {
     await query(
       `INSERT INTO roles (slug, name, description, permission_tier, is_system_role)
        VALUES ($1, $2, $3, $4, TRUE)
        ON CONFLICT (slug) DO UPDATE SET
+         name = EXCLUDED.name,
+         description = EXCLUDED.description,
          permission_tier = EXCLUDED.permission_tier,
          is_system_role = TRUE`,
       [r.slug, r.name, r.desc, r.tier]
     );
   }
 
-  // 2. Ensure monthly_fee_ngn is updated from legacy 500 -> 1000 and description updated
+  // 2. Ensure core system_settings for 20-member Pod cap, 4 Subscription Plans, Multi-Account Discounts, Referrals & Quarterly Rotation
+  await query(
+    `INSERT INTO system_settings (key, value_json, description)
+     VALUES ('pod_capacity', '{"value":20}'::jsonb, 'Maximum creators per Pod (20 in foundation phase)')
+     ON CONFLICT (key) DO UPDATE SET
+       value_json = '{"value":20}'::jsonb,
+       description = 'Maximum creators per Pod (20 in foundation phase)'`
+  );
+
   await query(
     `INSERT INTO system_settings (key, value_json, description)
      VALUES ('monthly_fee_ngn', '{"value":1000}'::jsonb, 'Monthly GEN V membership subscription in Naira (₦1,000)')
@@ -1567,7 +1601,61 @@ export async function ensureUpgradesAndFounderAccounts(): Promise<void> {
   );
 
   await query(
+    `INSERT INTO system_settings (key, value_json, description)
+     VALUES ('subscription_plans_config', $1::jsonb, 'Four GEN V subscription plans (Monthly, Quarterly, Six Months, Annual)')
+     ON CONFLICT (key) DO NOTHING`,
+    [JSON.stringify({ plans: DEFAULT_SUBSCRIPTION_PLANS })]
+  );
+
+  await query(
+    `INSERT INTO system_settings (key, value_json, description)
+     VALUES ('multi_account_discount_config', $1::jsonb, 'Founder-configurable multi-account discount tiers (default 0% until approved by Founders)')
+     ON CONFLICT (key) DO NOTHING`,
+    [
+      JSON.stringify({
+        enabled: false,
+        tiers: [
+          { accountNumber: 2, discountPct: 0 },
+          { accountNumber: 3, discountPct: 0 },
+          { accountNumber: 4, discountPct: 0 },
+        ],
+      }),
+    ]
+  );
+
+  await query(
+    `INSERT INTO system_settings (key, value_json, description)
+     VALUES ('referral_config', $1::jsonb, 'Referral value configuration (1 successful referral = 1 value)')
+     ON CONFLICT (key) DO NOTHING`,
+    [JSON.stringify({ enabled: true, valuePerReferral: 1, futureCategoriesEnabled: false })]
+  );
+
+  const nextRotIso = new Date(Date.now() + 90 * 24 * 3600 * 1000).toISOString();
+  await query(
+    `INSERT INTO system_settings (key, value_json, description)
+     VALUES ('pod_rotation_config', $1::jsonb, 'Automatic Quarterly Pod Rotation configuration (90 days, <= 20 members/Pod)')
+     ON CONFLICT (key) DO NOTHING`,
+    [
+      JSON.stringify({
+        autoRotationEnabled: true,
+        intervalDays: 90,
+        maxPodCapacity: 20,
+        lastRotationAt: null,
+        nextRotationDueAt: nextRotIso,
+      }),
+    ]
+  );
+
+  await query(
     `UPDATE subscription_payments SET amount_ngn = 1000 WHERE provider = 'DEMO_GRANT' AND amount_ngn = 500`
+  );
+  await query(
+    `UPDATE subscription_payments SET status = 'SUCCESSFUL', verified_at = COALESCE(verified_at, created_at) WHERE status = 'PAID'`
+  );
+  await query(
+    `UPDATE creator_profiles
+     SET subscription_expires_at = COALESCE(subscription_expires_at, NOW() + INTERVAL '30 days')
+     WHERE membership_status = 'ACTIVE' AND subscription_expires_at IS NULL`
   );
 
   await query(
@@ -1593,20 +1681,29 @@ export async function ensureUpgradesAndFounderAccounts(): Promise<void> {
         accountabilityEnforcementEnabled: true,
         leaderboardSyncEnabled: true,
         quarterlyAuditAlertsEnabled: true,
+        quarterlyPodRotationEnabled: true,
         lastAutoCycleDate: todayIso,
         lastHeartbeatAt: new Date().toISOString(),
       }),
     ]
   );
 
-  // 3. Ensure pods have next_policy_audit_due_at populated on 90-day quarterly schedule
+  // 3. Enforce Pod capacity = 20 and quarterly policy audit timestamps
+  await query(`UPDATE pods SET capacity = 20`);
   await query(
     `UPDATE pods
      SET next_policy_audit_due_at = COALESCE(last_policy_audit_at, NOW()) + INTERVAL '90 days'
      WHERE next_policy_audit_due_at IS NULL`
   );
 
-  // 4. Clear any legacy PENDING_REVIEW verification records so no member is stuck waiting on removed Pod Leader manual review
+  // 4. Remove "First Scheduled Upload" / legacy scheduled upload achievement badges (Part 7.2)
+  await query(
+    `DELETE FROM achievements
+     WHERE badge_slug IN ('first_scheduled_upload', 'first_upload_on_time')
+        OR badge_name ILIKE '%Scheduled Upload%'`
+  );
+
+  // 5. Clear legacy PENDING_REVIEW verification records & mark seeded YouTube channels google_oauth_verified
   await query(
     `UPDATE verification_records
      SET status = 'APPROVED', method = 'CENTRAL_SYSTEM_VERIFIED', reviewed_at = COALESCE(reviewed_at, NOW())
@@ -1616,11 +1713,22 @@ export async function ensureUpgradesAndFounderAccounts(): Promise<void> {
     `UPDATE assignments SET status = 'VERIFIED', completed_at = COALESCE(completed_at, NOW())
      WHERE status = 'SUBMITTED_PROOF'`
   );
+  await query(
+    `UPDATE youtube_channels
+     SET google_oauth_verified = TRUE, verification_mode = 'OAUTH_API'
+     WHERE verification_status = 'VERIFIED' AND google_oauth_verified = FALSE`
+  );
+  await query(
+    `UPDATE users
+     SET google_id = 'google-seeded-' || id::text
+     WHERE google_id IS NULL AND id IN (SELECT user_id FROM profiles WHERE onboarding_completed = TRUE)`
+  );
 
-  // 5. Provision isolated Founder accounts (Paul Olaniyi & Korede Fagbola)
+  // 6. Provision isolated 2 Founder accounts (Paul Olaniyi & Korede Fagbola — preserved untouched)
   const founderPassHash = await bcrypt.hash('Founder2026!', 10);
   const founderRoleRes = await query<{ id: number }>(`SELECT id FROM roles WHERE slug = 'founder'`);
   const adminRoleRes = await query<{ id: number }>(`SELECT id FROM roles WHERE slug = 'community_admin'`);
+  const modRoleRes = await query<{ id: number }>(`SELECT id FROM roles WHERE slug = 'admin_moderator'`);
   const creatorRoleRes = await query<{ id: number }>(`SELECT id FROM roles WHERE slug = 'creator'`);
 
   const foundersList = [
@@ -1629,14 +1737,12 @@ export async function ensureUpgradesAndFounderAccounts(): Promise<void> {
       fullName: 'Paul Olaniyi',
       displayName: 'Paul Olaniyi (Co-Founder)',
       city: 'Ibadan',
-      handle: '@PaulOlaniyiFounder',
     },
     {
       email: 'korede.founder@genv.africa',
       fullName: 'Korede Fagbola',
       displayName: 'Korede Fagbola (Founder)',
       city: 'Lagos',
-      handle: '@KoredeFagbolaFounder',
     },
   ];
 
@@ -1666,13 +1772,26 @@ export async function ensureUpgradesAndFounderAccounts(): Promise<void> {
 
       await query(
         `INSERT INTO creator_profiles (user_id, member_status, membership_status, current_rank, reciprocity_balance)
-         VALUES ($1, 'ACTIVE', 'WAIVED', 'Icon', 10)
+         VALUES ($1, 'ACTIVE', 'WAIVED', 'Icon', 0)
          ON CONFLICT (user_id) DO NOTHING`,
         [fUid]
       );
     }
 
-    for (const rId of [creatorRoleRes.rows[0]?.id, adminRoleRes.rows[0]?.id, founderRoleRes.rows[0]?.id]) {
+    // Keep Founders distinct from the 5 Admin accounts
+    if (adminRoleRes.rows[0]?.id) {
+      await query(`DELETE FROM user_roles WHERE user_id = $1 AND role_id = $2`, [
+        fUid,
+        adminRoleRes.rows[0].id,
+      ]);
+    }
+    if (modRoleRes.rows[0]?.id) {
+      await query(`DELETE FROM user_roles WHERE user_id = $1 AND role_id = $2`, [
+        fUid,
+        modRoleRes.rows[0].id,
+      ]);
+    }
+    for (const rId of [creatorRoleRes.rows[0]?.id, founderRoleRes.rows[0]?.id]) {
       if (rId) {
         await query(
           `INSERT INTO user_roles (user_id, role_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`,
@@ -1681,4 +1800,88 @@ export async function ensureUpgradesAndFounderAccounts(): Promise<void> {
       }
     }
   }
+
+  // 7. Ensure 5 Admin accounts exist, and assign each Admin to oversee 6 Pods (Pods 1-6, 7-12, 13-18, 19-24, 25-30)
+  const adminCandidates = [
+    'moderator@genv.africa',
+    'admin@genv.africa',
+    'amaka@genv.africa',
+    'femi@genv.africa',
+    'zainab@genv.africa',
+  ];
+  const resolvedAdminIds: string[] = [];
+  for (const email of adminCandidates) {
+    const uRes = await query<{ id: string }>(`SELECT id FROM users WHERE email = $1`, [email]);
+    if (uRes.rows[0]?.id && adminRoleRes.rows[0]?.id) {
+      const uid = uRes.rows[0].id;
+      await query(
+        `INSERT INTO user_roles (user_id, role_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`,
+        [uid, adminRoleRes.rows[0].id]
+      );
+      resolvedAdminIds.push(uid);
+    }
+  }
+
+  if (resolvedAdminIds.length > 0) {
+    for (let i = 0; i < resolvedAdminIds.length; i++) {
+      const adminId = resolvedAdminIds[i];
+      const startPod = i * 6 + 1;
+      const endPod = startPod + 5;
+      await query(
+        `UPDATE pods SET supervising_admin_id = $1 WHERE pod_number BETWEEN $2 AND $3`,
+        [adminId, startPod, endPod]
+      );
+    }
+  }
+
+  // 8. Backfill phone_hash on all profiles for exact Referrer's Phone Number validation
+  const phoneRows = await query<{ user_id: string; phone_encrypted: string | null }>(
+    `SELECT user_id, phone_encrypted FROM profiles WHERE phone_encrypted IS NOT NULL AND phone_hash IS NULL`
+  );
+  for (const pr of phoneRows.rows) {
+    const plain = decryptAtRest(pr.phone_encrypted);
+    const pHash = hashPhoneForLookup(plain);
+    if (pHash) {
+      await query(`UPDATE profiles SET phone_hash = $2 WHERE user_id = $1`, [pr.user_id, pHash]);
+    }
+  }
+
+  // 9. Rebalance Pods to <= 20 capacity & ensure 0 onboarded creators are Unassigned
+  await rebalanceAllPodsAndAssignUnassigned();
+
+  // 10. Sync creator_goals.baseline_videos_count + seed sample Video Log entries for creator@genv.africa if empty
+  const tundeRes = await query<{ id: string }>(`SELECT id FROM users WHERE email = 'creator@genv.africa'`);
+  if (tundeRes.rows[0]?.id) {
+    const tid = tundeRes.rows[0].id;
+    const vCnt = await query<{ cnt: number }>(`SELECT COUNT(*)::int AS cnt FROM video_logs WHERE user_id = $1`, [tid]);
+    if ((vCnt.rows[0]?.cnt ?? 0) === 0) {
+      const chRes = await query<{ videos_count: number }>(
+        `SELECT videos_count FROM youtube_channels WHERE user_id = $1`,
+        [tid]
+      );
+      const totalV = Math.max(2, Number(chRes.rows[0]?.videos_count ?? 29));
+      await query(
+        `UPDATE creator_goals SET baseline_videos_count = $2 WHERE user_id = $1`,
+        [tid, totalV - 2]
+      );
+      await query(
+        `INSERT INTO video_logs (user_id, video_title, video_url, published_at, notes)
+         VALUES
+           ($1, 'Building Local AI Agents on a Budget Laptop in Nigeria', 'https://www.youtube.com/watch?v=genv-ai-01', CURRENT_DATE - INTERVAL '6 days', 'Strong 68% 30-second retention hook'),
+           ($1, 'My Complete ₦85k Desk Lighting & Audio Setup Breakdown', 'https://www.youtube.com/watch?v=genv-studio-02', CURRENT_DATE - INTERVAL '2 days', 'Studio breakdown episode')`,
+        [tid]
+      );
+      await syncCreatorVideoCount(tid);
+    }
+  }
+
+  // Align baseline_videos_count for all other existing creators so Video Log additions/deletions stay exact
+  await query(
+    `UPDATE creator_goals cg
+     SET baseline_videos_count = GREATEST(
+       0,
+       COALESCE((SELECT yc.videos_count FROM youtube_channels yc WHERE yc.user_id = cg.user_id), cg.baseline_videos_count)
+       - (SELECT COUNT(*)::int FROM video_logs vl WHERE vl.user_id = cg.user_id)
+     )`
+  );
 }

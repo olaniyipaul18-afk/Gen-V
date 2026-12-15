@@ -10,11 +10,11 @@ export const podLeaderRouter = Router();
 podLeaderRouter.use(requireAuth, requireRole('pod_leader', 'admin_moderator', 'community_admin', 'founder'));
 
 async function resolveManagedPodId(userId: string, roles: string[], requestedPodId?: string) {
-  const isAdmin =
+  const isAdminOrFounder =
     roles.includes('admin_moderator') ||
     roles.includes('community_admin') ||
     roles.includes('founder');
-  if (requestedPodId && isAdmin) {
+  if (requestedPodId && isAdminOrFounder) {
     return requestedPodId;
   }
   const ownLead = await query<{ id: string }>(
@@ -23,7 +23,7 @@ async function resolveManagedPodId(userId: string, roles: string[], requestedPod
   );
   if (ownLead.rows[0]?.id) return ownLead.rows[0].id;
 
-  if (isAdmin) {
+  if (isAdminOrFounder) {
     const firstActive = await query<{ id: string }>(
       `SELECT id FROM pods WHERE is_active = TRUE ORDER BY pod_number ASC LIMIT 1`
     );
@@ -32,16 +32,47 @@ async function resolveManagedPodId(userId: string, roles: string[], requestedPod
   return null;
 }
 
-// Pod Leader Studio Overview (no manual verification proofs, no pause permissions, no Balance/Leader Action columns)
+// Pod Leader Studio Overview (<= 20 capacity + Tagged Reports from Admins!)
 podLeaderRouter.get('/pod-leader/overview', async (req, res) => {
+  const userId = req.user!.id;
   const podId = await resolveManagedPodId(
-    req.user!.id,
+    userId,
     req.user!.roles,
     req.query.podId as string | undefined
   );
 
+  const taggedReportsRes = await query<any>(
+    `SELECT
+       r.id,
+       r.target_user_id,
+       r.category,
+       r.description,
+       r.evidence_url,
+       r.status,
+       r.resolution_note,
+       r.tagged_at,
+       r.created_at,
+       tp.display_name AS target_name,
+       tcp.member_status AS target_status,
+       tyc.channel_name AS target_channel_name,
+       tyc.channel_url AS target_channel_url,
+       ap.display_name AS tagged_by_admin_name,
+       pods.pod_number,
+       pods.name AS pod_name
+     FROM reports r
+     JOIN profiles tp ON tp.user_id = r.target_user_id
+     JOIN creator_profiles tcp ON tcp.user_id = r.target_user_id
+     LEFT JOIN youtube_channels tyc ON tyc.user_id = r.target_user_id
+     LEFT JOIN profiles ap ON ap.user_id = r.assigned_moderator_id
+     LEFT JOIN pod_members pm ON pm.user_id = r.target_user_id
+     LEFT JOIN pods ON pods.id = pm.pod_id
+     WHERE r.tagged_pod_leader_id = $1
+     ORDER BY COALESCE(r.tagged_at, r.created_at) DESC`,
+    [userId]
+  );
+
   if (!podId) {
-    res.json({ pod: null, members: [] });
+    res.json({ pod: null, members: [], taggedReports: taggedReportsRes.rows });
     return;
   }
 
@@ -49,6 +80,7 @@ podLeaderRouter.get('/pod-leader/overview', async (req, res) => {
     query<any>(
       `SELECT
          pods.*,
+         LEAST(20, pods.capacity)::int AS capacity,
          COALESCE(
            pods.next_policy_audit_due_at,
            COALESCE(pods.last_policy_audit_at, pods.created_at) + INTERVAL '90 days'
@@ -60,20 +92,19 @@ podLeaderRouter.get('/pod-leader/overview', async (req, res) => {
     query<any>(
       `SELECT
          u.id AS user_id,
-         u.is_demo,
          p.display_name,
          p.city,
          p.phone_encrypted,
          pm.role_in_pod,
          cp.member_status,
          cp.current_rank,
-         cp.current_streak,
          cp.posting_frequency_monthly,
          n.name AS niche_name,
          yc.channel_name,
          yc.channel_handle,
          yc.channel_url,
          yc.subscribers_count,
+         yc.videos_count,
          COALESCE(cm.daily_actions_completed, 0)::int AS weekly_actions_done,
          COALESCE(cm.daily_actions_target, 21)::int AS weekly_actions_target,
          COALESCE(cm.videos_published, 0)::int AS weekly_videos_published,
@@ -88,7 +119,7 @@ podLeaderRouter.get('/pod-leader/overview', async (req, res) => {
        WHERE pm.pod_id = $1
        ORDER BY
          CASE WHEN cp.member_status = 'PAUSED' THEN 0 WHEN cp.member_status = 'WARNING' THEN 1 ELSE 2 END ASC,
-         cp.current_streak DESC`,
+         yc.subscribers_count DESC`,
       [podId]
     ),
   ]);
@@ -96,7 +127,6 @@ podLeaderRouter.get('/pod-leader/overview', async (req, res) => {
   const pod = podRes.rows[0] || null;
   const podName = pod?.name;
 
-  // Never expose raw phone numbers; provide functional WhatsApp outreach URL strictly for PAUSED accounts
   const sanitizedMembers = membersRes.rows.map((m) => {
     const { phone_encrypted, ...rest } = m;
     const whatsappOutreachUrl =
@@ -112,13 +142,124 @@ podLeaderRouter.get('/pod-leader/overview', async (req, res) => {
   res.json({
     pod,
     members: sanitizedMembers,
+    taggedReports: taggedReportsRes.rows,
   });
 });
 
-// Explicitly block any attempt by Pod Leaders to pause or modify member account status
+// Open a specific report tagged to this Pod Leader (Confidentiality preserved — reporter identity hidden)
+podLeaderRouter.get('/pod-leader/reports/:id', async (req, res) => {
+  const userId = req.user!.id;
+  const reportId = String(req.params.id);
+
+  const repRes = await query<any>(
+    `SELECT
+       r.id,
+       r.target_user_id,
+       r.category,
+       r.description,
+       r.evidence_url,
+       r.status,
+       r.resolution_note,
+       r.tagged_at,
+       r.created_at,
+       tp.display_name AS target_name,
+       tcp.member_status AS target_status,
+       tyc.channel_name AS target_channel_name,
+       tyc.channel_url AS target_channel_url,
+       ap.display_name AS tagged_by_admin_name,
+       pods.pod_number,
+       pods.name AS pod_name
+     FROM reports r
+     JOIN profiles tp ON tp.user_id = r.target_user_id
+     JOIN creator_profiles tcp ON tcp.user_id = r.target_user_id
+     LEFT JOIN youtube_channels tyc ON tyc.user_id = r.target_user_id
+     LEFT JOIN profiles ap ON ap.user_id = r.assigned_moderator_id
+     LEFT JOIN pod_members pm ON pm.user_id = r.target_user_id
+     LEFT JOIN pods ON pods.id = pm.pod_id
+     WHERE r.id = $1 AND r.tagged_pod_leader_id = $2`,
+    [reportId, userId]
+  );
+
+  if (repRes.rows.length === 0) {
+    res.status(403).json({
+      error: 'You can only open reports specifically tagged to you as the current Pod Leader.',
+    });
+    return;
+  }
+
+  res.json({ report: repRes.rows[0] });
+});
+
+// Record Pod Leader Review Note on a Tagged Report (writes to Founder-only report_audit_logs)
+podLeaderRouter.post('/pod-leader/reports/:id/review-note', async (req, res) => {
+  const userId = req.user!.id;
+  const reportId = String(req.params.id);
+  const { note = '' } = req.body || {};
+
+  const cleanNote = String(note).trim();
+  if (!cleanNote || cleanNote.length < 4) {
+    res.status(400).json({ error: 'Enter a review note for the Admin team.' });
+    return;
+  }
+
+  const repRes = await query<{
+    id: string;
+    reporter_user_id: string;
+    target_user_id: string;
+    status: string;
+    assigned_moderator_id: string | null;
+  }>(
+    `SELECT id, reporter_user_id, target_user_id, status, assigned_moderator_id
+     FROM reports
+     WHERE id = $1 AND tagged_pod_leader_id = $2`,
+    [reportId, userId]
+  );
+
+  if (repRes.rows.length === 0) {
+    res.status(403).json({ error: 'Report is not tagged to your Pod Leader account.' });
+    return;
+  }
+
+  const rep = repRes.rows[0];
+  await query(
+    `UPDATE reports
+     SET resolution_note = CASE
+       WHEN COALESCE(resolution_note, '') = '' THEN $2
+       ELSE resolution_note || ' | Pod Leader note: ' || $2
+     END
+     WHERE id = $1`,
+    [reportId, cleanNote]
+  );
+
+  await query(
+    `INSERT INTO report_audit_logs (
+       report_id, reporter_user_id, reported_user_id, action_type, tagged_pod_leader_id,
+       previous_status, new_status, note
+     ) VALUES ($1, $2, $3, 'POD_LEADER_REVIEW_NOTE', $4, $5, $5, $6)`,
+    [reportId, rep.reporter_user_id, rep.target_user_id, userId, rep.status, cleanNote]
+  );
+
+  if (rep.assigned_moderator_id) {
+    await query(
+      `INSERT INTO notifications (user_id, notif_type, title, body, action_tab)
+       VALUES ($1, 'REPORT_TAGGED', 'Pod Leader Responded to Tagged Report', $2, 'admin')`,
+      [rep.assigned_moderator_id, `${req.user!.displayName} added a review note: "${cleanNote}"`]
+    );
+  }
+
+  res.json({ ok: true, message: 'Pod Leader review note recorded and shared with the Admin team.' });
+});
+
+// Explicitly block Pod Leaders from changing member status or Pod assignments (Part 1.2 & Part 5)
 podLeaderRouter.post('/pod-leader/members/:userId/status', (_req, res) => {
   res.status(403).json({
     error: 'Account pausing is managed automatically by the system. Pod Leaders cannot pause member accounts.',
+  });
+});
+
+podLeaderRouter.post('/pod-leader/members/:userId/pod', (_req, res) => {
+  res.status(403).json({
+    error: 'Pod assignments are managed automatically by the platform and Founders. Pod Leaders cannot manually reassign Pods.',
   });
 });
 
@@ -146,10 +287,16 @@ podLeaderRouter.post('/pod-leader/audit', async (req, res) => {
   );
 
   if (flaggedTargetUserId && violationDescription && String(violationDescription).trim().length >= 5) {
-    await query(
+    const repIns = await query<{ id: string }>(
       `INSERT INTO reports (reporter_user_id, target_user_id, category, description, status, sla_due_at)
-       VALUES ($1, $2, 'POD_AUDIT_FLAG', $3, 'OPEN', NOW() + INTERVAL '72 hours')`,
+       VALUES ($1, $2, 'POD_AUDIT_FLAG', $3, 'OPEN', NOW() + INTERVAL '72 hours')
+       RETURNING id`,
       [req.user!.id, flaggedTargetUserId, String(violationDescription).trim()]
+    );
+    await query(
+      `INSERT INTO report_audit_logs (report_id, reporter_user_id, reported_user_id, action_type, previous_status, new_status, note)
+       VALUES ($1, $2, $3, 'REPORT_SUBMITTED', NULL, 'OPEN', 'Quarterly Pod Channel Policy Audit flag')`,
+      [repIns.rows[0].id, req.user!.id, flaggedTargetUserId]
     );
   }
 

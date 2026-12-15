@@ -160,9 +160,68 @@ ALTER TABLE roles DROP CONSTRAINT IF EXISTS roles_slug_check;
 ALTER TABLE roles ADD COLUMN IF NOT EXISTS permission_tier TEXT NOT NULL DEFAULT 'creator';
 ALTER TABLE roles ADD COLUMN IF NOT EXISTS is_system_role BOOLEAN NOT NULL DEFAULT FALSE;
 ALTER TABLE roles ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ NOT NULL DEFAULT NOW();
+
+ALTER TABLE users ADD COLUMN IF NOT EXISTS primary_account_id UUID REFERENCES users(id) ON DELETE SET NULL;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS account_sequence INTEGER NOT NULL DEFAULT 1;
+
 ALTER TABLE profiles ADD COLUMN IF NOT EXISTS alt_phone_encrypted TEXT;
+ALTER TABLE profiles ADD COLUMN IF NOT EXISTS phone_hash TEXT;
+ALTER TABLE profiles ADD COLUMN IF NOT EXISTS referred_by_phone TEXT;
+
+ALTER TABLE creator_profiles ADD COLUMN IF NOT EXISTS referral_value_earned INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE creator_profiles ADD COLUMN IF NOT EXISTS subscription_plan TEXT NOT NULL DEFAULT 'MONTHLY';
+ALTER TABLE creator_profiles ADD COLUMN IF NOT EXISTS subscription_expires_at TIMESTAMPTZ;
+ALTER TABLE creator_profiles DROP CONSTRAINT IF EXISTS creator_profiles_membership_status_check;
+ALTER TABLE creator_profiles ADD CONSTRAINT creator_profiles_membership_status_check
+  CHECK (membership_status IN ('PENDING', 'ACTIVE', 'PAST_DUE', 'EXPIRED', 'WAIVED'));
+
+ALTER TABLE youtube_channels ADD COLUMN IF NOT EXISTS google_oauth_verified BOOLEAN NOT NULL DEFAULT FALSE;
+
+ALTER TABLE pods ADD COLUMN IF NOT EXISTS supervising_admin_id UUID REFERENCES users(id) ON DELETE SET NULL;
 ALTER TABLE pods ADD COLUMN IF NOT EXISTS next_policy_audit_due_at TIMESTAMPTZ DEFAULT (NOW() + INTERVAL '90 days');
+ALTER TABLE pods ALTER COLUMN capacity SET DEFAULT 20;
+
+ALTER TABLE subscription_payments ADD COLUMN IF NOT EXISTS plan_code TEXT NOT NULL DEFAULT 'MONTHLY';
+ALTER TABLE subscription_payments ADD COLUMN IF NOT EXISTS duration_days INTEGER NOT NULL DEFAULT 30;
+ALTER TABLE subscription_payments ADD COLUMN IF NOT EXISTS base_amount_ngn INTEGER NOT NULL DEFAULT 1000;
+ALTER TABLE subscription_payments ADD COLUMN IF NOT EXISTS savings_ngn INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE subscription_payments ADD COLUMN IF NOT EXISTS discount_pct NUMERIC(5,2) NOT NULL DEFAULT 0;
+ALTER TABLE subscription_payments ADD COLUMN IF NOT EXISTS discount_amount_ngn INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE subscription_payments ADD COLUMN IF NOT EXISTS verified_at TIMESTAMPTZ;
 ALTER TABLE subscription_payments ALTER COLUMN amount_ngn SET DEFAULT 1000;
+ALTER TABLE subscription_payments DROP CONSTRAINT IF EXISTS subscription_payments_provider_check;
+ALTER TABLE subscription_payments ADD CONSTRAINT subscription_payments_provider_check
+  CHECK (provider IN ('PAYSTACK', 'MANUAL_ADMIN', 'DEMO_GRANT', 'VERIFIED_GATEWAY'));
+ALTER TABLE subscription_payments DROP CONSTRAINT IF EXISTS subscription_payments_status_check;
+ALTER TABLE subscription_payments ADD CONSTRAINT subscription_payments_status_check
+  CHECK (status IN ('PENDING', 'SUCCESSFUL', 'PAID', 'FAILED', 'EXPIRED'));
+
+ALTER TABLE reports ADD COLUMN IF NOT EXISTS tagged_pod_leader_id UUID REFERENCES users(id) ON DELETE SET NULL;
+ALTER TABLE reports ADD COLUMN IF NOT EXISTS tagged_pod_id UUID REFERENCES pods(id) ON DELETE SET NULL;
+ALTER TABLE reports ADD COLUMN IF NOT EXISTS tagged_at TIMESTAMPTZ;
+ALTER TABLE reports ADD COLUMN IF NOT EXISTS tagged_by_admin_id UUID REFERENCES users(id) ON DELETE SET NULL;
+ALTER TABLE reports ADD COLUMN IF NOT EXISTS contacted_pod_leader_at TIMESTAMPTZ;
+ALTER TABLE reports ADD COLUMN IF NOT EXISTS deferred_at TIMESTAMPTZ;
+ALTER TABLE reports ADD COLUMN IF NOT EXISTS pod_leader_response TEXT;
+ALTER TABLE reports ADD COLUMN IF NOT EXISTS pod_leader_responded_at TIMESTAMPTZ;
+ALTER TABLE reports DROP CONSTRAINT IF EXISTS reports_status_check;
+ALTER TABLE reports ADD CONSTRAINT reports_status_check
+  CHECK (status IN ('OPEN', 'UNDER_REVIEW', 'DEFERRED', 'ESCALATED_TO_POD_LEADER', 'RESOLVED', 'DISMISSED'));
+
+ALTER TABLE notifications DROP CONSTRAINT IF EXISTS notifications_notif_type_check;
+ALTER TABLE notifications ADD CONSTRAINT notifications_notif_type_check
+  CHECK (notif_type IN ('DAILY_ASSIGNMENTS', 'DEADLINE_APPROACHING', 'MILESTONE_REACHED', 'WEEKLY_COMMITMENT', 'ACCOUNT_STATUS', 'ADMIN_MESSAGE', 'POD_ALERT', 'POD_ROTATION', 'REPORT_TAGGED', 'BROADCAST_APPROVAL', 'REFERRAL_REWARD', 'EVENT_REMINDER'));
+
+ALTER TABLE messages ADD COLUMN IF NOT EXISTS approval_status TEXT NOT NULL DEFAULT 'PENDING_APPROVAL';
+ALTER TABLE messages ADD COLUMN IF NOT EXISTS approved_by_founder_id UUID REFERENCES users(id) ON DELETE SET NULL;
+ALTER TABLE messages ADD COLUMN IF NOT EXISTS approved_at TIMESTAMPTZ;
+ALTER TABLE messages ADD COLUMN IF NOT EXISTS rejection_reason TEXT;
+ALTER TABLE messages ADD COLUMN IF NOT EXISTS dispatched_at TIMESTAMPTZ;
+ALTER TABLE messages ADD COLUMN IF NOT EXISTS recipient_count INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE messages DROP CONSTRAINT IF EXISTS messages_recipient_scope_check;
+ALTER TABLE messages ADD CONSTRAINT messages_recipient_scope_check
+  CHECK (recipient_scope IN ('INDIVIDUAL', 'INDIVIDUAL_CREATOR', 'INDIVIDUAL_POD_LEADER', 'POD', 'ALL_CREATORS', 'POD_LEADERS', 'ALL_POD_LEADERS', 'ADMINS'));
+
 ALTER TABLE verification_records DROP CONSTRAINT IF EXISTS verification_records_method_check;
 ALTER TABLE verification_records ADD CONSTRAINT verification_records_method_check
   CHECK (method IN ('YOUTUBE_OAUTH_API', 'YOUTUBE_PUBLIC_API', 'CENTRAL_SYSTEM_VERIFIED', 'SCREENSHOT_PROOF', 'ADMIN_OVERRIDE'));

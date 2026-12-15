@@ -47,15 +47,40 @@ export function decryptAtRest(ciphertext: string | null | undefined): string | n
   }
 }
 
+/**
+ * Deterministic HMAC-SHA256 hash of a normalized E.164 phone number (+234...)
+ * used strictly for exact referrer phone lookup without exposing plaintext phone numbers.
+ */
+export function hashPhoneForLookup(normalizedPhone: string | null | undefined): string | null {
+  if (!normalizedPhone || !normalizedPhone.trim()) return null;
+  const digits = normalizedPhone.replace(/\D/g, '');
+  if (!digits || digits.length < 7) return null;
+  let canonical = digits;
+  if (canonical.length === 11 && /^0[789][01]\d{8}$/.test(canonical)) {
+    canonical = `234${canonical.slice(1)}`;
+  } else if (canonical.length === 10 && /^[789][01]\d{8}$/.test(canonical)) {
+    canonical = `234${canonical}`;
+  }
+  return crypto
+    .createHmac('sha256', getEncryptionKey())
+    .update(`genv-phone-v1:${canonical}`)
+    .digest('hex');
+}
+
 export interface UserSessionSnapshot {
   fn?: string;
   dn?: string;
+  gid?: string | null;
+  primId?: string | null;
+  seq?: number;
   country?: string;
   city?: string;
   tz?: string;
   bio?: string;
   ph?: string | null;
+  phHash?: string | null;
   altPh?: string | null;
+  refPh?: string | null;
   adult?: boolean;
   ndpa?: boolean;
   terms?: boolean;
@@ -65,9 +90,10 @@ export interface UserSessionSnapshot {
   niches?: number[];
   trackId?: number | null;
   freq?: number;
-  collab?: boolean;
-  mentor?: boolean;
   mem?: string;
+  plan?: string;
+  exp?: string | null;
+  refVal?: number;
   chUrl?: string;
   chName?: string;
   chHandle?: string;
@@ -75,12 +101,18 @@ export interface UserSessionSnapshot {
   chCat?: string;
   chMode?: string;
   chStat?: string;
+  oauthVer?: boolean;
   subs?: number;
-  wh?: number;
-  sv?: number;
   vc?: number;
-  why?: string;
   podNum?: number | null;
+}
+
+export interface OAuthStatePayload {
+  nonce: string;
+  intent: 'register' | 'login' | 'verify_step3' | 'add_account';
+  referrerPhone?: string;
+  primaryAccountUserId?: string;
+  currentUserId?: string;
 }
 
 export interface AuthTokenPayload {
@@ -102,6 +134,18 @@ export function signAuthToken(payload: AuthTokenPayload): string {
 export function verifyAuthToken(token: string): AuthTokenPayload | null {
   try {
     return jwt.verify(token, JWT_SECRET) as AuthTokenPayload;
+  } catch {
+    return null;
+  }
+}
+
+export function signOAuthState(payload: OAuthStatePayload): string {
+  return jwt.sign(payload, JWT_SECRET, { expiresIn: '20m' });
+}
+
+export function verifyOAuthState(stateToken: string): OAuthStatePayload | null {
+  try {
+    return jwt.verify(stateToken, JWT_SECRET) as OAuthStatePayload;
   } catch {
     return null;
   }

@@ -5,8 +5,6 @@ import {
   TrendingUp,
   Users,
   Compass,
-  GraduationCap,
-  Calendar,
   ShieldCheck,
   Sliders,
   UserCircle,
@@ -18,8 +16,13 @@ import {
   LogOut,
   Menu,
   X,
+  PlusCircle,
 } from 'lucide-react';
-import { BrandLogo, DemoBadge, RankBadge, StatusBadge } from './components/BrandLogo';
+import { BrandLogo, RankBadge, StatusBadge } from './components/BrandLogo';
+import {
+  GoogleOAuthConsentModal,
+  PrimaryAccountBadge,
+} from './components/GoogleOAuthAndPassword';
 import { apiFetch, getStoredToken, setStoredToken } from './lib/api';
 import { LandingPage } from './views/LandingPage';
 import { OnboardingWizard } from './views/OnboardingWizard';
@@ -27,7 +30,6 @@ import { CreatorDashboard } from './views/CreatorDashboard';
 import { DailyActionsView } from './views/DailyActionsView';
 import { MyGrowthView } from './views/MyGrowthView';
 import { PodAndDiscoveryView } from './views/PodAndDiscoveryView';
-import { AcademyAndCommunityView } from './views/AcademyAndCommunityView';
 import { PodLeaderStudioView } from './views/PodLeaderStudioView';
 import { AdminDashboardView } from './views/AdminDashboardView';
 import { ProfileAndRulesView } from './views/ProfileAndRulesView';
@@ -52,10 +54,15 @@ export function App() {
   const [user, setUser] = useState<any | null>(null);
   const [dashboard, setDashboard] = useState<any | null>(null);
   const [bootLoading, setBootLoading] = useState(true);
+  const [bootError, setBootError] = useState('');
   const [activeTab, setActiveTab] = useState<string>('dashboard');
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
 
-  // Global Header Modals/Drawers: Rules & Notifications (accessible from any page)
+  // Add Account Google OAuth state
+  const [addAccountOAuthState, setAddAccountOAuthState] = useState<string>('');
+  const [addAccountModalOpen, setAddAccountModalOpen] = useState(false);
+
+  // Global Header Modals/Drawers: Rules & Notifications
   const [rulesDrawerOpen, setRulesDrawerOpen] = useState(false);
   const [rulesData, setRulesData] = useState<{ rules: any[]; acceptance: any | null }>({
     rules: [],
@@ -107,6 +114,18 @@ export function App() {
 
   useEffect(() => {
     (async () => {
+      // Check Google OAuth redirect parameters first
+      const params = new URLSearchParams(window.location.search);
+      const oauthToken = params.get('oauth_token');
+      const oauthErr = params.get('oauth_error');
+      if (oauthToken) {
+        setStoredToken(oauthToken);
+        window.history.replaceState({}, '', window.location.pathname);
+      } else if (oauthErr) {
+        setBootError(oauthErr);
+        window.history.replaceState({}, '', window.location.pathname);
+      }
+
       await loadPublicOverview();
       const existingToken = getStoredToken();
       if (existingToken) {
@@ -131,27 +150,48 @@ export function App() {
     if (loggedInUser?.onboarding_completed) {
       const dashRes = await apiFetch('/dashboard');
       setDashboard(dashRes);
-      if (loggedInUser.roles?.includes('community_admin')) {
-        setActiveTab('dashboard');
-      } else {
-        setActiveTab('dashboard');
-      }
+      setActiveTab('dashboard');
     }
   }
 
-  async function handleQuickRoleSwitch(demoEmail: string) {
+  async function handleSwitchLinkedAccount(targetUserId: string) {
+    if (!targetUserId || targetUserId === user?.id) return;
     try {
-      const res = await apiFetch('/auth/demo-login', {
+      const res = await apiFetch('/accounts/switch', {
         method: 'POST',
-        body: JSON.stringify({ email: demoEmail }),
+        body: JSON.stringify({ targetUserId }),
       });
-      setStoredToken(res.token);
+      if (res.token) setStoredToken(res.token);
       setUser(res.user);
-      const dashRes = await apiFetch('/dashboard');
-      setDashboard(dashRes);
-      if (demoEmail.includes('podleader')) setActiveTab('pod-leader');
-      else if (demoEmail.includes('admin') || demoEmail.includes('moderator')) setActiveTab('admin');
-      else setActiveTab('dashboard');
+      if (res.user?.onboarding_completed) {
+        const dashRes = await apiFetch('/dashboard');
+        setDashboard(dashRes);
+        setActiveTab('dashboard');
+      } else {
+        setDashboard(null);
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  async function handleStartAddAccount() {
+    if (!user) return;
+    try {
+      const rootPrimaryId = user.root_primary_account_id || user.id;
+      const res = await apiFetch('/auth/google/init', {
+        method: 'POST',
+        body: JSON.stringify({
+          intent: 'add_account',
+          primaryAccountUserId: rootPrimaryId,
+        }),
+      });
+      if (res.configured && res.authUrl) {
+        window.location.assign(res.authUrl);
+        return;
+      }
+      setAddAccountOAuthState(res.state || '');
+      setAddAccountModalOpen(true);
     } catch {
       // ignore
     }
@@ -233,6 +273,7 @@ export function App() {
         onAuthenticated={handleAuthenticated}
         theme={theme}
         onToggleTheme={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
+        initialAuthError={bootError}
       />
     );
   }
@@ -242,13 +283,16 @@ export function App() {
       <OnboardingWizard
         user={user}
         niches={publicOverview?.niches || []}
-        tracks={publicOverview?.tracks || []}
+        subscriptionPlans={publicOverview?.subscriptionPlans || []}
         onUpdatedUser={async (updatedUser) => {
           setUser(updatedUser);
-          const dash = await apiFetch('/dashboard');
-          setDashboard(dash);
-          setActiveTab('dashboard');
+          if (updatedUser?.onboarding_completed) {
+            const dash = await apiFetch('/dashboard');
+            setDashboard(dash);
+            setActiveTab('dashboard');
+          }
         }}
+        onSwitchLinkedAccount={handleSwitchLinkedAccount}
         onLogout={handleLogout}
       />
     );
@@ -257,14 +301,16 @@ export function App() {
   const roles: string[] = user.roles || ['creator'];
   const isPodLeader =
     roles.includes('pod_leader') || roles.includes('community_admin') || roles.includes('founder');
-  const isAdminOrMod =
+  const isAdmin =
     roles.includes('admin_moderator') || roles.includes('community_admin') || roles.includes('founder');
 
   const pendingActionsToday = (dashboard?.assignments || []).filter(
     (a: any) => a.status === 'PENDING'
   ).length;
   const unreadNotifs = Number(user.unread_notifications || 0);
+  const linkedAccounts: any[] = Array.isArray(user.linked_accounts) ? user.linked_accounts : [];
 
+  // Academy and Events removed from Side Navigation (Part 13.3)
   const navItems = [
     { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
     {
@@ -276,16 +322,28 @@ export function App() {
     { id: 'growth', label: 'My Growth', icon: TrendingUp },
     { id: 'pod', label: 'My Pod', icon: Users },
     { id: 'discovery', label: 'Discovery', icon: Compass },
-    { id: 'academy', label: 'Academy', icon: GraduationCap },
-    { id: 'events', label: 'Events', icon: Calendar },
     ...(isPodLeader ? [{ id: 'pod-leader', label: 'Pod Leader', icon: ShieldCheck }] : []),
-    ...(isAdminOrMod ? [{ id: 'admin', label: 'Admin', icon: Sliders }] : []),
+    ...(isAdmin ? [{ id: 'admin', label: 'Admin', icon: Sliders }] : []),
     { id: 'profile', label: 'Account Settings', icon: UserCircle },
   ];
 
+  const nextAccountNum = Math.max(2, linkedAccounts.length + 1);
+  const discCfg = publicOverview?.multiAccountDiscount;
+  let nextDiscountPct = 0;
+  if (discCfg?.enabled && Array.isArray(discCfg?.tiers)) {
+    const matched = [...discCfg.tiers]
+      .sort((a: any, b: any) => b.accountNumber - a.accountNumber)
+      .find((t: any) => nextAccountNum >= t.accountNumber);
+    if (matched) nextDiscountPct = Number(matched.discountPct || 0);
+  }
+  const discountNote =
+    nextDiscountPct > 0
+      ? `Linked Account #${nextAccountNum} under your Primary Account qualifies for a ${nextDiscountPct}% multi-account subscription discount.`
+      : `Linked Account #${nextAccountNum} will be connected under your Primary Account (${user.display_name}) so you can switch between your YouTube channels anytime.`;
+
   return (
     <div className="min-h-screen studio-bg bg-[#090A0F] text-slate-100 flex flex-col">
-      {/* Global Sticky Header with Rules & Notifications Accessible Everywhere */}
+      {/* Global Sticky Header */}
       <header className="sticky top-0 z-40 h-16 border-b border-slate-800/80 bg-[#0D0F17]/90 backdrop-blur-xl px-4 sm:px-6 flex items-center justify-between gap-3 studio-surface">
         <div className="flex items-center gap-3">
           <button
@@ -296,25 +354,40 @@ export function App() {
             {mobileNavOpen ? <X className="w-4 h-4" /> : <Menu className="w-4 h-4" />}
           </button>
           <BrandLogo size="sm" />
-          {user.is_demo && <DemoBadge className="hidden sm:inline-flex" />}
+          <PrimaryAccountBadge
+            isPrimaryAccount={user.is_primary_account}
+            accountSequence={user.account_sequence}
+            className="hidden sm:inline-flex"
+          />
         </div>
 
         <div className="flex items-center gap-1.5 sm:gap-2">
-          {/* Quick Demo Switcher when in Demo Mode */}
-          {user.is_demo && (
+          {/* Linked Multi-Account Switcher (only between user's own Primary & Linked Secondary accounts) */}
+          {linkedAccounts.length > 1 && (
             <select
-              value={user.email}
-              onChange={(e) => handleQuickRoleSwitch(e.target.value)}
-              className="hidden md:block px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-800 text-xs font-medium text-amber-300"
-              title="Switch Demo Role"
+              value={user.id}
+              onChange={(e) => handleSwitchLinkedAccount(e.target.value)}
+              className="hidden md:block px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-800 text-xs font-medium text-sky-300"
+              title="Switch between your linked YouTube accounts"
             >
-              <option value="creator@genv.africa">Switch: Creator (Tunde)</option>
-              <option value="podleader@genv.africa">Switch: Pod Leader (Chidinma)</option>
-              <option value="moderator@genv.africa">Switch: Moderator (Ibrahim)</option>
-              <option value="admin@genv.africa">Switch: Admin (Korede)</option>
-              <option value="paused@genv.africa">Switch: Paused State (Damilola)</option>
+              {linkedAccounts.map((acc: any) => (
+                <option key={acc.id} value={acc.id}>
+                  {acc.is_primary_account ? 'Primary' : `Account #${acc.account_sequence}`}:{' '}
+                  {acc.channel_name || acc.display_name}
+                </option>
+              ))}
             </select>
           )}
+
+          {/* Add Account Button (replaces old Switch Demo Account UI — Part 4) */}
+          <button
+            onClick={handleStartAddAccount}
+            title="Add another YouTube channel account under your Primary Account"
+            className="px-2.5 py-1.5 rounded-lg border border-emerald-500/35 bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-300 text-xs font-medium inline-flex items-center gap-1.5 transition"
+          >
+            <PlusCircle className="w-3.5 h-3.5" />
+            <span className="hidden sm:inline">Add Account</span>
+          </button>
 
           {/* Global Rules Access */}
           <button
@@ -375,17 +448,40 @@ export function App() {
             mobileNavOpen ? 'fixed inset-y-16 left-0 z-30 w-64 bg-[#0D0F17]' : 'hidden'
           } lg:block lg:w-60 shrink-0 border-r border-slate-800/80 p-4 space-y-1.5 studio-surface`}
         >
-          <div className="p-3 rounded-xl bg-slate-950/70 border border-slate-800 mb-4 studio-surface-muted">
-            <div className="flex items-center justify-between mb-1">
-              <span className="text-[11px] font-medium text-slate-400">Account</span>
+          <div className="p-3 rounded-xl bg-slate-950/70 border border-slate-800 mb-4 studio-surface-muted space-y-1.5">
+            <div className="flex items-center justify-between">
+              <PrimaryAccountBadge
+                isPrimaryAccount={user.is_primary_account}
+                accountSequence={user.account_sequence}
+              />
               <StatusBadge status={user.member_status || 'ACTIVE'} />
             </div>
             <div className="text-xs font-medium text-slate-200 truncate">
-              {user.pod_name || 'Assigned Pod'}
+              {dashboard?.pod?.name ||
+                user.pod_name ||
+                (user.pod_number ? `Pod ${String(user.pod_number).padStart(2, '0')}` : 'Pod 01')}
             </div>
-            <div className="text-[11px] text-slate-400 mt-0.5">
-              {(user.subscribers_count || 0).toLocaleString()} / 1,000 subscribers
+            <div className="text-[11px] text-slate-400">
+              {(dashboard?.creator?.subscribers_count ?? user.subscribers_count ?? 0).toLocaleString()} / 1,000 subscribers
             </div>
+
+            {linkedAccounts.length > 1 && (
+              <div className="pt-1.5 border-t border-slate-800/80">
+                <label className="block text-[10px] text-slate-500 mb-1">Switch Linked Account</label>
+                <select
+                  value={user.id}
+                  onChange={(e) => handleSwitchLinkedAccount(e.target.value)}
+                  className="w-full px-2 py-1 rounded-lg bg-slate-900 border border-slate-800 text-[11px] text-sky-300"
+                >
+                  {linkedAccounts.map((acc: any) => (
+                    <option key={acc.id} value={acc.id}>
+                      {acc.is_primary_account ? 'Primary' : `#${acc.account_sequence}`}:{' '}
+                      {acc.channel_name || acc.display_name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
           </div>
 
           {navItems.map((item) => {
@@ -453,13 +549,9 @@ export function App() {
             />
           )}
 
-          {activeTab === 'academy' && <AcademyAndCommunityView section="academy" />}
-
-          {activeTab === 'events' && <AcademyAndCommunityView section="events" />}
-
           {activeTab === 'pod-leader' && isPodLeader && <PodLeaderStudioView />}
 
-          {activeTab === 'admin' && isAdminOrMod && (
+          {activeTab === 'admin' && isAdmin && (
             <AdminDashboardView
               currentUser={user}
               niches={publicOverview?.niches || []}
@@ -471,13 +563,34 @@ export function App() {
             <ProfileAndRulesView
               user={user}
               onUpdatedUser={(u) => setUser(u)}
+              onStartAddAccount={handleStartAddAccount}
+              onSwitchLinkedAccount={handleSwitchLinkedAccount}
               onLoggedOut={handleLogout}
             />
           )}
         </main>
       </div>
 
-      {/* Global Rules Slide-Over Drawer (Accessible from Any Page) */}
+      {/* Add Secondary Account via Google OAuth Modal */}
+      <GoogleOAuthConsentModal
+        open={addAccountModalOpen}
+        stateToken={addAccountOAuthState}
+        intent="add_account"
+        multiAccountDiscountInfo={discountNote}
+        onClose={() => setAddAccountModalOpen(false)}
+        onSuccess={async (newUser) => {
+          setAddAccountModalOpen(false);
+          setUser(newUser);
+          if (newUser?.onboarding_completed) {
+            const dash = await apiFetch('/dashboard');
+            setDashboard(dash);
+          } else {
+            setDashboard(null);
+          }
+        }}
+      />
+
+      {/* Global Rules Slide-Over Drawer */}
       {rulesDrawerOpen && (
         <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex justify-end">
           <div className="w-full max-w-lg bg-[#11131C] border-l border-slate-800 h-full flex flex-col studio-surface">
@@ -521,7 +634,7 @@ export function App() {
         </div>
       )}
 
-      {/* Global Notifications Slide-Over Drawer (Accessible from Any Page) */}
+      {/* Global Notifications Slide-Over Drawer */}
       {notifsDrawerOpen && (
         <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex justify-end">
           <div className="w-full max-w-md bg-[#11131C] border-l border-slate-800 h-full flex flex-col studio-surface">
@@ -556,8 +669,10 @@ export function App() {
                   <div
                     key={n.id}
                     onClick={() => {
-                      if (n.action_tab) {
-                        setActiveTab(n.action_tab);
+                      if (n.action_tab && n.action_tab !== 'notifications') {
+                        const mappedTab =
+                          n.action_tab === 'pod_studio' ? 'pod-leader' : n.action_tab;
+                        setActiveTab(mappedTab);
                         setNotifsDrawerOpen(false);
                       }
                     }}

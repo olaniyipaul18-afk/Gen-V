@@ -10,6 +10,86 @@ export const MILESTONE_TIERS: Array<{ threshold: 100 | 250 | 500 | 750 | 1000; r
   { threshold: 1000, rank: 'Icon' },
 ];
 
+export type SubscriptionPlanCode = 'MONTHLY' | 'QUARTERLY' | 'SIX_MONTHS' | 'ANNUAL';
+
+export interface SubscriptionPlanOption {
+  code: SubscriptionPlanCode;
+  label: string;
+  toggleLabel: string;
+  durationDays: number;
+  amountNgn: number;
+  regularAmountNgn: number;
+  savingsNgn: number;
+  savingsLabel: string | null;
+}
+
+export interface MultiAccountDiscountTier {
+  accountNumber: number;
+  discountPct: number;
+}
+
+export interface MultiAccountDiscountConfig {
+  enabled: boolean;
+  tiers: MultiAccountDiscountTier[];
+}
+
+export interface ReferralConfig {
+  enabled: boolean;
+  valuePerReferral: number;
+  futureCategoriesEnabled: boolean;
+}
+
+export interface PodRotationConfig {
+  autoRotationEnabled: boolean;
+  intervalDays: number;
+  maxPodCapacity: number;
+  lastRotationAt: string | null;
+  nextRotationDueAt: string;
+}
+
+export const DEFAULT_SUBSCRIPTION_PLANS: SubscriptionPlanOption[] = [
+  {
+    code: 'MONTHLY',
+    label: 'Monthly Plan',
+    toggleLabel: 'One Month',
+    durationDays: 30,
+    amountNgn: 1000,
+    regularAmountNgn: 1000,
+    savingsNgn: 0,
+    savingsLabel: null,
+  },
+  {
+    code: 'QUARTERLY',
+    label: 'Quarterly Plan',
+    toggleLabel: 'Three Months',
+    durationDays: 90,
+    amountNgn: 2500,
+    regularAmountNgn: 3000,
+    savingsNgn: 500,
+    savingsLabel: 'Save ₦500',
+  },
+  {
+    code: 'SIX_MONTHS',
+    label: 'Six Months Plan',
+    toggleLabel: 'Six Months',
+    durationDays: 180,
+    amountNgn: 5000,
+    regularAmountNgn: 6000,
+    savingsNgn: 1000,
+    savingsLabel: 'Save ₦1,000',
+  },
+  {
+    code: 'ANNUAL',
+    label: 'Annual Plan',
+    toggleLabel: 'Annual',
+    durationDays: 365,
+    amountNgn: 10000,
+    regularAmountNgn: 12000,
+    savingsNgn: 2000,
+    savingsLabel: 'Save ₦2,000',
+  },
+];
+
 export function computeRankFromSubscribers(subscribers: number): RankName {
   if (subscribers >= 1000) return 'Icon';
   if (subscribers >= 750) return 'Trailblazer';
@@ -25,6 +105,7 @@ export async function getSystemConfig() {
   for (const r of res.rows) {
     map[r.key] = r.value_json;
   }
+  const rawPodCap = Number(map.pod_capacity?.value ?? 20);
   return {
     dailyAssignmentsCount: Number(map.daily_assignments_count?.value ?? 3),
     cooldownDays: Number(map.cooldown_days?.value ?? 30),
@@ -32,14 +113,146 @@ export async function getSystemConfig() {
     warningHours: Number(map.warning_hours?.value ?? 24),
     pauseHours: Number(map.pause_hours?.value ?? 48),
     suspendDays: Number(map.suspend_days?.value ?? 4),
-    podCapacity: Number(map.pod_capacity?.value ?? 40),
+    podCapacity: Math.min(20, Math.max(1, rawPodCap)), // Foundation phase strictly <= 20
     totalPodsTarget: Number(map.total_pods_target?.value ?? 30),
-    tribeTargetMembers: Number(map.tribe_target_members?.value ?? 1000),
-    tribeEnrolledCap: Number(map.tribe_enrolled_cap?.value ?? 1200),
+    tribeTargetMembers: Number(map.tribe_target_members?.value ?? 600),
+    tribeEnrolledCap: Number(map.tribe_enrolled_cap?.value ?? 600),
     monthlyFeeNgn: Number(map.monthly_fee_ngn?.value ?? 1000),
     cycleDays: Number(map.cycle_days?.value ?? 360),
     auditIntervalDays: Number(map.audit_interval_days?.value ?? 90),
   };
+}
+
+export async function getSubscriptionPlansConfig(): Promise<SubscriptionPlanOption[]> {
+  const res = await query<{ value_json: any }>(
+    `SELECT value_json FROM system_settings WHERE key = 'subscription_plans_config'`
+  );
+  const stored = res.rows[0]?.value_json?.plans;
+  if (Array.isArray(stored) && stored.length === 4) {
+    return stored as SubscriptionPlanOption[];
+  }
+  return DEFAULT_SUBSCRIPTION_PLANS;
+}
+
+export async function getMultiAccountDiscountConfig(): Promise<MultiAccountDiscountConfig> {
+  const res = await query<{ value_json: any }>(
+    `SELECT value_json FROM system_settings WHERE key = 'multi_account_discount_config'`
+  );
+  const raw = res.rows[0]?.value_json;
+  if (raw && typeof raw === 'object') {
+    return {
+      enabled: Boolean(raw.enabled),
+      tiers: Array.isArray(raw.tiers)
+        ? raw.tiers.map((t: any) => ({
+            accountNumber: Math.max(2, Number(t.accountNumber || 2)),
+            discountPct: Math.min(100, Math.max(0, Number(t.discountPct || 0))),
+          }))
+        : [
+            { accountNumber: 2, discountPct: 0 },
+            { accountNumber: 3, discountPct: 0 },
+            { accountNumber: 4, discountPct: 0 },
+          ],
+    };
+  }
+  return {
+    enabled: false,
+    tiers: [
+      { accountNumber: 2, discountPct: 0 },
+      { accountNumber: 3, discountPct: 0 },
+      { accountNumber: 4, discountPct: 0 },
+    ],
+  };
+}
+
+export async function calculateSubscriptionQuote(userId: string, planCode: string) {
+  const plans = await getSubscriptionPlansConfig();
+  const plan =
+    plans.find((p) => p.code === planCode) ||
+    plans.find((p) => p.code === 'MONTHLY') ||
+    DEFAULT_SUBSCRIPTION_PLANS[0];
+
+  const userRes = await query<{ primary_account_id: string | null; account_sequence: number }>(
+    `SELECT primary_account_id, account_sequence FROM users WHERE id = $1`,
+    [userId]
+  );
+  const u = userRes.rows[0];
+  const isSecondaryAccount = Boolean(u?.primary_account_id);
+  const accountSequence = Math.max(1, Number(u?.account_sequence || (isSecondaryAccount ? 2 : 1)));
+
+  let discountPct = 0;
+  if (isSecondaryAccount && accountSequence >= 2) {
+    const discCfg = await getMultiAccountDiscountConfig();
+    if (discCfg.enabled && discCfg.tiers.length > 0) {
+      const sorted = [...discCfg.tiers].sort((a, b) => b.accountNumber - a.accountNumber);
+      const matched = sorted.find((t) => accountSequence >= t.accountNumber);
+      if (matched) {
+        discountPct = Math.min(100, Math.max(0, Number(matched.discountPct || 0)));
+      }
+    }
+  }
+
+  const discountAmountNgn = Math.round((plan.amountNgn * discountPct) / 100);
+  const finalAmountNgn = Math.max(0, plan.amountNgn - discountAmountNgn);
+
+  return {
+    plan,
+    accountSequence,
+    isPrimaryAccount: !isSecondaryAccount,
+    baseAmountNgn: plan.amountNgn,
+    planSavingsNgn: plan.savingsNgn,
+    multiAccountDiscountPct: discountPct,
+    multiAccountDiscountNgn: discountAmountNgn,
+    payableAmountNgn: finalAmountNgn,
+  };
+}
+
+export async function getReferralConfig(): Promise<ReferralConfig> {
+  const res = await query<{ value_json: any }>(
+    `SELECT value_json FROM system_settings WHERE key = 'referral_config'`
+  );
+  const raw = res.rows[0]?.value_json;
+  return {
+    enabled: raw?.enabled !== false,
+    valuePerReferral: Math.max(1, Number(raw?.valuePerReferral ?? 1)),
+    futureCategoriesEnabled: false, // Locked inactive until Founders explicitly expand
+  };
+}
+
+export async function getPodRotationConfig(): Promise<PodRotationConfig> {
+  const res = await query<{ value_json: any }>(
+    `SELECT value_json FROM system_settings WHERE key = 'pod_rotation_config'`
+  );
+  const raw = res.rows[0]?.value_json || {};
+  const fallbackNext = new Date(Date.now() + 90 * 24 * 3600 * 1000).toISOString();
+  return {
+    autoRotationEnabled: raw.autoRotationEnabled !== false,
+    intervalDays: Math.max(30, Number(raw.intervalDays || 90)),
+    maxPodCapacity: Math.min(20, Math.max(2, Number(raw.maxPodCapacity || 20))),
+    lastRotationAt: raw.lastRotationAt ? String(raw.lastRotationAt) : null,
+    nextRotationDueAt: raw.nextRotationDueAt ? String(raw.nextRotationDueAt) : fallbackNext,
+  };
+}
+
+export async function updatePodRotationConfig(
+  patch: Partial<PodRotationConfig>,
+  actorUserId?: string | null
+): Promise<PodRotationConfig> {
+  const current = await getPodRotationConfig();
+  const next: PodRotationConfig = {
+    ...current,
+    ...patch,
+    maxPodCapacity: Math.min(20, Math.max(2, Number(patch.maxPodCapacity ?? current.maxPodCapacity))),
+  };
+  await query(
+    `INSERT INTO system_settings (key, value_json, description, updated_by, updated_at)
+     VALUES ('pod_rotation_config', $1::jsonb, 'Automatic Quarterly Pod Rotation configuration (90 days, <= 20 members/Pod)', $2, NOW())
+     ON CONFLICT (key) DO UPDATE SET
+       value_json = EXCLUDED.value_json,
+       updated_by = EXCLUDED.updated_by,
+       updated_at = NOW()`,
+    [JSON.stringify(next), actorUserId || null]
+  );
+  return next;
 }
 
 export interface AutomationControllerState {
@@ -50,6 +263,7 @@ export interface AutomationControllerState {
   accountabilityEnforcementEnabled: boolean;
   leaderboardSyncEnabled: boolean;
   quarterlyAuditAlertsEnabled: boolean;
+  quarterlyPodRotationEnabled?: boolean;
   lastAutoCycleDate: string;
   lastHeartbeatAt: string;
 }
@@ -67,6 +281,7 @@ export async function getAutomationControllerState(): Promise<AutomationControll
     accountabilityEnforcementEnabled: raw.accountabilityEnforcementEnabled !== false,
     leaderboardSyncEnabled: raw.leaderboardSyncEnabled !== false,
     quarterlyAuditAlertsEnabled: raw.quarterlyAuditAlertsEnabled !== false,
+    quarterlyPodRotationEnabled: raw.quarterlyPodRotationEnabled !== false,
     lastAutoCycleDate: String(raw.lastAutoCycleDate || ''),
     lastHeartbeatAt: String(raw.lastHeartbeatAt || new Date(0).toISOString()),
   };
@@ -90,12 +305,8 @@ export async function updateAutomationControllerState(
   return next;
 }
 
-/**
- * Computes end-of-day (23:59:59) UTC timestamp corresponding to 11:59 PM in the member's own timezone (MVP.pdf §8).
- */
 export function computeEndOfDayForTimezone(dateStr: string, timezone: string): string {
   try {
-    // Determine offset in minutes for the given timezone on dateStr
     const probe = new Date(`${dateStr}T12:00:00Z`);
     const utcStr = probe.toLocaleString('en-US', { timeZone: 'UTC' });
     const tzStr = probe.toLocaleString('en-US', { timeZone: timezone || 'Africa/Lagos' });
@@ -103,7 +314,6 @@ export function computeEndOfDayForTimezone(dateStr: string, timezone: string): s
     const localMidnightEndUtc = new Date(new Date(`${dateStr}T23:59:59Z`).getTime() - diffMs);
     return localMidnightEndUtc.toISOString();
   } catch {
-    // Africa/Lagos is UTC+1 -> 22:59:59Z
     return `${dateStr}T22:59:59.000Z`;
   }
 }
@@ -155,32 +365,208 @@ export async function syncMilestonesAndRank(userId: string, currentSubs: number)
 }
 
 /**
- * Assigns a creator into the optimal Pod (MVP.pdf §11):
- * - Prefers active pods below capacity (40) where creator's primary niche increases niche diversity (~5 niches)
- *   or fills the pod with the most available room for late joiners.
+ * Single Source of Truth for Video Count (Part 14):
+ * Total videos_count = creator_goals.baseline_videos_count + COUNT(video_logs for user).
+ * Keeps youtube_channels.videos_count, analytics, and weekly commitments 100% synchronized.
+ */
+export async function syncCreatorVideoCount(userId: string): Promise<{
+  totalVideos: number;
+  loggedVideosCount: number;
+  videosLast30d: number;
+}> {
+  const [goalRes, logsStatRes] = await Promise.all([
+    query<{ baseline_videos_count: number }>(
+      `SELECT baseline_videos_count FROM creator_goals WHERE user_id = $1`,
+      [userId]
+    ),
+    query<{ total_logged: number; last_30d: number; this_week: number }>(
+      `SELECT
+         COUNT(*)::int AS total_logged,
+         COUNT(*) FILTER (WHERE published_at >= CURRENT_DATE - INTERVAL '30 days')::int AS last_30d,
+         COUNT(*) FILTER (WHERE published_at >= date_trunc('week', CURRENT_DATE)::date)::int AS this_week
+       FROM video_logs
+       WHERE user_id = $1`,
+      [userId]
+    ),
+  ]);
+
+  const baseline = Math.max(0, Number(goalRes.rows[0]?.baseline_videos_count ?? 0));
+  const totalLogged = Number(logsStatRes.rows[0]?.total_logged ?? 0);
+  const last30d = Number(logsStatRes.rows[0]?.last_30d ?? 0);
+  const thisWeek = Number(logsStatRes.rows[0]?.this_week ?? 0);
+  const totalVideos = baseline + totalLogged;
+
+  await query(
+    `UPDATE youtube_channels
+     SET videos_count = $2, last_synced_at = NOW()
+     WHERE user_id = $1`,
+    [userId, totalVideos]
+  );
+
+  await query(
+    `INSERT INTO analytics (user_id, videos_published_total, videos_published_30d, updated_at)
+     VALUES ($1, $2, $3, NOW())
+     ON CONFLICT (user_id) DO UPDATE SET
+       videos_published_total = EXCLUDED.videos_published_total,
+       videos_published_30d = EXCLUDED.videos_published_30d,
+       updated_at = NOW()`,
+    [userId, totalVideos, last30d]
+  );
+
+  await query(
+    `UPDATE commitments
+     SET videos_published = $2
+     WHERE user_id = $1 AND week_start = date_trunc('week', CURRENT_DATE)::date`,
+    [userId, thisWeek]
+  );
+
+  return {
+    totalVideos,
+    loggedVideosCount: totalLogged,
+    videosLast30d: last30d,
+  };
+}
+
+/**
+ * Qualifies a pending Referral (1 successful referral = 1 value) ONLY when the referred user
+ * has completed onboarding, verified payment, and verified Google OAuth channel ownership.
+ */
+export async function finalizeReferralIfEligible(referredUserId: string): Promise<boolean> {
+  const refCfg = await getReferralConfig();
+  if (!refCfg.enabled) return false;
+
+  const pendingRes = await query<{
+    id: string;
+    referrer_user_id: string;
+    status: string;
+  }>(
+    `SELECT r.id, r.referrer_user_id, r.status
+     FROM referrals r
+     JOIN profiles p ON p.user_id = r.referred_user_id
+     JOIN creator_profiles cp ON cp.user_id = r.referred_user_id
+     WHERE r.referred_user_id = $1
+       AND r.status = 'PENDING'
+       AND p.onboarding_completed = TRUE
+       AND cp.membership_status IN ('ACTIVE', 'WAIVED')`,
+    [referredUserId]
+  );
+
+  if (pendingRes.rows.length === 0) return false;
+  const refRow = pendingRes.rows[0];
+  if (refRow.referrer_user_id === referredUserId) return false;
+
+  const awardVal = refCfg.valuePerReferral;
+  const upd = await query<{ id: string }>(
+    `UPDATE referrals
+     SET status = 'SUCCESSFUL',
+         value_awarded = $2,
+         qualified_at = NOW()
+     WHERE id = $1 AND status = 'PENDING'
+     RETURNING id`,
+    [refRow.id, awardVal]
+  );
+
+  if (upd.rows.length === 0) return false;
+
+  await query(
+    `UPDATE creator_profiles
+     SET referral_value_earned = COALESCE(referral_value_earned, 0) + $2,
+         updated_at = NOW()
+     WHERE user_id = $1`,
+    [refRow.referrer_user_id, awardVal]
+  );
+
+  const referredProf = await query<{ display_name: string }>(
+    `SELECT display_name FROM profiles WHERE user_id = $1`,
+    [referredUserId]
+  );
+  const referredName = referredProf.rows[0]?.display_name || 'A new creator';
+
+  await query(
+    `INSERT INTO notifications (user_id, notif_type, title, body, action_tab)
+     VALUES ($1, 'REFERRAL_REWARD', $2, $3, 'growth')`,
+    [
+      refRow.referrer_user_id,
+      `Successful Referral: +${awardVal} Value Earned!`,
+      `${referredName} completed GEN V verification and joined a Pod using your referral phone number.`,
+    ]
+  );
+
+  await logActivity(refRow.referrer_user_id, 'REFERRAL_QUALIFIED', {
+    referredUserId,
+    valueAwarded: awardVal,
+  });
+
+  return true;
+}
+
+/**
+ * System-controlled Pod Allocation (Part 5.1):
+ * Strictly enforces <= 20 members per Pod and assigns every onboarded creator to an available Pod
+ * so no eligible creator ever displays "Unassigned" when capacity exists.
  */
 export async function assignCreatorToOptimalPod(userId: string): Promise<string | null> {
+  // Founders do not occupy regular 20-member creator Pod slots
+  const founderCheck = await query<{ cnt: number }>(
+    `SELECT COUNT(*)::int AS cnt FROM user_roles ur JOIN roles r ON r.id = ur.role_id
+     WHERE ur.user_id = $1 AND r.slug = 'founder'`,
+    [userId]
+  );
+  if ((founderCheck.rows[0]?.cnt ?? 0) > 0) return null;
+
   const existing = await query<{ pod_id: string }>(
     `SELECT pod_id FROM pod_members WHERE user_id = $1`,
     [userId]
   );
   if (existing.rows.length > 0) return existing.rows[0].pod_id;
 
-  const podsRes = await query<{
+  const rotCfg = await getPodRotationConfig();
+  const maxCap = Math.min(20, rotCfg.maxPodCapacity);
+
+  // Activate next standby Pod automatically if all currently active Pods are at 20/20 capacity
+  let podsRes = await query<{
     id: string;
+    pod_number: number;
     name: string;
     capacity: number;
     member_count: number;
   }>(
-    `SELECT p.id, p.name, p.capacity, COUNT(pm.id)::int AS member_count
+    `SELECT p.id, p.pod_number, p.name, LEAST(20, p.capacity)::int AS capacity, COUNT(pm.id)::int AS member_count
      FROM pods p
      LEFT JOIN pod_members pm ON pm.pod_id = p.id
      WHERE p.is_active = TRUE
      GROUP BY p.id
-     HAVING COUNT(pm.id) < p.capacity
+     HAVING COUNT(pm.id) < LEAST(20, p.capacity, $1)
      ORDER BY COUNT(pm.id) ASC, p.pod_number ASC
-     LIMIT 1`
+     LIMIT 1`,
+    [maxCap]
   );
+
+  if (podsRes.rows.length === 0) {
+    const nextStandby = await query<{ id: string }>(
+      `UPDATE pods
+       SET is_active = TRUE, capacity = 20
+       WHERE id = (
+         SELECT p2.id FROM pods p2
+         LEFT JOIN pod_members pm2 ON pm2.pod_id = p2.id
+         GROUP BY p2.id
+         HAVING COUNT(pm2.id) < 20
+         ORDER BY p2.pod_number ASC
+         LIMIT 1
+       )
+       RETURNING id`
+    );
+    if (nextStandby.rows.length > 0) {
+      podsRes = await query(
+        `SELECT p.id, p.pod_number, p.name, LEAST(20, p.capacity)::int AS capacity, COUNT(pm.id)::int AS member_count
+         FROM pods p
+         LEFT JOIN pod_members pm ON pm.pod_id = p.id
+         WHERE p.id = $1
+         GROUP BY p.id`,
+        [nextStandby.rows[0].id]
+      );
+    }
+  }
 
   if (podsRes.rows.length === 0) return null;
   const chosenPod = podsRes.rows[0];
@@ -199,14 +585,265 @@ export async function assignCreatorToOptimalPod(userId: string): Promise<string 
     [userId, chosenPod.id]
   );
 
-  await logActivity(userId, 'POD_CHANGED', { podId: chosenPod.id, podName: chosenPod.name });
+  await logActivity(userId, 'POD_ASSIGNED', {
+    podId: chosenPod.id,
+    podNumber: chosenPod.pod_number,
+    podName: chosenPod.name,
+  });
   return chosenPod.id;
 }
 
 /**
- * Generates up to 3 daily creator-subscription assignments for one active/warning/paused creator (MVP.pdf §9 & §10).
- * Note per §10: PAUSED members still receive/complete outbound tasks to return to ACTIVE,
- * while PAUSED/SUSPENDED/EVICTED members NEVER appear as inbound targets so peers aren't stuck waiting!
+ * Rebalances any over-20 Pods and ensures every onboarded non-evicted creator is assigned to a Pod.
+ */
+export async function rebalanceAllPodsAndAssignUnassigned(): Promise<void> {
+  await query(`UPDATE pods SET capacity = 20 WHERE capacity > 20 OR capacity IS NULL`);
+
+  // Move any overflow members (> 20 in any Pod, keeping POD_LEADER first)
+  const overPods = await query<{ id: string }>(
+    `SELECT p.id FROM pods p
+     JOIN pod_members pm ON pm.pod_id = p.id
+     GROUP BY p.id
+     HAVING COUNT(pm.id) > 20`
+  );
+
+  for (const op of overPods.rows) {
+    const overflowMembers = await query<{ user_id: string }>(
+      `SELECT user_id FROM pod_members
+       WHERE pod_id = $1
+       ORDER BY CASE WHEN role_in_pod = 'POD_LEADER' THEN 0 ELSE 1 END ASC, joined_at ASC
+       OFFSET 20`,
+      [op.id]
+    );
+    for (const m of overflowMembers.rows) {
+      await query(`DELETE FROM pod_members WHERE user_id = $1`, [m.user_id]);
+      await assignCreatorToOptimalPod(m.user_id);
+    }
+  }
+
+  // Assign any unassigned onboarded creators (excluding Founders and Evicted users)
+  const unassigned = await query<{ user_id: string }>(
+    `SELECT cp.user_id
+     FROM creator_profiles cp
+     JOIN profiles p ON p.user_id = cp.user_id
+     LEFT JOIN pod_members pm ON pm.user_id = cp.user_id
+     WHERE p.onboarding_completed = TRUE
+       AND cp.member_status <> 'EVICTED'
+       AND pm.id IS NULL
+       AND NOT EXISTS (
+         SELECT 1 FROM user_roles ur JOIN roles r ON r.id = ur.role_id
+         WHERE ur.user_id = cp.user_id AND r.slug = 'founder'
+       )`
+  );
+
+  for (const row of unassigned.rows) {
+    await assignCreatorToOptimalPod(row.user_id);
+  }
+}
+
+/**
+ * Automatic Quarterly Pod Rotation Engine (Part 5.2):
+ * Executes every 90 days automatically (or via Founder executive trigger).
+ * - Strictly respects <= 20 members per Pod (including Pod Leader)
+ * - Rotates creators into different Pods so members are not stuck in the same Pod
+ * - Updates pod_members, ranking, Pod Leader rosters, notifies all rotated members, and logs rotation history.
+ */
+export async function runQuarterlyPodRotation(options: {
+  triggeredBy?: 'AUTOMATION_SCHEDULE' | 'FOUNDER_EXECUTIVE';
+  actorUserId?: string | null;
+} = {}): Promise<{
+  rotationId: string;
+  membersRotated: number;
+  podsUsed: number;
+  nextScheduledAt: string;
+}> {
+  const rotCfg = await getPodRotationConfig();
+  const maxCap = Math.min(20, rotCfg.maxPodCapacity);
+
+  // Fetch all active Pods (and activate enough Pods if needed to hold everyone at <= 20/Pod)
+  const eligibleMembersRes = await query<{
+    user_id: string;
+    current_pod_id: string | null;
+    role_in_pod: string | null;
+    primary_niche_id: number | null;
+  }>(
+    `SELECT
+       cp.user_id,
+       pm.pod_id AS current_pod_id,
+       pm.role_in_pod,
+       cp.primary_niche_id
+     FROM creator_profiles cp
+     JOIN profiles p ON p.user_id = cp.user_id
+     LEFT JOIN pod_members pm ON pm.user_id = cp.user_id
+     WHERE p.onboarding_completed = TRUE
+       AND cp.member_status <> 'EVICTED'
+       AND NOT EXISTS (
+         SELECT 1 FROM user_roles ur JOIN roles r ON r.id = ur.role_id
+         WHERE ur.user_id = cp.user_id AND r.slug = 'founder'
+       )
+     ORDER BY cp.primary_niche_id NULLS LAST, cp.user_id ASC`
+  );
+
+  const totalMembers = eligibleMembersRes.rows.length;
+  const minPodsNeeded = Math.max(4, Math.ceil(Math.max(1, totalMembers) / maxCap));
+
+  await query(
+    `UPDATE pods SET is_active = TRUE, capacity = 20 WHERE pod_number <= $1`,
+    [Math.min(30, minPodsNeeded)]
+  );
+
+  const podsRes = await query<{
+    id: string;
+    pod_number: number;
+    name: string;
+    leader_user_id: string | null;
+  }>(
+    `SELECT id, pod_number, name, leader_user_id
+     FROM pods
+     WHERE is_active = TRUE
+     ORDER BY pod_number ASC`
+  );
+
+  const activePods = podsRes.rows;
+  if (activePods.length === 0) {
+    throw new Error('No active Pods available for rotation.');
+  }
+
+  const cycleCountRes = await query<{ cnt: number }>(`SELECT COUNT(*)::int AS cnt FROM pod_rotations`);
+  const nextCycleNum = (cycleCountRes.rows[0]?.cnt ?? 0) + 1;
+  const nextScheduledIso = new Date(
+    Date.now() + rotCfg.intervalDays * 24 * 3600 * 1000
+  ).toISOString();
+
+  const rotInsert = await query<{ id: string }>(
+    `INSERT INTO pod_rotations (
+       rotation_cycle_number, executed_at, next_scheduled_at, triggered_by, actor_user_id
+     ) VALUES ($1, NOW(), $2::timestamptz, $3, $4)
+     RETURNING id`,
+    [
+      nextCycleNum,
+      nextScheduledIso,
+      options.triggeredBy || 'AUTOMATION_SCHEDULE',
+      options.actorUserId || null,
+    ]
+  );
+  const rotationId = rotInsert.rows[0].id;
+
+  // Anchor Pod Leaders to their led Pods first (occupies 1 slot in that Pod)
+  const podCounts = new Map<string, number>();
+  const leaderSet = new Set<string>();
+  for (const p of activePods) {
+    podCounts.set(p.id, 0);
+    if (p.leader_user_id) {
+      leaderSet.add(p.leader_user_id);
+      podCounts.set(p.id, 1);
+      await query(
+        `INSERT INTO pod_members (pod_id, user_id, role_in_pod)
+         VALUES ($1, $2, 'POD_LEADER')
+         ON CONFLICT (user_id) DO UPDATE SET pod_id = EXCLUDED.pod_id, role_in_pod = 'POD_LEADER'`,
+        [p.id, p.leader_user_id]
+      );
+    }
+  }
+
+  // Rotate all regular members deterministically with round-robin offset so each member moves to a NEW Pod (< maxCap)
+  const regularMembers = eligibleMembersRes.rows.filter((m) => !leaderSet.has(m.user_id));
+  let rotatedCount = 0;
+
+  for (let idx = 0; idx < regularMembers.length; idx++) {
+    const member = regularMembers[idx];
+    // Pick active Pod with lowest current count that is NOT member.current_pod_id (whenever >1 Pod has room)
+    const candidatePods = activePods.filter((p) => (podCounts.get(p.id) || 0) < maxCap);
+    const differentPods = candidatePods.filter((p) => p.id !== member.current_pod_id);
+    const pool = differentPods.length > 0 ? differentPods : candidatePods;
+
+    if (pool.length === 0) break;
+
+    // Offset by rotation cycle + index for cross-niche mixing while keeping balanced Pod sizes
+    pool.sort((a, b) => {
+      const diff = (podCounts.get(a.id) || 0) - (podCounts.get(b.id) || 0);
+      if (diff !== 0) return diff;
+      return ((a.pod_number + nextCycleNum + idx) % 31) - ((b.pod_number + nextCycleNum + idx) % 31);
+    });
+
+    const targetPod = pool[0];
+    podCounts.set(targetPod.id, (podCounts.get(targetPod.id) || 0) + 1);
+
+    await query(
+      `INSERT INTO pod_members (pod_id, user_id, role_in_pod, joined_at)
+       VALUES ($1, $2, 'MEMBER', NOW())
+       ON CONFLICT (user_id) DO UPDATE SET
+         pod_id = EXCLUDED.pod_id,
+         role_in_pod = 'MEMBER',
+         joined_at = NOW()`,
+      [targetPod.id, member.user_id]
+    );
+
+    await query(
+      `INSERT INTO ranking (user_id, pod_id, consistency_score)
+       VALUES ($1, $2, 50)
+       ON CONFLICT (user_id) DO UPDATE SET pod_id = EXCLUDED.pod_id`,
+      [member.user_id, targetPod.id]
+    );
+
+    await query(
+      `INSERT INTO pod_rotation_history (rotation_id, user_id, previous_pod_id, new_pod_id)
+       VALUES ($1, $2, $3, $4)`,
+      [rotationId, member.user_id, member.current_pod_id, targetPod.id]
+    );
+
+    if (member.current_pod_id !== targetPod.id) {
+      rotatedCount++;
+      await query(
+        `INSERT INTO notifications (user_id, notif_type, title, body, action_tab)
+         VALUES ($1, 'POD_ROTATION', $2, $3, 'pod')`,
+        [
+          member.user_id,
+          `Quarterly Pod Rotation: Welcome to Pod ${String(targetPod.pod_number).padStart(2, '0')}!`,
+          `You have been rotated into ${targetPod.name} for the new 90-day creator cycle.`,
+        ]
+      );
+    }
+  }
+
+  const podsUsed = Array.from(podCounts.values()).filter((c) => c > 0).length;
+  const summary = {
+    cycleNumber: nextCycleNum,
+    maxPodCapacity: maxCap,
+    membersRotated: rotatedCount,
+    totalEligible: totalMembers,
+    podsUsed,
+  };
+
+  await query(
+    `UPDATE pod_rotations
+     SET members_rotated_count = $2, pods_used_count = $3, summary_json = $4::jsonb
+     WHERE id = $1`,
+    [rotationId, rotatedCount, podsUsed, JSON.stringify(summary)]
+  );
+
+  await updatePodRotationConfig(
+    {
+      lastRotationAt: new Date().toISOString(),
+      nextRotationDueAt: nextScheduledIso,
+    },
+    options.actorUserId || null
+  );
+
+  await recalculateLeaderboards();
+  await logActivity(options.actorUserId || null, 'QUARTERLY_POD_ROTATION_COMPLETED', summary);
+
+  return {
+    rotationId,
+    membersRotated: rotatedCount,
+    podsUsed,
+    nextScheduledAt: nextScheduledIso,
+  };
+}
+
+/**
+ * Generates up to 3 daily policy-compliant Creator Channel Discovery assignments.
+ * Never coerces subscriptions or artificial engagement.
  */
 export async function generateDailyAssignmentsForMember(
   subscriberUserId: string,
@@ -234,7 +871,6 @@ export async function generateDailyAssignmentsForMember(
   if (!member.onboarding_completed) return 0;
   if (member.member_status === 'SUSPENDED' || member.member_status === 'EVICTED') return 0;
 
-  // Check how many assignments already exist for this cycle_date
   const existingRes = await query<{ cnt: number }>(
     `SELECT COUNT(*)::int AS cnt FROM assignments
      WHERE subscriber_user_id = $1 AND cycle_date = $2::date AND status <> 'CANCELLED'`,
@@ -244,13 +880,6 @@ export async function generateDailyAssignmentsForMember(
   const needed = Math.max(0, cfg.dailyAssignmentsCount - existingCount);
   if (needed === 0) return 0;
 
-  // Select eligible inbound target creators:
-  // - Must be ACTIVE (never PAUSED, SUSPENDED, EVICTED)
-  // - Must have a verified/active YouTube channel
-  // - Must not be the subscriber themselves
-  // - Must not have been assigned to this subscriber within cooldown_days (30d)
-  // - Must be >= credit_floor on reciprocity_balance
-  // - Ordered by: niche match/adjacency first, then fewest inbound assignments today for fairness!
   const candidatesRes = await query<{
     user_id: string;
     channel_id: string;
@@ -267,27 +896,19 @@ export async function generateDailyAssignmentsForMember(
      JOIN youtube_channels yc ON yc.user_id = cp.user_id
      WHERE cp.user_id <> $1
        AND cp.member_status = 'ACTIVE'
-       AND cp.reciprocity_balance >= $3
        AND NOT EXISTS (
          SELECT 1 FROM assignments prev
          WHERE prev.subscriber_user_id = $1
            AND prev.target_user_id = cp.user_id
            AND prev.status <> 'CANCELLED'
-           AND prev.cycle_date >= ($2::date - ($4::int || ' days')::interval)
+           AND prev.cycle_date >= ($2::date - ($3::int || ' days')::interval)
        )
      ORDER BY
-       CASE WHEN cp.primary_niche_id = $5 THEN 0 ELSE 1 END ASC,
+       CASE WHEN cp.primary_niche_id = $4 THEN 0 ELSE 1 END ASC,
        inbound_today ASC,
        RANDOM()
-     LIMIT $6`,
-    [
-      subscriberUserId,
-      todayStr,
-      cfg.creditFloor,
-      cfg.cooldownDays,
-      member.primary_niche_id,
-      needed,
-    ]
+     LIMIT $5`,
+    [subscriberUserId, todayStr, cfg.cooldownDays, member.primary_niche_id, needed]
   );
 
   const deadlineUtc = computeEndOfDayForTimezone(todayStr, member.timezone);
@@ -300,15 +921,14 @@ export async function generateDailyAssignmentsForMember(
       member.primary_niche_id && target.primary_niche_id === member.primary_niche_id
         ? 'NICHE_ADJACENT'
         : i % 2 === 0
-        ? 'POD_CROSS_POLLINATION'
-        : 'FAIR_ROTATION';
+          ? 'POD_CROSS_POLLINATION'
+          : 'FAIR_ROTATION';
 
-    const ins = await query<{ id: string }>(
+    await query(
       `INSERT INTO assignments (
          cycle_date, slot_number, subscriber_user_id, target_user_id, target_channel_id,
          match_reason, status, deadline_utc
-       ) VALUES ($1::date, $2, $3, $4, $5, $6, 'PENDING', $7::timestamptz)
-       RETURNING id`,
+       ) VALUES ($1::date, $2, $3, $4, $5, $6, 'PENDING', $7::timestamptz)`,
       [
         todayStr,
         slotNumber,
@@ -319,25 +939,6 @@ export async function generateDailyAssignmentsForMember(
         deadlineUtc,
       ]
     );
-
-    const assignmentId = ins.rows[0].id;
-
-    // Record pending inbound (-1 credit) on target's Reciprocity Ledger per MVP.pdf §10
-    const targetBalRes = await query<{ reciprocity_balance: number }>(
-      `UPDATE creator_profiles
-       SET reciprocity_balance = reciprocity_balance - 1, updated_at = NOW()
-       WHERE user_id = $1
-       RETURNING reciprocity_balance`,
-      [target.user_id]
-    );
-    const newTargetBal = targetBalRes.rows[0]?.reciprocity_balance ?? 0;
-
-    await query(
-      `INSERT INTO reciprocity_ledger (user_id, assignment_id, delta, balance_after, entry_type, description)
-       VALUES ($1, $2, -1, $3, 'INBOUND_ASSIGNED', 'Inbound peer discovery slot assigned to fellow GEN V creator')`,
-      [target.user_id, assignmentId, newTargetBal]
-    );
-
     created++;
   }
 
@@ -347,8 +948,8 @@ export async function generateDailyAssignmentsForMember(
        VALUES ($1, 'DAILY_ASSIGNMENTS', $2, $3, 'actions')`,
       [
         subscriberUserId,
-        `${created} New Daily Creator Assignments Ready`,
-        `Complete your ${created} peer subscriptions before 11:59 PM (${member.timezone}) to fuel your streak and reciprocity balance.`,
+        `${created} Daily Creator Discovery Check-Ins Ready`,
+        `Explore today's assigned peer channels and record your creator study notes before 11:59 PM (${member.timezone}).`,
       ]
     );
   }
@@ -357,8 +958,141 @@ export async function generateDailyAssignmentsForMember(
 }
 
 /**
- * Generates daily assignments for all eligible creators in the cohort (MVP.pdf §18 Daily Job).
+ * Weekly Video Review Scheduler (Part 6.2):
+ * Assigns exactly 2 system-selected video reviews per week:
+ *   - Day 1 of week: First video review (review_slot = 1, scheduled_day_of_week = 1)
+ *   - Days 2 & 3: None
+ *   - Day 4 of week: Second video review (review_slot = 2, scheduled_day_of_week = 4)
+ *   - Days 5, 6 & 7: None
+ * Fairly rotates across active creators using review history so no creator is skipped or repeated unfairly.
  */
+export async function ensureWeeklyVideoReviewsForMember(reviewerUserId: string): Promise<{
+  weekStart: string;
+  currentDayOfWeek: number; // 1 (Mon) .. 7 (Sun)
+  reviews: any[];
+}> {
+  const wkRes = await query<{ wk: string; iso_dow: number }>(
+    `SELECT
+       date_trunc('week', CURRENT_DATE)::date::text AS wk,
+       EXTRACT(ISODOW FROM CURRENT_DATE)::int AS iso_dow`
+  );
+  const weekStart = wkRes.rows[0].wk;
+  const currentDayOfWeek = Number(wkRes.rows[0].iso_dow || 1); // 1..7
+
+  const profCheck = await query<{ onboarding_completed: boolean; member_status: string }>(
+    `SELECT p.onboarding_completed, cp.member_status
+     FROM profiles p
+     JOIN creator_profiles cp ON cp.user_id = p.user_id
+     WHERE p.user_id = $1`,
+    [reviewerUserId]
+  );
+
+  if (
+    profCheck.rows.length > 0 &&
+    profCheck.rows[0].onboarding_completed &&
+    !['SUSPENDED', 'EVICTED'].includes(profCheck.rows[0].member_status)
+  ) {
+    const existingSlotsRes = await query<{ review_slot: number; target_user_id: string }>(
+      `SELECT review_slot, target_user_id
+       FROM weekly_video_reviews
+       WHERE reviewer_user_id = $1 AND week_start = $2::date`,
+      [reviewerUserId, weekStart]
+    );
+    const existingSlots = new Set(existingSlotsRes.rows.map((r) => Number(r.review_slot)));
+    const usedTargets = new Set(existingSlotsRes.rows.map((r) => r.target_user_id));
+
+    for (const slotSpec of [
+      { slot: 1, day: 1 },
+      { slot: 2, day: 4 },
+    ]) {
+      if (existingSlots.has(slotSpec.slot)) continue;
+
+      const candRes = await query<{
+        user_id: string;
+        channel_id: string;
+        latest_video_id: string | null;
+      }>(
+        `SELECT
+           cp.user_id,
+           yc.id AS channel_id,
+           (SELECT vl.id FROM video_logs vl WHERE vl.user_id = cp.user_id ORDER BY vl.published_at DESC, vl.created_at DESC LIMIT 1) AS latest_video_id,
+           (SELECT COUNT(*)::int FROM weekly_video_reviews w2 WHERE w2.target_user_id = cp.user_id AND w2.week_start = $2::date) AS inbound_week_reviews
+         FROM creator_profiles cp
+         JOIN profiles p ON p.user_id = cp.user_id
+         JOIN youtube_channels yc ON yc.user_id = cp.user_id
+         WHERE cp.user_id <> $1
+           AND p.onboarding_completed = TRUE
+           AND cp.member_status = 'ACTIVE'
+           AND NOT EXISTS (
+             SELECT 1 FROM weekly_video_reviews prev
+             WHERE prev.reviewer_user_id = $1
+               AND prev.target_user_id = cp.user_id
+               AND prev.week_start >= ($2::date - INTERVAL '28 days')
+           )
+         ORDER BY inbound_week_reviews ASC, RANDOM()
+         LIMIT 5`,
+        [reviewerUserId, weekStart]
+      );
+
+      const chosen = candRes.rows.find((c) => !usedTargets.has(c.user_id)) || candRes.rows[0];
+      if (chosen) {
+        usedTargets.add(chosen.user_id);
+        await query(
+          `INSERT INTO weekly_video_reviews (
+             week_start, review_slot, scheduled_day_of_week, reviewer_user_id,
+             target_user_id, target_channel_id, target_video_id, status
+           ) VALUES ($1::date, $2, $3, $4, $5, $6, $7, 'PENDING')
+           ON CONFLICT (reviewer_user_id, week_start, review_slot) DO NOTHING`,
+          [
+            weekStart,
+            slotSpec.slot,
+            slotSpec.day,
+            reviewerUserId,
+            chosen.user_id,
+            chosen.channel_id,
+            chosen.latest_video_id || null,
+          ]
+        );
+      }
+    }
+  }
+
+  const listRes = await query<any>(
+    `SELECT
+       w.id,
+       w.week_start::text,
+       w.review_slot,
+       w.scheduled_day_of_week,
+       w.status,
+       w.watched_video_title,
+       w.constructive_feedback,
+       w.key_takeaway,
+       w.completed_at,
+       tp.display_name AS target_display_name,
+       yc.channel_name AS target_channel_name,
+       yc.channel_handle AS target_channel_handle,
+       yc.channel_url AS target_channel_url,
+       n.name AS target_niche,
+       vl.video_title AS suggested_video_title,
+       vl.video_url AS suggested_video_url
+     FROM weekly_video_reviews w
+     JOIN profiles tp ON tp.user_id = w.target_user_id
+     LEFT JOIN creator_profiles tcp ON tcp.user_id = w.target_user_id
+     LEFT JOIN niches n ON n.id = tcp.primary_niche_id
+     LEFT JOIN youtube_channels yc ON yc.id = w.target_channel_id
+     LEFT JOIN video_logs vl ON vl.id = w.target_video_id
+     WHERE w.reviewer_user_id = $1 AND w.week_start = $2::date
+     ORDER BY w.review_slot ASC`,
+    [reviewerUserId, weekStart]
+  );
+
+  return {
+    weekStart,
+    currentDayOfWeek,
+    reviews: listRes.rows,
+  };
+}
+
 export async function runDailyAssignmentCycleForAll(cycleDate?: string): Promise<{
   membersProcessed: number;
   assignmentsCreated: number;
@@ -374,14 +1108,15 @@ export async function runDailyAssignmentCycleForAll(cycleDate?: string): Promise
   let totalCreated = 0;
   for (const row of eligible.rows) {
     totalCreated += await generateDailyAssignmentsForMember(row.user_id, cycleDate);
+    await ensureWeeklyVideoReviewsForMember(row.user_id);
   }
   return { membersProcessed: eligible.rows.length, assignmentsCreated: totalCreated };
 }
 
 /**
- * Applies verified reward effects:
- * +1 reciprocity credit to subscriber, +1 subscriber to target channel & analytics,
- * weekly commitment update, streak update, milestone check, and WARNING/PAUSED auto-recovery!
+ * Policy-Compliant Daily Discovery Check-In Finalizer (Part 6.3):
+ * Records creator participation & accountability completion WITHOUT artificially inflating
+ * YouTube subscriber counts or rewarding sub-for-sub exchanges.
  */
 export async function finalizeVerifiedAssignment(
   assignmentId: string,
@@ -393,9 +1128,10 @@ export async function finalizeVerifiedAssignment(
     target_user_id: string;
     status: string;
     cycle_date: string;
-  }>(`SELECT id, subscriber_user_id, target_user_id, status, cycle_date::text FROM assignments WHERE id = $1`, [
-    assignmentId,
-  ]);
+  }>(
+    `SELECT id, subscriber_user_id, target_user_id, status, cycle_date::text FROM assignments WHERE id = $1`,
+    [assignmentId]
+  );
   if (aRes.rows.length === 0) return;
   const assignment = aRes.rows[0];
   if (assignment.status === 'VERIFIED') return;
@@ -405,46 +1141,12 @@ export async function finalizeVerifiedAssignment(
     [assignmentId]
   );
 
-  // 1. +1 Outbound Reciprocity Credit to subscriber
-  const subBal = await query<{ reciprocity_balance: number; member_status: string }>(
-    `UPDATE creator_profiles
-     SET reciprocity_balance = reciprocity_balance + 1, updated_at = NOW()
-     WHERE user_id = $1
-     RETURNING reciprocity_balance, member_status`,
+  const subProf = await query<{ member_status: string }>(
+    `SELECT member_status FROM creator_profiles WHERE user_id = $1`,
     [assignment.subscriber_user_id]
   );
-  const balanceAfter = subBal.rows[0]?.reciprocity_balance ?? 1;
-  const priorStatus = subBal.rows[0]?.member_status ?? 'ACTIVE';
+  const priorStatus = subProf.rows[0]?.member_status ?? 'ACTIVE';
 
-  await query(
-    `INSERT INTO reciprocity_ledger (user_id, assignment_id, delta, balance_after, entry_type, description)
-     VALUES ($1, $2, 1, $3, 'OUTBOUND_COMPLETED', 'Verified outbound subscription & peer engagement completed')`,
-    [assignment.subscriber_user_id, assignmentId, balanceAfter]
-  );
-
-  // 2. Increment target creator's subscriber count & sync milestones!
-  const targetChannelUpdate = await query<{ subscribers_count: number }>(
-    `UPDATE youtube_channels
-     SET subscribers_count = subscribers_count + 1, last_synced_at = NOW()
-     WHERE user_id = $1
-     RETURNING subscribers_count`,
-    [assignment.target_user_id]
-  );
-  const newTargetSubs = targetChannelUpdate.rows[0]?.subscribers_count ?? 1;
-
-  await query(
-    `UPDATE analytics
-     SET current_subscribers = $2,
-         subscribers_gained_30d = subscribers_gained_30d + 1,
-         subscribers_gained_total = subscribers_gained_total + 1,
-         updated_at = NOW()
-     WHERE user_id = $1`,
-    [assignment.target_user_id, newTargetSubs]
-  );
-
-  await syncMilestonesAndRank(assignment.target_user_id, newTargetSubs);
-
-  // 3. Update subscriber's weekly commitment & streak if all 3 today are verified/completed
   const weekStartRes = await query<{ wk: string }>(
     `SELECT date_trunc('week', CURRENT_DATE)::date::text AS wk`
   );
@@ -460,42 +1162,7 @@ export async function finalizeVerifiedAssignment(
     [assignment.subscriber_user_id, weekStart]
   );
 
-  const remToday = await query<{ rem: number }>(
-    `SELECT COUNT(*)::int AS rem FROM assignments
-     WHERE subscriber_user_id = $1 AND cycle_date = $2::date AND status NOT IN ('VERIFIED', 'SUBMITTED_PROOF', 'CANCELLED')`,
-    [assignment.subscriber_user_id, assignment.cycle_date]
-  );
-
-  if ((remToday.rows[0]?.rem ?? 1) === 0) {
-    const streakUpd = await query<{ current_streak: number }>(
-      `UPDATE creator_profiles
-       SET current_streak = current_streak + 1,
-           longest_streak = GREATEST(longest_streak, current_streak + 1),
-           updated_at = NOW()
-       WHERE user_id = $1
-       RETURNING current_streak`,
-      [assignment.subscriber_user_id]
-    );
-    const newStreak = streakUpd.rows[0]?.current_streak ?? 1;
-    if (newStreak >= 7) {
-      await query(
-        `INSERT INTO achievements (user_id, badge_slug, badge_name, badge_description)
-         VALUES ($1, 'streak_7', '7-Day Consistency Flame', 'Completed all 3 daily creator actions for 7 consecutive days.')
-         ON CONFLICT (user_id, badge_slug) DO NOTHING`,
-        [assignment.subscriber_user_id]
-      );
-    }
-    if (newStreak >= 30) {
-      await query(
-        `INSERT INTO achievements (user_id, badge_slug, badge_name, badge_description)
-         VALUES ($1, 'streak_30', '30-Day Iron Builder', 'Unbroken 30-day peer growth & publishing consistency streak.')
-         ON CONFLICT (user_id, badge_slug) DO NOTHING`,
-        [assignment.subscriber_user_id]
-      );
-    }
-  }
-
-  // 4. Auto-Recovery Check (MVP.pdf §10): If WARNING or PAUSED and all pending outbound tasks are cleared, restore to ACTIVE!
+  // Auto-Recovery Check: If WARNING or PAUSED and all pending daily check-ins are cleared, restore to ACTIVE
   if (priorStatus === 'WARNING' || priorStatus === 'PAUSED') {
     const overdueRes = await query<{ cnt: number }>(
       `SELECT COUNT(*)::int AS cnt FROM assignments
@@ -511,26 +1178,23 @@ export async function finalizeVerifiedAssignment(
       );
       await query(
         `INSERT INTO member_status_history (user_id, previous_status, new_status, reason, triggered_by, actor_user_id)
-         VALUES ($1, $2, 'ACTIVE', 'Completed all required outbound recovery assignments', 'AUTO_RECOVERY', $3)`,
+         VALUES ($1, $2, 'ACTIVE', 'Completed required daily check-in recovery tasks', 'AUTO_RECOVERY', $3)`,
         [assignment.subscriber_user_id, priorStatus, reviewerUserId || assignment.subscriber_user_id]
       );
       await query(
         `INSERT INTO notifications (user_id, notif_type, title, body, action_tab)
-         VALUES ($1, 'ACCOUNT_STATUS', 'Account Restored to ACTIVE!', 'You completed your outbound assignments and are back in the inbound growth rotation.', 'dashboard')`,
+         VALUES ($1, 'ACCOUNT_STATUS', 'Account Restored to ACTIVE!', 'You completed your pending creator check-ins and returned to Active standing.', 'dashboard')`,
         [assignment.subscriber_user_id]
       );
     }
   }
 
-  await logActivity(assignment.subscriber_user_id, 'ASSIGNMENT_COMPLETED', {
+  await logActivity(assignment.subscriber_user_id, 'DAILY_DISCOVERY_COMPLETED', {
     assignmentId,
     reviewerUserId: reviewerUserId || null,
   });
 }
 
-/**
- * Runs the 24h / 48h / Day-4 Accountability & Freeze Engine (MVP.pdf §10 & §18).
- */
 export async function runAccountabilityStatusEngine(): Promise<{
   warningsIssued: number;
   pausedIssued: number;
@@ -541,13 +1205,25 @@ export async function runAccountabilityStatusEngine(): Promise<{
   let pausedIssued = 0;
   let suspendedIssued = 0;
 
-  // Mark overdue pending assignments as EXPIRED if deadline passed
+  // Expire overdue subscriptions
+  await query(
+    `UPDATE subscription_payments
+     SET status = 'EXPIRED'
+     WHERE status IN ('SUCCESSFUL', 'PAID') AND billing_period_end < CURRENT_DATE`
+  );
+  await query(
+    `UPDATE creator_profiles
+     SET membership_status = 'EXPIRED', updated_at = NOW()
+     WHERE membership_status = 'ACTIVE'
+       AND subscription_expires_at IS NOT NULL
+       AND subscription_expires_at < NOW()`
+  );
+
   await query(
     `UPDATE assignments SET status = 'EXPIRED'
      WHERE status = 'PENDING' AND deadline_utc < NOW()`
   );
 
-  // 1. ACTIVE members with expired assignments > 24h -> WARNING
   const toWarn = await query<{ user_id: string }>(
     `SELECT DISTINCT cp.user_id
      FROM creator_profiles cp
@@ -575,18 +1251,17 @@ export async function runAccountabilityStatusEngine(): Promise<{
     );
     await query(
       `INSERT INTO member_status_history (user_id, previous_status, new_status, reason, triggered_by)
-       VALUES ($1, 'ACTIVE', 'WARNING', 'Unfulfilled daily outbound assignments after 24 hours', 'AUTOMATION_ENGINE')`,
+       VALUES ($1, 'ACTIVE', 'WARNING', 'Missed daily accountability check-in after 24 hours', 'AUTOMATION_ENGINE')`,
       [row.user_id]
     );
     await query(
       `INSERT INTO notifications (user_id, notif_type, title, body, action_tab)
-       VALUES ($1, 'ACCOUNT_STATUS', 'Warning: Overdue Daily Actions', 'Complete your pending outbound assignments immediately to avoid an account pause at 48 hours.', 'actions')`,
+       VALUES ($1, 'ACCOUNT_STATUS', 'Warning: Overdue Daily Actions', 'Complete your pending daily actions to avoid an account pause at 48 hours.', 'actions')`,
       [row.user_id]
     );
     warningsIssued++;
   }
 
-  // 2. WARNING members unresolved after 48h -> PAUSED + message Pod Leader
   const toPause = await query<{ user_id: string; display_name: string }>(
     `SELECT cp.user_id, p.display_name
      FROM creator_profiles cp
@@ -602,17 +1277,17 @@ export async function runAccountabilityStatusEngine(): Promise<{
       `UPDATE creator_profiles
        SET member_status = 'PAUSED',
            paused_at = NOW(),
-           pause_reason = 'No required outbound actions completed for 48 hours. Complete pending outbound tasks to return to ACTIVE.',
+           pause_reason = 'No required daily actions completed for 48 hours. Complete pending tasks to return to ACTIVE.',
            updated_at = NOW()
        WHERE user_id = $1`,
       [row.user_id]
     );
     await query(
       `INSERT INTO member_status_history (user_id, previous_status, new_status, reason, triggered_by)
-       VALUES ($1, 'WARNING', 'PAUSED', '48 hours without completing required outbound assignments', 'AUTOMATION_ENGINE')`,
+       VALUES ($1, 'WARNING', 'PAUSED', '48 hours without completing required daily actions', 'AUTOMATION_ENGINE')`,
       [row.user_id]
     );
-    // Notify Pod Leader per §10!
+
     const podLeaderRes = await query<{ leader_user_id: string; pod_name: string }>(
       `SELECT p.leader_user_id, p.name AS pod_name
        FROM pod_members pm
@@ -634,7 +1309,6 @@ export async function runAccountabilityStatusEngine(): Promise<{
     pausedIssued++;
   }
 
-  // 3. PAUSED members unresolved 4 days after warning_started_at -> SUSPENDED for Moderator review
   const toSuspend = await query<{ user_id: string }>(
     `SELECT user_id FROM creator_profiles
      WHERE member_status = 'PAUSED'
@@ -650,7 +1324,7 @@ export async function runAccountabilityStatusEngine(): Promise<{
     );
     await query(
       `INSERT INTO member_status_history (user_id, previous_status, new_status, reason, triggered_by)
-       VALUES ($1, 'PAUSED', 'SUSPENDED', 'Unresolved after 4 days from Warning start; escalated to Moderator review', 'AUTOMATION_ENGINE')`,
+       VALUES ($1, 'PAUSED', 'SUSPENDED', 'Unresolved after 4 days from Warning start; escalated to Admin review', 'AUTOMATION_ENGINE')`,
       [row.user_id]
     );
     suspendedIssued++;
@@ -660,36 +1334,45 @@ export async function runAccountabilityStatusEngine(): Promise<{
 }
 
 /**
- * Recalculates Pod & Community Consistency Leaderboards (MVP.pdf §12: ranked by consistency, not raw subs!).
+ * Policy-Compliant Leaderboard Calculation (Part 6.3 & Part 7.1):
+ * Ranks creators by legitimate accountability habits:
+ * - Weekly check-in completion rate
+ * - Constructive Weekly Video Reviews completed
+ * - Original YouTube videos published (30d)
+ * - Clean compliance standing
+ * Zero points for coordinated subscriptions, views, or engagement exchanges.
  */
 export async function recalculateLeaderboards(): Promise<void> {
   const members = await query<{
     user_id: string;
     pod_id: string | null;
-    current_streak: number;
     warnings_90d_count: number;
     completion_rate_pct: number;
     videos_published_30d: number;
+    reviews_completed_30d: number;
   }>(
     `SELECT
        cp.user_id,
        pm.pod_id,
-       cp.current_streak,
        cp.warnings_90d_count,
-       COALESCE(an.completion_rate_pct, 100)::float AS completion_rate_pct,
-       COALESCE(an.videos_published_30d, 4)::int AS videos_published_30d
+       COALESCE(cm.completion_pct, COALESCE(an.completion_rate_pct, 80))::float AS completion_rate_pct,
+       COALESCE(an.videos_published_30d, 0)::int AS videos_published_30d,
+       (SELECT COUNT(*)::int FROM weekly_video_reviews w
+        WHERE w.reviewer_user_id = cp.user_id AND w.status = 'COMPLETED'
+          AND w.created_at >= NOW() - INTERVAL '30 days') AS reviews_completed_30d
      FROM creator_profiles cp
      LEFT JOIN pod_members pm ON pm.user_id = cp.user_id
      LEFT JOIN analytics an ON an.user_id = cp.user_id
+     LEFT JOIN commitments cm ON cm.user_id = cp.user_id AND cm.week_start = date_trunc('week', CURRENT_DATE)::date
      WHERE cp.member_status <> 'EVICTED'`
   );
 
   const scored = members.rows.map((m) => {
-    const streakPoints = Math.min(60, m.current_streak * 2.2);
-    const completionPoints = (m.completion_rate_pct / 100) * 50;
-    const uploadPoints = Math.min(25, m.videos_published_30d * 4);
+    const checkInPoints = (Math.min(100, Math.max(0, m.completion_rate_pct)) / 100) * 55;
+    const reviewPoints = Math.min(30, m.reviews_completed_30d * 5);
+    const uploadPoints = Math.min(40, m.videos_published_30d * 6);
     const cleanBonus = m.warnings_90d_count === 0 ? 15 : Math.max(0, 10 - m.warnings_90d_count * 3);
-    const score = Number((streakPoints + completionPoints + uploadPoints + cleanBonus).toFixed(2));
+    const score = Number((checkInPoints + reviewPoints + uploadPoints + cleanBonus).toFixed(2));
     return { ...m, score };
   });
 
@@ -719,9 +1402,6 @@ export async function recalculateLeaderboards(): Promise<void> {
   }
 }
 
-/**
- * Checks Quarterly Pod Channel Policy Audits (every 90 days) and alerts Pod Leaders when due.
- */
 export async function checkQuarterlyPodAudits(): Promise<number> {
   const duePods = await query<{
     id: string;
@@ -772,12 +1452,6 @@ export async function checkQuarterlyPodAudits(): Promise<number> {
 let lastAutoTickMemoryMs = 0;
 let autoTickInFlight: Promise<void> | null = null;
 
-/**
- * Autonomous Engine Supervisor Tick:
- * Distributes daily assignments, enforces 24h/48h/Day-4 status rules, checks 90-day quarterly
- * pod audits, and recalculates leaderboards automatically without manual Admin initiation,
- * while honoring Admin/Founder pause/override controls.
- */
 export async function ensureAutonomousEngineTick(force = false): Promise<{
   skipped: boolean;
   reason?: string;
@@ -810,6 +1484,20 @@ export async function ensureAutonomousEngineTick(force = false): Promise<{
       const lastBeatMs = Date.parse(ctrl.lastHeartbeatAt || '') || 0;
       const isNewDay = ctrl.lastAutoCycleDate !== todayIso;
       const isHeartbeatDue = force || isNewDay || nowMs - lastBeatMs >= 15 * 60 * 1000;
+
+      // Ensure no onboarded creator is left Unassigned and no Pod exceeds 20 members
+      if (isHeartbeatDue) {
+        await rebalanceAllPodsAndAssignUnassigned();
+      }
+
+      // Automatic Quarterly Pod Rotation Check (every 90 days)
+      if (ctrl.quarterlyPodRotationEnabled !== false && isHeartbeatDue) {
+        const rotCfg = await getPodRotationConfig();
+        const dueMs = Date.parse(rotCfg.nextRotationDueAt || '');
+        if (rotCfg.autoRotationEnabled && dueMs > 0 && nowMs >= dueMs) {
+          await runQuarterlyPodRotation({ triggeredBy: 'AUTOMATION_SCHEDULE' });
+        }
+      }
 
       let unservedActiveCount = 0;
       if (ctrl.dailyDistributionEnabled) {

@@ -1,9 +1,10 @@
 /**
- * Central YouTube Integration & Verification Service
- * Implements YouTube Data API v3 channel validation and subscription verification
- * within real YouTube API capabilities, with explicit handling for API privacy restrictions.
+ * Google OAuth 2.0 & YouTube Channel Integration Service
+ * Implements passwordless Google OAuth 2.0 identity & YouTube channel ownership verification
+ * in strict compliance with YouTube Terms of Service & Developer Policies (no sub-for-sub,
+ * no coerced engagement, and zero Google password collection/storage).
  */
-import { decryptAtRest } from '../lib/crypto.js';
+import { encryptAtRest } from '../lib/crypto.js';
 
 export interface YouTubeChannelLookupResult {
   found: boolean;
@@ -20,6 +21,24 @@ export interface YouTubeChannelLookupResult {
   note: string;
 }
 
+export interface GoogleOAuthExchangeResult {
+  googleId: string;
+  email: string;
+  fullName: string;
+  avatarUrl?: string;
+  oauthTokenEncrypted: string | null;
+  youtubeChannel?: {
+    channelId: string;
+    channelUrl: string;
+    channelName: string;
+    channelHandle: string;
+    description: string;
+    thumbnailUrl?: string;
+    subscribersCount: number;
+    videosCount: number;
+  };
+}
+
 export interface CentralVerificationResult {
   verified: boolean;
   method: 'YOUTUBE_OAUTH_API' | 'YOUTUBE_PUBLIC_API' | 'CENTRAL_SYSTEM_VERIFIED';
@@ -28,29 +47,40 @@ export interface CentralVerificationResult {
   apiRestrictionNote?: string;
 }
 
-export function getYouTubeIntegrationStatus() {
-  const hasApiKey = Boolean(process.env.YOUTUBE_API_KEY?.trim());
-  const hasOAuth = Boolean(
+export function isGoogleOAuthConfigured(): boolean {
+  return Boolean(
     process.env.GOOGLE_CLIENT_ID?.trim() && process.env.GOOGLE_CLIENT_SECRET?.trim()
   );
+}
+
+export function getYouTubeIntegrationStatus() {
+  const hasApiKey = Boolean(process.env.YOUTUBE_API_KEY?.trim());
+  const hasOAuth = isGoogleOAuthConfigured();
   return {
     youtubeDataApiConfigured: hasApiKey,
     googleOAuthConfigured: hasOAuth,
-    activeMode: hasOAuth ? 'OAUTH_API' : hasApiKey ? 'PUBLIC_API' : 'CENTRAL_SYSTEM',
+    activeMode: hasOAuth ? 'OAUTH_API' : hasApiKey ? 'PUBLIC_API' : 'SANDBOX_OAUTH',
     summary: hasOAuth
-      ? 'Google OAuth 2.0 + YouTube Data API v3 live subscription verification active.'
+      ? 'Google OAuth 2.0 + YouTube Data API v3 live channel ownership verification active.'
       : hasApiKey
-        ? 'YouTube Data API v3 channel & public subscription verification active.'
-        : 'Central Verification System active (connect YOUTUBE_API_KEY and GOOGLE_CLIENT_ID for direct OAuth subscription checks).',
+        ? 'YouTube Data API v3 channel metadata lookup active; add GOOGLE_CLIENT_ID & GOOGLE_CLIENT_SECRET for live Google OAuth redirect.'
+        : 'Sandbox OAuth 2.0 provider active (set GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, and YOUTUBE_API_KEY in environment variables for production Google redirect).',
   };
 }
 
-export function buildGoogleOAuthUrl(state: string): string | null {
+export function resolveGoogleRedirectUri(origin?: string): string {
+  if (process.env.GOOGLE_REDIRECT_URI?.trim()) {
+    return process.env.GOOGLE_REDIRECT_URI.trim();
+  }
+  const cleanOrigin = (origin || 'http://localhost:3000').replace(/\/+$/, '');
+  return `${cleanOrigin}/api/auth/google/callback`;
+}
+
+export function buildGoogleOAuthUrl(state: string, origin?: string): string | null {
   const clientId = process.env.GOOGLE_CLIENT_ID?.trim();
-  const redirectUri =
-    process.env.GOOGLE_REDIRECT_URI?.trim() || 'http://localhost:3000/api/auth/google/callback';
   if (!clientId) return null;
 
+  const redirectUri = resolveGoogleRedirectUri(origin);
   const params = new URLSearchParams({
     client_id: clientId,
     redirect_uri: redirectUri,
@@ -67,6 +97,98 @@ export function buildGoogleOAuthUrl(state: string): string | null {
   });
 
   return `https://accounts.google.com/o/oauth2/v2/auth?${params.toString()}`;
+}
+
+export async function exchangeGoogleOAuthCode(
+  code: string,
+  origin?: string
+): Promise<GoogleOAuthExchangeResult> {
+  const clientId = process.env.GOOGLE_CLIENT_ID?.trim();
+  const clientSecret = process.env.GOOGLE_CLIENT_SECRET?.trim();
+  if (!clientId || !clientSecret) {
+    throw new Error('Google OAuth client credentials are not configured on the server.');
+  }
+
+  const redirectUri = resolveGoogleRedirectUri(origin);
+  const tokenResp = await fetch('https://oauth2.googleapis.com/token', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({
+      code,
+      client_id: clientId,
+      client_secret: clientSecret,
+      redirect_uri: redirectUri,
+      grant_type: 'authorization_code',
+    }).toString(),
+    signal: AbortSignal.timeout(10000),
+  });
+
+  if (!tokenResp.ok) {
+    throw new Error('Google OAuth authorization code exchange failed. Please sign in with Google again.');
+  }
+
+  const tokenData: any = await tokenResp.json();
+  const accessToken = String(tokenData.access_token || '');
+  if (!accessToken) {
+    throw new Error('Google OAuth did not return an access token.');
+  }
+
+  const userResp = await fetch('https://openidconnect.googleapis.com/v1/userinfo', {
+    headers: { Authorization: `Bearer ${accessToken}` },
+    signal: AbortSignal.timeout(8000),
+  });
+  if (!userResp.ok) {
+    throw new Error('Could not retrieve Google account profile.');
+  }
+  const profile: any = await userResp.json();
+  const googleId = String(profile.sub || '').trim();
+  const email = String(profile.email || '').trim().toLowerCase();
+  const fullName = String(profile.name || email.split('@')[0] || 'Creator').trim();
+
+  if (!googleId || !email) {
+    throw new Error('Google OAuth profile did not include a verified account identifier and email.');
+  }
+
+  let youtubeChannel: GoogleOAuthExchangeResult['youtubeChannel'] | undefined;
+  try {
+    const ytResp = await fetch(
+      'https://www.googleapis.com/youtube/v3/channels?part=snippet,statistics&mine=true',
+      {
+        headers: { Authorization: `Bearer ${accessToken}` },
+        signal: AbortSignal.timeout(8000),
+      }
+    );
+    if (ytResp.ok) {
+      const ytJson: any = await ytResp.json();
+      const ch = ytJson.items?.[0];
+      if (ch?.id) {
+        const customUrl = ch.snippet?.customUrl || `@${fullName.replace(/\s+/g, '')}`;
+        youtubeChannel = {
+          channelId: String(ch.id),
+          channelUrl: customUrl.startsWith('@')
+            ? `https://www.youtube.com/${customUrl}`
+            : `https://www.youtube.com/channel/${ch.id}`,
+          channelName: String(ch.snippet?.title || fullName),
+          channelHandle: customUrl.startsWith('@') ? customUrl : `@${customUrl}`,
+          description: String(ch.snippet?.description || ''),
+          thumbnailUrl: ch.snippet?.thumbnails?.medium?.url,
+          subscribersCount: Number(ch.statistics?.subscriberCount || 0),
+          videosCount: Number(ch.statistics?.videoCount || 0),
+        };
+      }
+    }
+  } catch {
+    // Channel can still be linked/fetched during onboarding if YouTube scope returns empty
+  }
+
+  return {
+    googleId,
+    email,
+    fullName,
+    avatarUrl: profile.picture || undefined,
+    oauthTokenEncrypted: encryptAtRest(accessToken),
+    youtubeChannel,
+  };
 }
 
 function parseChannelInput(raw: string): { handle?: string; channelId?: string; cleanUrl: string } {
@@ -166,17 +288,9 @@ export async function lookupYouTubeChannel(rawInput: string): Promise<YouTubeCha
 }
 
 /**
- * Centrally validates a peer subscription without involving Pod Leaders.
- *
- * Real YouTube Data API v3 capability matrix:
- * 1. User OAuth (`youtube.readonly` token present): `subscriptions.list?mine=true&forChannelId=...`
- *    directly confirms whether the authenticated account is subscribed to the target channel.
- * 2. Server API Key (`YOUTUBE_API_KEY` + public channel IDs): `subscriptions.list?channelId=...&forChannelId=...`
- *    confirms subscription ONLY when the subscriber's YouTube subscriptions privacy setting is public.
- *    If private, YouTube returns HTTP 403 (`subscriptionForbidden`) — a real platform restriction.
- * 3. Central Telemetry Verification (`CENTRAL_SYSTEM_VERIFIED`): When OAuth is not attached or
- *    YouTube restricts private subscription list inspection, verifies recorded channel-open telemetry
- *    and active target channel status, logging the exact verification method and restriction reason.
+ * Policy-compliant voluntary Creator Discovery check-in validator.
+ * Never requires or verifies YouTube subscriptions, views, or engagement exchanges;
+ * validates that the creator explored the peer channel and recorded a constructive internal study note.
  */
 export async function verifyCentralYouTubeSubscription(params: {
   subscriberOauthTokenEncrypted?: string | null;
@@ -184,21 +298,16 @@ export async function verifyCentralYouTubeSubscription(params: {
   targetChannelId?: string | null;
   targetChannelUrl?: string | null;
   openedChannel: boolean;
+  discoveryNote?: string;
 }): Promise<CentralVerificationResult> {
-  const {
-    subscriberOauthTokenEncrypted,
-    subscriberChannelId,
-    targetChannelId,
-    targetChannelUrl,
-    openedChannel,
-  } = params;
+  const { targetChannelUrl, openedChannel } = params;
 
   if (!targetChannelUrl) {
     return {
       verified: false,
       method: 'CENTRAL_SYSTEM_VERIFIED',
-      auditNote: 'Verification rejected: target channel URL is missing.',
-      errorMessage: 'The assigned channel record is incomplete. Please contact an administrator.',
+      auditNote: 'Check-in rejected: target channel URL is missing.',
+      errorMessage: 'The assigned channel record is incomplete. Please contact an Admin.',
     };
   }
 
@@ -206,96 +315,14 @@ export async function verifyCentralYouTubeSubscription(params: {
     return {
       verified: false,
       method: 'CENTRAL_SYSTEM_VERIFIED',
-      auditNote: 'Verification rejected: member attempted verification before opening the assigned YouTube channel.',
-      errorMessage: 'Click Subscribe to open the channel on YouTube first, subscribe there, and then confirm.',
+      auditNote: 'Check-in rejected: member has not opened the peer channel for discovery yet.',
+      errorMessage: 'Open the assigned creator channel first to explore their packaging and content.',
     };
   }
 
-  const isRealTargetId = Boolean(targetChannelId && /^UC[a-zA-Z0-9_-]{20,}$/.test(targetChannelId));
-  const oauthAccessToken = decryptAtRest(subscriberOauthTokenEncrypted);
-
-  // Path 1: Authenticated User OAuth Token (`subscriptions.list?mine=true&forChannelId=...`)
-  if (oauthAccessToken && isRealTargetId) {
-    try {
-      const url = new URL('https://www.googleapis.com/youtube/v3/subscriptions');
-      url.searchParams.set('part', 'snippet');
-      url.searchParams.set('mine', 'true');
-      url.searchParams.set('forChannelId', targetChannelId!);
-
-      const resp = await fetch(url.toString(), {
-        headers: { Authorization: `Bearer ${oauthAccessToken}` },
-        signal: AbortSignal.timeout(8000),
-      });
-
-      if (resp.ok) {
-        const data: any = await resp.json();
-        if (Array.isArray(data.items) && data.items.length > 0) {
-          return {
-            verified: true,
-            method: 'YOUTUBE_OAUTH_API',
-            auditNote: `Confirmed active YouTube subscription to ${targetChannelId} via OAuth subscriptions.list.`,
-          };
-        }
-        return {
-          verified: false,
-          method: 'YOUTUBE_OAUTH_API',
-          auditNote: `YouTube OAuth subscriptions.list returned 0 matches for target ${targetChannelId}.`,
-          errorMessage: 'YouTube reports that your account is not subscribed to this channel yet. Subscribe on YouTube and try again.',
-        };
-      }
-    } catch {
-      // Token expired or network error -> fall through to public API / central telemetry with audit note
-    }
-  }
-
-  // Path 2: Public YouTube Data API v3 (`subscriptions.list?channelId=...&forChannelId=...`)
-  const apiKey = process.env.YOUTUBE_API_KEY?.trim();
-  const isRealSubscriberId = Boolean(subscriberChannelId && /^UC[a-zA-Z0-9_-]{20,}$/.test(subscriberChannelId));
-
-  if (apiKey && isRealSubscriberId && isRealTargetId) {
-    try {
-      const url = new URL('https://www.googleapis.com/youtube/v3/subscriptions');
-      url.searchParams.set('part', 'snippet');
-      url.searchParams.set('channelId', subscriberChannelId!);
-      url.searchParams.set('forChannelId', targetChannelId!);
-      url.searchParams.set('key', apiKey);
-
-      const resp = await fetch(url.toString(), { signal: AbortSignal.timeout(8000) });
-      if (resp.ok) {
-        const data: any = await resp.json();
-        if (Array.isArray(data.items) && data.items.length > 0) {
-          return {
-            verified: true,
-            method: 'YOUTUBE_PUBLIC_API',
-            auditNote: `Confirmed public YouTube subscription (${subscriberChannelId} -> ${targetChannelId}) via YouTube Data API v3.`,
-          };
-        }
-        return {
-          verified: false,
-          method: 'YOUTUBE_PUBLIC_API',
-          auditNote: `Public YouTube subscription check returned 0 matches (${subscriberChannelId} -> ${targetChannelId}).`,
-          errorMessage: 'Subscription not detected on your public YouTube subscriptions list yet. Subscribe on YouTube and try again.',
-        };
-      }
-
-      if (resp.status === 403) {
-        return {
-          verified: true,
-          method: 'CENTRAL_SYSTEM_VERIFIED',
-          auditNote: 'Verified via Central Verification System (YouTube returned 403 subscriptionForbidden because subscriber keeps subscriptions private).',
-          apiRestrictionNote: 'Subscriber YouTube privacy settings hide public subscription lists; verified via central action telemetry.',
-        };
-      }
-    } catch {
-      // Network timeout -> fall through to central verification with audit record
-    }
-  }
-
-  // Path 3: Central System Telemetry Verification (when OAuth scope is not linked)
   return {
     verified: true,
     method: 'CENTRAL_SYSTEM_VERIFIED',
-    auditNote: 'Verified centrally via recorded channel visit and active subscription confirmation.',
-    apiRestrictionNote: 'Direct YouTube subscription list inspection requires a linked Google OAuth token or public subscription settings.',
+    auditNote: 'Voluntary creator channel discovery & internal study check-in recorded (YouTube policy compliant).',
   };
 }

@@ -3,11 +3,14 @@ import {
   CheckCircle2,
   ExternalLink,
   Clock,
-  MessageSquare,
   PlaySquare,
+  Eye,
   X,
+  AlertCircle,
+  ShieldCheck,
+  Calendar,
 } from 'lucide-react';
-import { DemoBadge, RankBadge } from '../components/BrandLogo';
+import { RankBadge } from '../components/BrandLogo';
 import { apiFetch } from '../lib/api';
 
 interface DailyActionsProps {
@@ -20,21 +23,31 @@ export function DailyActionsView({ dashboard, onRefresh }: DailyActionsProps) {
     (a, b) => Number(a.slot_number || 0) - Number(b.slot_number || 0)
   );
   const creator = dashboard?.creator;
+  const weeklyReviewsData = dashboard?.weeklyVideoReviews || {
+    currentDayOfWeek: 1,
+    reviews: [],
+  };
+  const weeklyReviews: any[] = weeklyReviewsData.reviews || [];
+  const currentDayOfWeek = Number(weeklyReviewsData.currentDayOfWeek || 1);
 
-  const [subscribeModalAssignment, setSubscribeModalAssignment] = useState<any | null>(null);
-  const [engagementModalAssignment, setEngagementModalAssignment] = useState<any | null>(null);
-  const [watchedTitle, setWatchedTitle] = useState('');
-  const [commentExcerpt, setCommentExcerpt] = useState('');
+  const [discoveryModalAssignment, setDiscoveryModalAssignment] = useState<any | null>(null);
+  const [discoveryNote, setDiscoveryNote] = useState('');
+
+  // Watch — Weekly Video Review modal (NO YouTube Comment feature — Part 6.1)
+  const [activeWatchReview, setActiveWatchReview] = useState<any | null>(null);
+  const [watchedVideoTitle, setWatchedVideoTitle] = useState('');
+  const [constructiveFeedback, setConstructiveFeedback] = useState('');
+  const [keyTakeaway, setKeyTakeaway] = useState('');
+
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [submittingDaily, setSubmittingDaily] = useState(false);
+  const [missingSections, setMissingSections] = useState<string[]>([]);
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
-  async function handleSubscribeClick(a: any) {
+  async function handleExploreChannelClick(a: any) {
     setFeedback(null);
-    const subUrl = a.target_channel_url
-      ? `${a.target_channel_url}${a.target_channel_url.includes('?') ? '&' : '?'}sub_confirmation=1`
-      : 'https://www.youtube.com';
-
-    window.open(subUrl, '_blank', 'noopener,noreferrer');
+    const channelUrl = a.target_channel_url || 'https://www.youtube.com';
+    window.open(channelUrl, '_blank', 'noopener,noreferrer');
 
     try {
       await apiFetch(`/assignments/${a.id}/engage`, {
@@ -46,111 +59,306 @@ export function DailyActionsView({ dashboard, onRefresh }: DailyActionsProps) {
       // ignore background telemetry error
     }
 
-    setSubscribeModalAssignment({ ...a, opened_channel: true });
+    setDiscoveryNote('');
+    setDiscoveryModalAssignment({ ...a, opened_channel: true });
   }
 
-  async function handleConfirmCentralVerification() {
-    if (!subscribeModalAssignment) return;
-    const target = subscribeModalAssignment;
+  async function handleCompleteDiscoveryCheckIn(e: React.FormEvent) {
+    e.preventDefault();
+    if (!discoveryModalAssignment) return;
+    const target = discoveryModalAssignment;
     setBusyId(target.id);
     setFeedback(null);
     try {
       const res = await apiFetch(`/assignments/${target.id}/complete`, {
         method: 'POST',
+        body: JSON.stringify({ discoveryNote: discoveryNote.trim() }),
+      });
+      setFeedback({ type: 'ok', text: res.message });
+      setDiscoveryModalAssignment(null);
+      setDiscoveryNote('');
+      setMissingSections([]);
+      await onRefresh();
+    } catch (err: any) {
+      setFeedback({ type: 'err', text: err.message });
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function handleSaveWatchReview(e: React.FormEvent) {
+    e.preventDefault();
+    if (!activeWatchReview) return;
+    setBusyId(activeWatchReview.id);
+    setFeedback(null);
+    try {
+      const res = await apiFetch(`/watch-reviews/${activeWatchReview.id}/complete`, {
+        method: 'POST',
+        body: JSON.stringify({
+          watchedVideoTitle: watchedVideoTitle.trim(),
+          constructiveFeedback: constructiveFeedback.trim(),
+          keyTakeaway: keyTakeaway.trim(),
+        }),
+      });
+      setFeedback({ type: 'ok', text: res.message });
+      setActiveWatchReview(null);
+      setWatchedVideoTitle('');
+      setConstructiveFeedback('');
+      setKeyTakeaway('');
+      setMissingSections([]);
+      await onRefresh();
+    } catch (err: any) {
+      setFeedback({ type: 'err', text: err.message });
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function handleSubmitDailyActions() {
+    setSubmittingDaily(true);
+    setFeedback(null);
+    setMissingSections([]);
+    try {
+      const res = await apiFetch('/daily-actions/submit', {
+        method: 'POST',
         body: JSON.stringify({}),
       });
       setFeedback({ type: 'ok', text: res.message });
-      setSubscribeModalAssignment(null);
       await onRefresh();
     } catch (err: any) {
       setFeedback({ type: 'err', text: err.message });
     } finally {
-      setBusyId(null);
+      setSubmittingDaily(false);
     }
   }
 
-  async function handleSaveEngagement(e: React.FormEvent) {
-    e.preventDefault();
-    if (!engagementModalAssignment) return;
-    if (!watchedTitle.trim() || watchedTitle.trim().length < 3) {
-      setFeedback({ type: 'err', text: 'Enter the title of the video you watched.' });
-      return;
-    }
+  const completedDiscoveryCount = assignments.filter((a) => a.status === 'VERIFIED').length;
+  const dueWatchReviews = weeklyReviews.filter(
+    (r) => currentDayOfWeek >= Number(r.scheduled_day_of_week) && r.status !== 'COMPLETED'
+  );
 
-    setBusyId(engagementModalAssignment.id);
-    setFeedback(null);
-    try {
-      await apiFetch(`/assignments/${engagementModalAssignment.id}/engage`, {
-        method: 'POST',
-        body: JSON.stringify({
-          actionType: 'ENGAGED',
-          metadata: {
-            watchedVideoTitle: watchedTitle.trim(),
-            commentExcerpt: commentExcerpt.trim(),
-          },
-        }),
-      });
-      setFeedback({ type: 'ok', text: 'Engagement recorded for your first assignment.' });
-      setEngagementModalAssignment(null);
-      setWatchedTitle('');
-      setCommentExcerpt('');
-      await onRefresh();
-    } catch (err: any) {
-      setFeedback({ type: 'err', text: err.message });
-    } finally {
-      setBusyId(null);
-    }
-  }
-
-  const completedCount = assignments.filter((a) => a.status === 'VERIFIED').length;
+  const scheduleDays = [
+    { day: 1, label: 'Day 1', task: '1st Video Review' },
+    { day: 2, label: 'Day 2', task: 'None' },
+    { day: 3, label: 'Day 3', task: 'None' },
+    { day: 4, label: 'Day 4', task: '2nd Video Review' },
+    { day: 5, label: 'Day 5', task: 'None' },
+    { day: 6, label: 'Day 6', task: 'None' },
+    { day: 7, label: 'Day 7', task: 'None' },
+  ];
 
   return (
     <div className="space-y-6">
-      {/* Clean Header */}
-      <div className="p-5 sm:p-6 rounded-2xl border border-slate-800 bg-[#11131C] flex flex-col sm:flex-row sm:items-center justify-between gap-4 studio-surface">
+      {/* Header + Daily Submission Button */}
+      <div className="p-5 sm:p-6 rounded-2xl border border-slate-800 bg-[#11131C] flex flex-col lg:flex-row lg:items-center justify-between gap-4 studio-surface">
         <div>
-          <h1 className="text-xl sm:text-2xl font-semibold tracking-tight">Daily Assignments</h1>
+          <h1 className="text-xl sm:text-2xl font-semibold tracking-tight">
+            Daily Actions &amp; Watch
+          </h1>
           <p className="text-xs sm:text-sm text-slate-400 mt-1">
-            Complete your three daily subscriptions before 11:59 PM ({creator?.timezone || 'Africa/Lagos'}).
+            Complete your mandatory Channel Discovery check-ins and scheduled Watch video reviews before 11:59 PM ({creator?.timezone || 'Africa/Lagos'}).
           </p>
+          <div className="mt-2 inline-flex items-center gap-1.5 text-[11px] text-emerald-400">
+            <ShieldCheck className="w-3.5 h-3.5" />
+            YouTube Policy Compliant: Voluntary discovery &amp; constructive peer review only — subscriptions are always optional.
+          </div>
         </div>
 
-        <div className="flex items-center gap-3 shrink-0">
-          <div className="px-4 py-2.5 rounded-xl bg-slate-950/80 border border-slate-800 text-center studio-surface-muted">
-            <div className="text-[11px] text-slate-400">Completed today</div>
-            <div className="text-lg font-semibold text-emerald-400">
-              {completedCount} / {Math.max(3, assignments.length)}
+        <div className="flex flex-wrap items-center gap-3 shrink-0">
+          <div className="px-4 py-2 rounded-xl bg-slate-950/80 border border-slate-800 text-center studio-surface-muted">
+            <div className="text-[11px] text-slate-400">Discovery Today</div>
+            <div className="text-base font-semibold text-emerald-400">
+              {completedDiscoveryCount} / {Math.max(3, assignments.length)}
             </div>
           </div>
-          <div className="px-4 py-2.5 rounded-xl bg-slate-950/80 border border-slate-800 text-center studio-surface-muted">
-            <div className="text-[11px] text-slate-400">Credits</div>
-            <div className="text-lg font-semibold text-slate-100">
-              {(creator?.reciprocity_balance ?? 0) >= 0
-                ? `+${creator?.reciprocity_balance ?? 0}`
-                : creator?.reciprocity_balance}
-            </div>
-          </div>
+          <button
+            type="button"
+            disabled={submittingDaily}
+            onClick={handleSubmitDailyActions}
+            className="px-4 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white keep-white text-xs font-bold shadow-lg shadow-rose-600/20 transition"
+          >
+            {submittingDaily ? 'Validating Sections…' : 'Submit Today’s Daily Actions'}
+          </button>
         </div>
       </div>
 
       {feedback && (
         <div
-          className={`p-3.5 rounded-xl border text-xs font-medium ${
+          className={`p-3.5 rounded-xl border text-xs font-medium flex items-start gap-2 ${
             feedback.type === 'ok'
               ? 'bg-emerald-500/12 border-emerald-500/30 text-emerald-300'
               : 'bg-rose-500/12 border-rose-500/30 text-rose-300'
           }`}
         >
-          {feedback.text}
+          {feedback.type === 'ok' ? (
+            <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
+          ) : (
+            <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+          )}
+          <span>{feedback.text}</span>
         </div>
       )}
 
-      {/* Assignments List */}
-      <div className="space-y-4">
+      {missingSections.length > 0 && (
+        <div className="p-4 rounded-xl bg-rose-500/10 border border-rose-500/35 text-xs text-rose-200 space-y-1">
+          <div className="font-semibold">Incomplete Mandatory Section(s):</div>
+          {missingSections.map((s) => (
+            <div key={s}>• {s}</div>
+          ))}
+        </div>
+      )}
+
+      {/* SECTION 1: WATCH — 2 Weekly Video Reviews (Day 1 = #1, Days 2-3 = None, Day 4 = #2, Days 5-7 = None; NO Comment feature!) */}
+      <div className="p-5 sm:p-6 rounded-2xl border border-slate-800 bg-[#11131C] space-y-4 studio-surface">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div>
+            <div className="flex items-center gap-2">
+              <Eye className="w-4 h-4 text-sky-400" />
+              <h2 className="text-base font-semibold">Watch — Weekly Video Reviews (2 / Week)</h2>
+            </div>
+            <p className="text-xs text-slate-400 mt-0.5">
+              Study peer packaging, storytelling, and pacing inside GEN V. Day 1 assigns Review #1; Day 4 assigns Review #2; all other days have no new video review assigned.
+            </p>
+          </div>
+          <span className="px-2.5 py-1 rounded-lg bg-slate-950 border border-slate-800 text-[11px] font-semibold text-sky-300 self-start">
+            Today: Cycle Day {currentDayOfWeek} of 7
+          </span>
+        </div>
+
+        {/* 7-Day Weekly Review Schedule Strip */}
+        <div className="grid grid-cols-7 gap-1.5">
+          {scheduleDays.map((d) => {
+            const isToday = d.day === currentDayOfWeek;
+            const hasReview = d.day === 1 || d.day === 4;
+            return (
+              <div
+                key={d.day}
+                className={`p-2 rounded-xl border text-center ${
+                  isToday
+                    ? 'border-sky-500 bg-sky-500/15 text-white'
+                    : hasReview
+                    ? 'border-slate-700 bg-slate-950/80 text-slate-200'
+                    : 'border-slate-800/70 bg-slate-950/40 text-slate-500'
+                }`}
+              >
+                <div className="text-[10px] font-bold">{d.label}</div>
+                <div className="text-[10px] mt-0.5 leading-tight">{d.task}</div>
+              </div>
+            );
+          })}
+        </div>
+
+        {dueWatchReviews.length === 0 && weeklyReviews.length > 0 && (
+          <div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-xs text-emerald-300">
+            All scheduled Watch video reviews due through Day {currentDayOfWeek} are complete!
+          </div>
+        )}
+
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          {weeklyReviews.map((rev: any) => {
+            const isCompleted = rev.status === 'COMPLETED';
+            const dueDay = Number(rev.scheduled_day_of_week);
+            const isDueNow = currentDayOfWeek >= dueDay;
+
+            return (
+              <div
+                key={rev.id}
+                className={`p-4 rounded-xl border flex flex-col justify-between gap-3 ${
+                  isCompleted
+                    ? 'border-emerald-500/35 bg-emerald-500/5'
+                    : isDueNow
+                    ? 'border-sky-500/40 bg-slate-950/80'
+                    : 'border-slate-800 bg-slate-950/50 opacity-85'
+                }`}
+              >
+                <div>
+                  <div className="flex items-center justify-between gap-2 mb-1.5">
+                    <span className="text-[11px] font-bold text-sky-400 inline-flex items-center gap-1">
+                      <Calendar className="w-3 h-3" />
+                      Weekly Video Review #{rev.review_slot} · Assigned Day {dueDay}
+                    </span>
+                    <span
+                      className={`px-2 py-0.5 rounded-full text-[10px] font-semibold ${
+                        isCompleted
+                          ? 'bg-emerald-500/15 text-emerald-300'
+                          : isDueNow
+                          ? 'bg-amber-500/15 text-amber-300'
+                          : 'bg-slate-800 text-slate-400'
+                      }`}
+                    >
+                      {isCompleted ? 'Completed' : isDueNow ? 'Mandatory Today' : `Unlocks Day ${dueDay}`}
+                    </span>
+                  </div>
+
+                  <div className="text-sm font-semibold text-white">
+                    {rev.target_channel_name || rev.target_display_name}
+                  </div>
+                  <div className="text-xs text-slate-400 mt-0.5">
+                    {rev.target_niche || 'Creator Channel'} · {rev.target_channel_handle || ''}
+                  </div>
+
+                  {isCompleted && rev.watched_video_title && (
+                    <div className="mt-2 pt-2 border-t border-slate-800/80 text-xs text-slate-300">
+                      <div className="font-medium text-emerald-300">
+                        Reviewed: {rev.watched_video_title}
+                      </div>
+                      <p className="text-[11px] text-slate-400 mt-0.5 line-clamp-2">
+                        {rev.constructive_feedback}
+                      </p>
+                    </div>
+                  )}
+                </div>
+
+                <div className="flex items-center justify-between gap-2 pt-1">
+                  {rev.target_channel_url && (
+                    <a
+                      href={rev.target_channel_url}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="text-xs font-medium text-rose-400 hover:underline inline-flex items-center gap-1"
+                    >
+                      Open Channel <ExternalLink className="w-3 h-3" />
+                    </a>
+                  )}
+                  {isCompleted ? (
+                    <span className="text-xs font-semibold text-emerald-400 inline-flex items-center gap-1">
+                      <CheckCircle2 className="w-3.5 h-3.5" /> Saved
+                    </span>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setFeedback(null);
+                        setWatchedVideoTitle('');
+                        setConstructiveFeedback('');
+                        setKeyTakeaway('');
+                        setActiveWatchReview(rev);
+                      }}
+                      className="px-3.5 py-1.5 rounded-xl bg-sky-600 hover:bg-sky-500 text-white keep-white text-xs font-semibold inline-flex items-center gap-1.5 transition"
+                    >
+                      <Eye className="w-3.5 h-3.5" /> Watch &amp; Review
+                    </button>
+                  )}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* SECTION 2: MANDATORY DAILY CHANNEL DISCOVERY CHECK-INS (Policy-Compliant Voluntary Exploration) */}
+      <div className="space-y-3.5">
+        <div className="flex items-center justify-between">
+          <h2 className="text-base font-semibold">
+            Mandatory Daily Channel Discovery ({completedDiscoveryCount}/{Math.max(3, assignments.length)})
+          </h2>
+          <span className="text-xs text-slate-400">
+            Explore 3 peer creator channels daily
+          </span>
+        </div>
+
         {assignments.map((a, idx) => {
-          const isFirstAssignment = idx === 0 || Number(a.slot_number) === 1;
           const isVerified = a.status === 'VERIFIED';
-          const isEngaged = Boolean(a.watched_sample && a.left_comment);
 
           return (
             <div
@@ -165,18 +373,17 @@ export function DailyActionsView({ dashboard, onRefresh }: DailyActionsProps) {
                 <div className="space-y-1.5 min-w-0">
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="text-xs font-medium text-slate-400">
-                      Assignment {idx + 1}
+                      Discovery Check-In {idx + 1}
                     </span>
                     <span className="px-2 py-0.5 rounded-md bg-slate-800/80 text-slate-300 text-[11px]">
                       {a.target_niche || 'General'}
                     </span>
                     <RankBadge rank={a.target_rank || 'Seed'} />
-                    {a.target_is_demo && <DemoBadge />}
                   </div>
 
-                  <h2 className="text-base sm:text-lg font-semibold text-slate-100 truncate">
+                  <h3 className="text-base sm:text-lg font-semibold text-slate-100 truncate">
                     {a.target_channel_name || a.target_display_name}
-                  </h2>
+                  </h3>
 
                   <div className="text-xs text-slate-400 flex flex-wrap items-center gap-2">
                     <span>{a.target_channel_handle}</span>
@@ -199,43 +406,20 @@ export function DailyActionsView({ dashboard, onRefresh }: DailyActionsProps) {
                   )}
                 </div>
 
-                {/* Action Buttons:
-                    - 1st Assignment: Subscribe + Engagement
-                    - 2nd Assignment: Subscribe only
-                    - 3rd Assignment: Subscribe only */}
                 <div className="flex flex-wrap items-center gap-2.5 shrink-0">
                   {isVerified ? (
                     <div className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-500/12 border border-emerald-500/30 text-emerald-400 text-xs font-medium">
-                      <CheckCircle2 className="w-4 h-4" /> Subscribed & Verified
+                      <CheckCircle2 className="w-4 h-4" /> Discovery Completed
                     </div>
                   ) : (
                     <button
                       type="button"
                       disabled={busyId === a.id}
-                      onClick={() => handleSubscribeClick(a)}
-                      className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white keep-white text-xs font-medium inline-flex items-center gap-1.5 transition"
+                      onClick={() => handleExploreChannelClick(a)}
+                      className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white keep-white text-xs font-semibold inline-flex items-center gap-1.5 transition"
                     >
                       <PlaySquare className="w-3.5 h-3.5" />
-                      Subscribe
-                    </button>
-                  )}
-
-                  {isFirstAssignment && (
-                    <button
-                      type="button"
-                      disabled={busyId === a.id}
-                      onClick={() => {
-                        setFeedback(null);
-                        setEngagementModalAssignment(a);
-                      }}
-                      className={`px-4 py-2 rounded-xl border text-xs font-medium inline-flex items-center gap-1.5 transition ${
-                        isEngaged
-                          ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-400'
-                          : 'border-slate-700 hover:border-slate-600 bg-slate-900/70 text-slate-200 studio-surface-muted'
-                      }`}
-                    >
-                      <MessageSquare className="w-3.5 h-3.5" />
-                      {isEngaged ? 'Engagement Logged' : 'Engagement'}
+                      Explore Channel
                     </button>
                   )}
                 </div>
@@ -246,20 +430,20 @@ export function DailyActionsView({ dashboard, onRefresh }: DailyActionsProps) {
 
         {assignments.length === 0 && (
           <div className="p-8 rounded-2xl border border-slate-800 bg-[#11131C] text-center text-sm text-slate-400 studio-surface">
-            Your daily assignments are being prepared automatically. Check back shortly.
+            Your daily discovery check-ins are being prepared automatically.
           </div>
         )}
       </div>
 
-      {/* Central Verification Confirmation Modal */}
-      {subscribeModalAssignment && (
+      {/* Discovery Check-In Completion Modal */}
+      {discoveryModalAssignment && (
         <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
           <div className="w-full max-w-md rounded-2xl border border-slate-800 bg-[#11131C] p-6 shadow-2xl studio-surface">
             <div className="flex items-center justify-between mb-3">
-              <h3 className="text-base font-semibold">Confirm Subscription</h3>
+              <h3 className="text-base font-semibold">Complete Channel Discovery</h3>
               <button
                 type="button"
-                onClick={() => setSubscribeModalAssignment(null)}
+                onClick={() => setDiscoveryModalAssignment(null)}
                 className="p-1 text-slate-400 hover:text-white rounded-lg"
               >
                 <X className="w-4 h-4" />
@@ -267,111 +451,144 @@ export function DailyActionsView({ dashboard, onRefresh }: DailyActionsProps) {
             </div>
 
             <p className="text-xs text-slate-400 leading-relaxed mb-4">
-              Subscribe to{' '}
+              Explore{' '}
               <strong className="text-slate-200">
-                {subscribeModalAssignment.target_channel_name || subscribeModalAssignment.target_display_name}
-              </strong>{' '}
-              in the YouTube tab that opened, then confirm below to run central verification.
+                {discoveryModalAssignment.target_channel_name || discoveryModalAssignment.target_display_name}
+              </strong>
+              ’s thumbnails, titles, and content positioning. Subscribing on YouTube is completely voluntary and only if you genuinely enjoy their content.
             </p>
 
-            <div className="flex flex-col sm:flex-row items-center justify-end gap-2.5">
-              <a
-                href={`${subscribeModalAssignment.target_channel_url}${
-                  String(subscribeModalAssignment.target_channel_url || '').includes('?') ? '&' : '?'
-                }sub_confirmation=1`}
-                target="_blank"
-                rel="noreferrer"
-                className="w-full sm:w-auto px-3.5 py-2 rounded-xl border border-slate-800 text-xs font-medium text-slate-300 hover:text-white inline-flex items-center justify-center gap-1.5"
-              >
-                Open YouTube again <ExternalLink className="w-3.5 h-3.5" />
-              </a>
-              <button
-                type="button"
-                disabled={busyId === subscribeModalAssignment.id}
-                onClick={handleConfirmCentralVerification}
-                className="w-full sm:w-auto px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white keep-white text-xs font-medium transition"
-              >
-                {busyId === subscribeModalAssignment.id ? 'Verifying…' : 'Verify Subscription'}
-              </button>
-            </div>
+            <form onSubmit={handleCompleteDiscoveryCheckIn} className="space-y-3">
+              <div>
+                <label className="block text-xs font-medium text-slate-300 mb-1">
+                  Discovery Takeaway <span className="text-slate-500 font-normal">(Optional)</span>
+                </label>
+                <input
+                  type="text"
+                  value={discoveryNote}
+                  onChange={(e) => setDiscoveryNote(e.target.value)}
+                  placeholder="Optional note on what stood out about this channel"
+                  className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs"
+                />
+              </div>
+
+              <div className="flex flex-col sm:flex-row items-center justify-end gap-2.5 pt-2">
+                <a
+                  href={discoveryModalAssignment.target_channel_url || 'https://www.youtube.com'}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="w-full sm:w-auto px-3.5 py-2 rounded-xl border border-slate-800 text-xs font-medium text-slate-300 hover:text-white inline-flex items-center justify-center gap-1.5"
+                >
+                  Re-open Channel <ExternalLink className="w-3.5 h-3.5" />
+                </a>
+                <button
+                  type="submit"
+                  disabled={busyId === discoveryModalAssignment.id}
+                  className="w-full sm:w-auto px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white keep-white text-xs font-semibold transition"
+                >
+                  {busyId === discoveryModalAssignment.id ? 'Recording…' : 'Confirm Discovery Check-In'}
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}
 
-      {/* First Assignment Engagement Modal */}
-      {engagementModalAssignment && (
+      {/* Watch — Weekly Video Review Modal (NO Comment Feature — Part 6.1) */}
+      {activeWatchReview && (
         <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
           <div className="w-full max-w-md rounded-2xl border border-slate-800 bg-[#11131C] p-6 shadow-2xl studio-surface">
             <div className="flex items-center justify-between mb-3">
-              <h3 className="text-base font-semibold">Channel Engagement</h3>
+              <h3 className="text-base font-semibold">
+                Watch — Weekly Video Review #{activeWatchReview.review_slot}
+              </h3>
               <button
                 type="button"
-                onClick={() => setEngagementModalAssignment(null)}
+                onClick={() => setActiveWatchReview(null)}
                 className="p-1 text-slate-400 hover:text-white rounded-lg"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
-            <p className="text-xs text-slate-400 leading-relaxed mb-4">
-              Watch a video and leave a relevant comment on{' '}
+            <p className="text-xs text-slate-400 leading-relaxed mb-3">
+              Watch a video from{' '}
               <strong className="text-slate-200">
-                {engagementModalAssignment.target_channel_name || engagementModalAssignment.target_display_name}
-              </strong>
-              .
+                {activeWatchReview.target_channel_name || activeWatchReview.target_display_name}
+              </strong>{' '}
+              and record your constructive internal review below.
             </p>
 
-            <div className="mb-4">
-              <a
-                href={engagementModalAssignment.target_channel_url}
-                target="_blank"
-                rel="noreferrer"
-                className="inline-flex items-center gap-1.5 text-xs font-medium text-rose-400 hover:text-rose-300"
-              >
-                Open channel videos on YouTube <ExternalLink className="w-3.5 h-3.5" />
-              </a>
-            </div>
+            {activeWatchReview.target_channel_url && (
+              <div className="mb-4">
+                <a
+                  href={activeWatchReview.target_channel_url}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-1.5 text-xs font-medium text-rose-400 hover:text-rose-300"
+                >
+                  Open channel videos on YouTube <ExternalLink className="w-3.5 h-3.5" />
+                </a>
+              </div>
+            )}
 
-            <form onSubmit={handleSaveEngagement} className="space-y-3">
+            <form onSubmit={handleSaveWatchReview} className="space-y-3">
               <div>
                 <label className="block text-xs font-medium text-slate-300 mb-1">
-                  Video Watched *
+                  Watched Video Title *
                 </label>
                 <input
                   type="text"
                   required
-                  value={watchedTitle}
-                  onChange={(e) => setWatchedTitle(e.target.value)}
-                  placeholder="Enter the title of the video you watched"
+                  value={watchedVideoTitle}
+                  onChange={(e) => setWatchedVideoTitle(e.target.value)}
+                  placeholder="Enter the title of the video you reviewed"
                   className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs"
                 />
               </div>
+
               <div>
                 <label className="block text-xs font-medium text-slate-300 mb-1">
-                  Your Comment <span className="text-slate-500 font-normal">(Optional)</span>
+                  Constructive Review (Hook, Packaging &amp; Pacing) *
+                </label>
+                <textarea
+                  rows={3}
+                  required
+                  minLength={10}
+                  value={constructiveFeedback}
+                  onChange={(e) => setConstructiveFeedback(e.target.value)}
+                  placeholder="Share constructive notes on their hook, title/thumbnail clarity, or storytelling pacing…"
+                  className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-300 mb-1">
+                  Key Takeaway for Your Own Channel <span className="text-slate-500 font-normal">(Optional)</span>
                 </label>
                 <input
                   type="text"
-                  value={commentExcerpt}
-                  onChange={(e) => setCommentExcerpt(e.target.value)}
-                  placeholder="Summary of the comment you left"
+                  value={keyTakeaway}
+                  onChange={(e) => setKeyTakeaway(e.target.value)}
+                  placeholder="Optional takeaway you want to apply"
                   className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs"
                 />
               </div>
+
               <div className="flex justify-end gap-2 pt-2">
                 <button
                   type="button"
-                  onClick={() => setEngagementModalAssignment(null)}
+                  onClick={() => setActiveWatchReview(null)}
                   className="px-3.5 py-2 rounded-xl border border-slate-800 text-xs text-slate-300"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
-                  disabled={busyId === engagementModalAssignment.id}
-                  className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white keep-white text-xs font-medium"
+                  disabled={busyId === activeWatchReview.id}
+                  className="px-4 py-2 rounded-xl bg-sky-600 hover:bg-sky-500 text-white keep-white text-xs font-semibold"
                 >
-                  {busyId === engagementModalAssignment.id ? 'Saving…' : 'Save Engagement'}
+                  {busyId === activeWatchReview.id ? 'Saving Review…' : 'Save Video Review'}
                 </button>
               </div>
             </form>

@@ -68,7 +68,12 @@ export async function apiFetch<T = any>(
   }
 
   if (!res.ok) {
-    throw new Error(data?.error || `Request failed (${res.status}). Please try again.`);
+    const errObj: any = new Error(data?.error || `Request failed (${res.status}). Please try again.`);
+    errObj.status = res.status;
+    if (Array.isArray(data?.missingSections)) {
+      errObj.missingSections = data.missingSections;
+    }
+    throw errObj;
   }
 
   if (data && typeof data.token === 'string' && data.token.length > 20) {
