@@ -130,7 +130,7 @@ export function PodAndDiscoveryView({ mode, niches, currentUserId }: PodDiscover
                 <span>
                   Capacity:{' '}
                   <strong className="text-slate-200">
-                    {members.length} / {Math.min(20, Number(pod.capacity || 20))}
+                    {members.length} / {Math.min(40, Number(pod.capacity || 40))}
                   </strong>
                 </span>
               </div>
@@ -170,7 +170,7 @@ export function PodAndDiscoveryView({ mode, niches, currentUserId }: PodDiscover
           )}
         </div>
 
-        {/* Pod Members Roster (<= 20 max) */}
+        {/* Pod Members Roster (40 members/Pod) */}
         <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
           {members.map((m) => (
             <div

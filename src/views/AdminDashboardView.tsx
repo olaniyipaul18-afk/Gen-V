@@ -420,7 +420,7 @@ export function AdminDashboardView({ currentUser, niches, onRefreshPublic }: Adm
                   Pod {String(p.pod_number).padStart(2, '0')}
                 </span>
                 <span className="text-xs text-slate-400">
-                  {p.member_count} / {Math.min(20, Number(p.capacity || 20))} members
+                  {p.member_count} / {Math.min(40, Number(p.capacity || 40))} members
                 </span>
               </div>
               <div>

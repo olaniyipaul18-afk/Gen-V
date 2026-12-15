@@ -1583,13 +1583,13 @@ export async function ensureUpgradesAndFounderAccounts(): Promise<void> {
     );
   }
 
-  // 2. Ensure core system_settings for 20-member Pod cap, 4 Subscription Plans, Multi-Account Discounts, Referrals & Quarterly Rotation
+  // 2. Ensure core system_settings for 40-member Pod cap (30 Pods = 30 Pod Leaders), 4 Subscription Plans, Multi-Account Discounts, Referrals & Quarterly Rotation
   await query(
     `INSERT INTO system_settings (key, value_json, description)
-     VALUES ('pod_capacity', '{"value":20}'::jsonb, 'Maximum creators per Pod (20 in foundation phase)')
+     VALUES ('pod_capacity', '{"value":40}'::jsonb, 'Maximum creators per Pod (40 members across 30 Pods)')
      ON CONFLICT (key) DO UPDATE SET
-       value_json = '{"value":20}'::jsonb,
-       description = 'Maximum creators per Pod (20 in foundation phase)'`
+       value_json = '{"value":40}'::jsonb,
+       description = 'Maximum creators per Pod (40 members across 30 Pods)'`
   );
 
   await query(
@@ -1633,13 +1633,15 @@ export async function ensureUpgradesAndFounderAccounts(): Promise<void> {
   const nextRotIso = new Date(Date.now() + 90 * 24 * 3600 * 1000).toISOString();
   await query(
     `INSERT INTO system_settings (key, value_json, description)
-     VALUES ('pod_rotation_config', $1::jsonb, 'Automatic Quarterly Pod Rotation configuration (90 days, <= 20 members/Pod)')
-     ON CONFLICT (key) DO NOTHING`,
+     VALUES ('pod_rotation_config', $1::jsonb, 'Automatic Quarterly Pod Rotation configuration (90 days, 40 members/Pod)')
+     ON CONFLICT (key) DO UPDATE SET
+       value_json = jsonb_set(system_settings.value_json, '{maxPodCapacity}', '40'::jsonb, true),
+       description = 'Automatic Quarterly Pod Rotation configuration (90 days, 40 members/Pod)'`,
     [
       JSON.stringify({
         autoRotationEnabled: true,
         intervalDays: 90,
-        maxPodCapacity: 20,
+        maxPodCapacity: 40,
         lastRotationAt: null,
         nextRotationDueAt: nextRotIso,
       }),
@@ -1688,8 +1690,8 @@ export async function ensureUpgradesAndFounderAccounts(): Promise<void> {
     ]
   );
 
-  // 3. Enforce Pod capacity = 20 and quarterly policy audit timestamps
-  await query(`UPDATE pods SET capacity = 20`);
+  // 3. Enforce Pod capacity = 40 (30 Pods x 40 members) and quarterly policy audit timestamps
+  await query(`UPDATE pods SET capacity = 40`);
   await query(
     `UPDATE pods
      SET next_policy_audit_due_at = COALESCE(last_policy_audit_at, NOW()) + INTERVAL '90 days'

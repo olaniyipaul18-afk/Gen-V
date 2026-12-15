@@ -337,6 +337,23 @@ export function MyGrowthView({ userId }: { userId: string }) {
             </div>
           </div>
 
+          {referralSetup.isPodLeader && (
+            <div className="p-3 rounded-xl bg-cyan-500/10 border border-cyan-500/25 space-y-1.5">
+              <div className="flex items-center justify-between text-[11px]">
+                <span className="font-semibold text-cyan-300">
+                  Pod Leader Direct-Pod Slots
+                </span>
+                <span className="font-bold text-cyan-400">
+                  {referralSetup.podLeaderDirectSlotsUsed || 0} /{' '}
+                  {referralSetup.podLeaderDirectSlotLimit || 20}
+                </span>
+              </div>
+              <p className="text-[10px] text-slate-400 leading-relaxed">
+                Your first 20 referred creators enter your Pod directly. Beyond 20, your Referral Value points keep growing without limit while new referrals are auto-assigned to open Pods.
+              </p>
+            </div>
+          )}
+
           <div>
             <div className="text-xs font-semibold text-slate-300 mb-2">Referral Activity</div>
             {(referralSetup.history || []).length === 0 ? (
@@ -356,6 +373,11 @@ export function MyGrowthView({ userId }: { userId: string }) {
                       </div>
                       <div className="text-[10px] text-slate-500">
                         {new Date(r.created_at).toLocaleDateString()} · {r.status}
+                        {referralSetup.isPodLeader && r.status === 'SUCCESSFUL'
+                          ? r.placed_in_referrer_pod
+                            ? ' · Direct into Your Pod'
+                            : ' · Auto-Assigned Pod'
+                          : ''}
                       </div>
                     </div>
                     <span

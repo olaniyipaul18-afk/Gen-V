@@ -643,7 +643,7 @@ export function FoundersPortalView({ onExitPortal }: FoundersPortalProps) {
                 <div className="text-2xl font-bold text-cyan-400 mt-1">
                   {metrics.active_pods || 0} / {metrics.total_pods || 30}
                 </div>
-                <div className="text-[11px] text-slate-500 mt-0.5">Max 20 creators / Pod</div>
+                <div className="text-[11px] text-slate-500 mt-0.5">40 creators / Pod · 30 Pod Leaders</div>
               </div>
               <div className="p-4 rounded-xl border border-slate-800 bg-[#11131C] studio-surface">
                 <div className="text-xs text-slate-400">Pending Broadcasts</div>
@@ -859,7 +859,7 @@ export function FoundersPortalView({ onExitPortal }: FoundersPortalProps) {
                     <th className="py-2.5 pr-3">User &amp; Account</th>
                     <th className="py-2.5 px-3">Roles</th>
                     <th className="py-2.5 px-3">Founder Subscriber Override</th>
-                    <th className="py-2.5 px-3">Pod Assignment (&lt;= 20)</th>
+                    <th className="py-2.5 px-3">Pod Assignment (40/Pod)</th>
                     <th className="py-2.5 pl-3 text-right">Status</th>
                   </tr>
                 </thead>
@@ -957,7 +957,7 @@ export function FoundersPortalView({ onExitPortal }: FoundersPortalProps) {
                               <option value="">Assign Pod…</option>
                               {pods.map((p: any) => (
                                 <option key={p.id} value={p.id}>
-                                  Pod {String(p.pod_number).padStart(2, '0')} ({p.member_count}/20)
+                                  Pod {String(p.pod_number).padStart(2, '0')} ({p.member_count}/40)
                                 </option>
                               ))}
                             </select>
@@ -1064,7 +1064,7 @@ export function FoundersPortalView({ onExitPortal }: FoundersPortalProps) {
                     onClick={handleRebalancePods}
                     className="px-3.5 py-2 rounded-xl border border-slate-700 hover:border-slate-500 text-xs font-semibold"
                   >
-                    Rebalance Pods (&lt;= 20)
+                    Rebalance Pods (40/Pod)
                   </button>
                   <button
                     type="button"
@@ -1117,7 +1117,7 @@ export function FoundersPortalView({ onExitPortal }: FoundersPortalProps) {
                       Pod {String(p.pod_number).padStart(2, '0')} · {p.name}
                     </span>
                     <span className="font-semibold text-white">
-                      {p.member_count} / {Math.min(20, Number(p.capacity || 20))}
+                      {p.member_count} / {Math.min(40, Number(p.capacity || 40))}
                     </span>
                   </div>
                   <div className="text-[11px] text-slate-400">

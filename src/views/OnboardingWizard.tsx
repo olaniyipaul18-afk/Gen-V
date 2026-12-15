@@ -1061,7 +1061,7 @@ export function OnboardingWizard({
           </form>
         )}
 
-        {/* STEP 5: Growth Goal & Automatic System Pod Allocation (<= 20 members/Pod) */}
+        {/* STEP 5: Growth Goal & Automatic System Pod Allocation (40 members/Pod across 30 Pods) */}
         {step === 5 && (
           <form
             onSubmit={submitStep5}
@@ -1070,7 +1070,7 @@ export function OnboardingWizard({
             <div>
               <h2 className="text-lg font-bold">Step 5: Growth Goal &amp; Pod Placement</h2>
               <p className="text-xs text-slate-400 mt-0.5">
-                Set your 360-day subscriber goal and monthly publishing cadence. You will be automatically placed into an active Pod (max 20 creators per Pod).
+                Set your 360-day subscriber goal and monthly publishing cadence. The system automatically places you into an active Pod (40 members per Pod across 30 Pods — or directly into your referring Pod Leader&apos;s Pod if within their 20 direct slots).
               </p>
             </div>
 

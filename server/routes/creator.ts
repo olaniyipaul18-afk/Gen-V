@@ -149,7 +149,7 @@ creatorRouter.get('/dashboard', requireAuth, async (req, res) => {
            pods.pod_number,
            pods.name,
            pods.description,
-           LEAST(20, pods.capacity)::int AS capacity,
+           LEAST(40, pods.capacity)::int AS capacity,
            pods.whatsapp_link,
            pods.focus_niches,
            lp.display_name AS leader_name,
@@ -680,6 +680,7 @@ creatorRouter.get('/growth', requireAuth, async (req, res) => {
       `SELECT
          r.id,
          r.status,
+         r.placed_in_referrer_pod,
          r.value_awarded,
          r.qualified_at,
          r.created_at,
@@ -712,6 +713,9 @@ creatorRouter.get('/growth', requireAuth, async (req, res) => {
       ownReferralPhone,
       valuePerReferral: refCfg.valuePerReferral,
       referralEnabled: refCfg.enabled,
+      isPodLeader: req.user!.roles.includes('pod_leader'),
+      podLeaderDirectSlotLimit: 20,
+      podLeaderDirectSlotsUsed: refRows.filter((r) => r.placed_in_referrer_pod).length,
       totalSuccessfulReferrals,
       pendingReferralsCount: refRows.filter((r) => r.status === 'PENDING').length,
       totalValueEarned: Math.max(computedValueEarned, storedValueEarned),
@@ -720,7 +724,7 @@ creatorRouter.get('/growth', requireAuth, async (req, res) => {
   });
 });
 
-// 8. My Pod View (<= 20 capacity; no phone numbers exposed under names; WhatsApp button for Paused accounts)
+// 8. My Pod View (40 capacity across 30 Pods; no phone numbers exposed under names; WhatsApp button for Paused accounts)
 creatorRouter.get('/pod/my', requireAuth, async (req, res) => {
   const userId = req.user!.id;
   await assignCreatorToOptimalPod(userId);
@@ -728,7 +732,7 @@ creatorRouter.get('/pod/my', requireAuth, async (req, res) => {
   const podRes = await query<any>(
     `SELECT
        pods.*,
-       LEAST(20, pods.capacity)::int AS capacity,
+       LEAST(40, pods.capacity)::int AS capacity,
        lp.display_name AS leader_display_name,
        lp.city AS leader_city,
        lyc.channel_handle AS leader_handle

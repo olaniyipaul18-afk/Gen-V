@@ -76,11 +76,11 @@ podLeaderRouter.get('/pod-leader/overview', async (req, res) => {
     return;
   }
 
-  const [podRes, membersRes] = await Promise.all([
+  const [podRes, membersRes, leaderRefRes, leaderProfRes] = await Promise.all([
     query<any>(
       `SELECT
          pods.*,
-         LEAST(20, pods.capacity)::int AS capacity,
+         LEAST(40, pods.capacity)::int AS capacity,
          COALESCE(
            pods.next_policy_audit_due_at,
            COALESCE(pods.last_policy_audit_at, pods.created_at) + INTERVAL '90 days'
@@ -122,10 +122,29 @@ podLeaderRouter.get('/pod-leader/overview', async (req, res) => {
          yc.subscribers_count DESC`,
       [podId]
     ),
+    query<any>(
+      `SELECT
+         COUNT(*) FILTER (WHERE placed_in_referrer_pod = TRUE)::int AS direct_pod_slots_used,
+         COUNT(*) FILTER (WHERE status = 'SUCCESSFUL')::int AS total_successful_referrals,
+         COALESCE(SUM(value_awarded), 0)::int AS total_value_earned
+       FROM referrals
+       WHERE referrer_user_id = (SELECT COALESCE(leader_user_id, $2) FROM pods WHERE id = $1)`,
+      [podId, userId]
+    ),
+    query<{ phone_encrypted: string | null; referral_value_earned: number }>(
+      `SELECT p.phone_encrypted, COALESCE(cp.referral_value_earned, 0)::int AS referral_value_earned
+       FROM profiles p
+       LEFT JOIN creator_profiles cp ON cp.user_id = p.user_id
+       WHERE p.user_id = (SELECT COALESCE(leader_user_id, $2) FROM pods WHERE id = $1)`,
+      [podId, userId]
+    ),
   ]);
 
   const pod = podRes.rows[0] || null;
   const podName = pod?.name;
+  const refStats = leaderRefRes.rows[0] || {};
+  const leaderProf = leaderProfRes.rows[0] || { phone_encrypted: null, referral_value_earned: 0 };
+  const directPodSlotsUsed = Number(refStats.direct_pod_slots_used || 0);
 
   const sanitizedMembers = membersRes.rows.map((m) => {
     const { phone_encrypted, ...rest } = m;
@@ -143,6 +162,17 @@ podLeaderRouter.get('/pod-leader/overview', async (req, res) => {
     pod,
     members: sanitizedMembers,
     taggedReports: taggedReportsRes.rows,
+    referralSlots: {
+      directPodSlotLimit: 20,
+      directPodSlotsUsed,
+      directPodSlotsRemaining: Math.max(0, 20 - directPodSlotsUsed),
+      totalSuccessfulReferrals: Number(refStats.total_successful_referrals || 0),
+      totalValueEarned: Math.max(
+        Number(refStats.total_value_earned || 0),
+        Number(leaderProf.referral_value_earned || 0)
+      ),
+      ownReferralPhone: decryptAtRest(leaderProf.phone_encrypted) || '',
+    },
   });
 });
 

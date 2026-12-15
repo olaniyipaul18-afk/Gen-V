@@ -749,7 +749,7 @@ onboardingRouter.post('/onboarding/step', requireAuth, async (req, res) => {
       [userId]
     );
   } else if (stepNum === 5) {
-    // Step 5: Growth Goal & Automatic System Pod Allocation (<= 20 members/Pod)
+    // Step 5: Growth Goal & Automatic System Pod Allocation (40 members/Pod across 30 Pods)
     if (!['ACTIVE', 'WAIVED'].includes(cur.membership_status) || !cur.google_oauth_verified) {
       res.status(403).json({
         error: 'Verified subscription payment and Google OAuth channel verification are required to complete onboarding.',

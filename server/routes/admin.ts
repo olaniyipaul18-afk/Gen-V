@@ -96,7 +96,7 @@ adminRouter.get('/admin/overview', async (req, res) => {
          pods.id,
          pods.pod_number,
          pods.name,
-         LEAST(20, pods.capacity)::int AS capacity,
+         LEAST(40, pods.capacity)::int AS capacity,
          pods.is_active,
          lp.display_name AS leader_name,
          COUNT(pm.id)::int AS member_count
@@ -391,7 +391,7 @@ adminRouter.get('/admin/pods', async (req, res) => {
   const podsRes = await query<any>(
     `SELECT
        pods.*,
-       LEAST(20, pods.capacity)::int AS capacity,
+       LEAST(40, pods.capacity)::int AS capacity,
        lp.display_name AS leader_name,
        sap.display_name AS supervising_admin_name,
        COUNT(pm.id)::int AS member_count,

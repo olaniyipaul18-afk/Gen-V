@@ -501,7 +501,7 @@ export function CreatorDashboard({ dashboard, onNavigate, onRefresh }: CreatorDa
           </div>
         </div>
 
-        {/* Right Column: Assigned Pod (<= 20) & Add Video to Video Log */}
+        {/* Right Column: Assigned Pod (40 members/Pod) & Add Video to Video Log */}
         <div className="lg:col-span-5 space-y-5">
           <div className="p-5 rounded-2xl border border-slate-800 bg-[#11131C] studio-surface">
             <div className="flex items-center justify-between mb-2">
@@ -510,7 +510,7 @@ export function CreatorDashboard({ dashboard, onNavigate, onRefresh }: CreatorDa
                 Pod: {pod ? `Pod ${String(pod.pod_number).padStart(2, '0')}` : 'Pod 01'}
               </span>
               <span className="text-xs text-slate-400">
-                {pod?.member_count || 1}/{Math.min(20, Number(pod?.capacity || 20))} members
+                {pod?.member_count || 1}/{Math.min(40, Number(pod?.capacity || 40))} members
               </span>
             </div>
             <h3 className="text-sm font-semibold">{pod?.name || 'Pod 01'}</h3>

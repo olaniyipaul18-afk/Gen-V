@@ -2,10 +2,13 @@ import React, { useEffect, useState } from 'react';
 import {
   AlertTriangle,
   ClipboardCheck,
+  Copy,
   ExternalLink,
   FileText,
+  Gift,
   MessageCircle,
   ShieldCheck,
+  Users,
   X,
 } from 'lucide-react';
 import { RankBadge, StatusBadge } from '../components/BrandLogo';
@@ -25,6 +28,7 @@ export function PodLeaderStudioView() {
   const [openedReport, setOpenedReport] = useState<any | null>(null);
   const [reviewNote, setReviewNote] = useState('');
   const [savingNote, setSavingNote] = useState(false);
+  const [copiedPhone, setCopiedPhone] = useState(false);
 
   async function loadStudio() {
     setLoading(true);
@@ -118,6 +122,14 @@ export function PodLeaderStudioView() {
   const pod = data?.pod;
   const members: any[] = data?.members || [];
   const taggedReports: any[] = data?.taggedReports || [];
+  const referralSlots = data?.referralSlots || {
+    directPodSlotLimit: 20,
+    directPodSlotsUsed: 0,
+    directPodSlotsRemaining: 20,
+    totalSuccessfulReferrals: 0,
+    totalValueEarned: 0,
+    ownReferralPhone: '',
+  };
 
   if (!pod) {
     return (
@@ -129,8 +141,24 @@ export function PodLeaderStudioView() {
 
   const pausedCount = members.filter((m) => m.member_status === 'PAUSED').length;
   const activeCount = members.filter((m) => m.member_status === 'ACTIVE').length;
+  const podCapacity = Math.min(40, Number(pod.capacity || 40));
+  const slotPct = Math.min(
+    100,
+    Math.round(
+      (Number(referralSlots.directPodSlotsUsed || 0) /
+        Math.max(1, Number(referralSlots.directPodSlotLimit || 20))) *
+        100
+    )
+  );
   const nextAuditDate = pod.computed_next_audit_due_at || pod.next_policy_audit_due_at;
   const isAuditDue = nextAuditDate ? new Date(nextAuditDate).getTime() <= Date.now() : false;
+
+  function handleCopyReferralPhone() {
+    if (!referralSlots.ownReferralPhone) return;
+    navigator.clipboard.writeText(referralSlots.ownReferralPhone);
+    setCopiedPhone(true);
+    setTimeout(() => setCopiedPhone(false), 2000);
+  }
 
   return (
     <div className="space-y-6">
@@ -143,8 +171,7 @@ export function PodLeaderStudioView() {
           </div>
           <h1 className="text-xl sm:text-2xl font-semibold tracking-tight">{pod.name}</h1>
           <p className="text-xs text-slate-400 mt-1">
-            {members.length} / {Math.min(20, Number(pod.capacity || 20))} creators · {activeCount}{' '}
-            active · {pausedCount} paused · Auto-rotates every 90 days
+            {members.length} / {podCapacity} creators · {activeCount} active · {pausedCount} paused · Auto-rotates every 90 days
           </p>
         </div>
 
@@ -175,6 +202,69 @@ export function PodLeaderStudioView() {
           {err}
         </div>
       )}
+
+      {/* Pod Leader 20 Direct-Pod Referral Slots & Uncapped Referral Value */}
+      <div className="p-5 rounded-2xl border border-cyan-500/25 bg-[#11131C] space-y-4 studio-surface">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <div className="text-xs font-semibold text-cyan-400 inline-flex items-center gap-1.5">
+              <Users className="w-3.5 h-3.5" /> Direct Pod Referral Slots (20-Creator Allocation)
+            </div>
+            <p className="text-xs text-slate-400 mt-1 max-w-2xl">
+              Your first <strong>20 referred creators</strong> join <strong>{pod.name}</strong> directly (up to the {podCapacity}-member Pod capacity). Beyond 20 slots, you can keep referring without limit — your <strong>Referral Value points keep increasing</strong>, while overflow referrals are automatically distributed to available Pods by GEN V.
+            </p>
+          </div>
+          <div className="flex items-center gap-2.5 shrink-0">
+            <div className="px-3 py-2 rounded-xl bg-slate-950/80 border border-slate-800 text-center">
+              <div className="text-base font-bold text-cyan-400">
+                {referralSlots.directPodSlotsUsed} / {referralSlots.directPodSlotLimit}
+              </div>
+              <div className="text-[10px] text-slate-400">Direct Pod Slots</div>
+            </div>
+            <div className="px-3 py-2 rounded-xl bg-slate-950/80 border border-slate-800 text-center">
+              <div className="text-base font-bold text-emerald-400 inline-flex items-center gap-1">
+                <Gift className="w-3.5 h-3.5 text-rose-400" /> {referralSlots.totalValueEarned}
+              </div>
+              <div className="text-[10px] text-slate-400">Value Points (Uncapped)</div>
+            </div>
+          </div>
+        </div>
+
+        <div className="space-y-1.5">
+          <div className="flex items-center justify-between text-[11px] text-slate-400">
+            <span>
+              {referralSlots.directPodSlotsRemaining > 0
+                ? `${referralSlots.directPodSlotsRemaining} direct-to-Pod referral slot(s) remaining`
+                : 'All 20 direct-to-Pod slots filled — new referrals earn full Value & auto-assign to open Pods'}
+            </span>
+            <span>Total Referrals: {referralSlots.totalSuccessfulReferrals}</span>
+          </div>
+          <div className="h-2 rounded-full bg-slate-900 overflow-hidden">
+            <div
+              className="h-full rounded-full bg-gradient-to-r from-cyan-500 to-emerald-500 transition-all"
+              style={{ width: `${slotPct}%` }}
+            />
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-800/80 text-xs">
+          <div className="text-slate-400">
+            Your Registered Referral Phone:{' '}
+            <code className="font-bold text-slate-100 ml-1">
+              {referralSlots.ownReferralPhone || 'Set WhatsApp phone in Account Settings'}
+            </code>
+          </div>
+          {referralSlots.ownReferralPhone && (
+            <button
+              type="button"
+              onClick={handleCopyReferralPhone}
+              className="px-2.5 py-1 rounded-lg border border-slate-700 hover:border-slate-500 text-[11px] font-medium text-slate-200 inline-flex items-center gap-1"
+            >
+              <Copy className="w-3 h-3" /> {copiedPhone ? 'Copied!' : 'Copy Referral Phone'}
+            </button>
+          )}
+        </div>
+      </div>
 
       {/* Tagged Reports from Admins (Part 10.1 — Pod Leaders can open & review reports tagged to them) */}
       <div className="p-5 rounded-2xl border border-amber-500/30 bg-[#11131C] space-y-3 studio-surface">
@@ -230,7 +320,7 @@ export function PodLeaderStudioView() {
         )}
       </div>
 
-      {/* Pod Member Roster (<= 20 Capacity; Pod Assignments Managed Automatically) */}
+      {/* Pod Member Roster (40 Capacity per Pod; Pod Assignments Managed Automatically) */}
       <div className="p-5 rounded-2xl border border-slate-800 bg-[#11131C] studio-surface">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-4">
           <div>

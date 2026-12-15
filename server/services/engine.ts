@@ -90,6 +90,9 @@ export const DEFAULT_SUBSCRIPTION_PLANS: SubscriptionPlanOption[] = [
   },
 ];
 
+export const MAX_POD_CAPACITY = 40;
+export const POD_LEADER_DIRECT_REFERRAL_SLOTS = 20;
+
 export function computeRankFromSubscribers(subscribers: number): RankName {
   if (subscribers >= 1000) return 'Icon';
   if (subscribers >= 750) return 'Trailblazer';
@@ -105,7 +108,7 @@ export async function getSystemConfig() {
   for (const r of res.rows) {
     map[r.key] = r.value_json;
   }
-  const rawPodCap = Number(map.pod_capacity?.value ?? 20);
+  const rawPodCap = Number(map.pod_capacity?.value ?? MAX_POD_CAPACITY);
   return {
     dailyAssignmentsCount: Number(map.daily_assignments_count?.value ?? 3),
     cooldownDays: Number(map.cooldown_days?.value ?? 30),
@@ -113,10 +116,10 @@ export async function getSystemConfig() {
     warningHours: Number(map.warning_hours?.value ?? 24),
     pauseHours: Number(map.pause_hours?.value ?? 48),
     suspendDays: Number(map.suspend_days?.value ?? 4),
-    podCapacity: Math.min(20, Math.max(1, rawPodCap)), // Foundation phase strictly <= 20
+    podCapacity: Math.min(MAX_POD_CAPACITY, Math.max(1, rawPodCap)),
     totalPodsTarget: Number(map.total_pods_target?.value ?? 30),
-    tribeTargetMembers: Number(map.tribe_target_members?.value ?? 600),
-    tribeEnrolledCap: Number(map.tribe_enrolled_cap?.value ?? 600),
+    tribeTargetMembers: Number(map.tribe_target_members?.value ?? 1000),
+    tribeEnrolledCap: Number(map.tribe_enrolled_cap?.value ?? 1200),
     monthlyFeeNgn: Number(map.monthly_fee_ngn?.value ?? 1000),
     cycleDays: Number(map.cycle_days?.value ?? 360),
     auditIntervalDays: Number(map.audit_interval_days?.value ?? 90),
@@ -227,7 +230,7 @@ export async function getPodRotationConfig(): Promise<PodRotationConfig> {
   return {
     autoRotationEnabled: raw.autoRotationEnabled !== false,
     intervalDays: Math.max(30, Number(raw.intervalDays || 90)),
-    maxPodCapacity: Math.min(20, Math.max(2, Number(raw.maxPodCapacity || 20))),
+    maxPodCapacity: Math.min(MAX_POD_CAPACITY, Math.max(2, Number(raw.maxPodCapacity || MAX_POD_CAPACITY))),
     lastRotationAt: raw.lastRotationAt ? String(raw.lastRotationAt) : null,
     nextRotationDueAt: raw.nextRotationDueAt ? String(raw.nextRotationDueAt) : fallbackNext,
   };
@@ -241,11 +244,14 @@ export async function updatePodRotationConfig(
   const next: PodRotationConfig = {
     ...current,
     ...patch,
-    maxPodCapacity: Math.min(20, Math.max(2, Number(patch.maxPodCapacity ?? current.maxPodCapacity))),
+    maxPodCapacity: Math.min(
+      MAX_POD_CAPACITY,
+      Math.max(2, Number(patch.maxPodCapacity ?? current.maxPodCapacity))
+    ),
   };
   await query(
     `INSERT INTO system_settings (key, value_json, description, updated_by, updated_at)
-     VALUES ('pod_rotation_config', $1::jsonb, 'Automatic Quarterly Pod Rotation configuration (90 days, <= 20 members/Pod)', $2, NOW())
+     VALUES ('pod_rotation_config', $1::jsonb, 'Automatic Quarterly Pod Rotation configuration (90 days, 40 members/Pod)', $2, NOW())
      ON CONFLICT (key) DO UPDATE SET
        value_json = EXCLUDED.value_json,
        updated_by = EXCLUDED.updated_by,
@@ -501,12 +507,14 @@ export async function finalizeReferralIfEligible(referredUserId: string): Promis
 }
 
 /**
- * System-controlled Pod Allocation (Part 5.1):
- * Strictly enforces <= 20 members per Pod and assigns every onboarded creator to an available Pod
- * so no eligible creator ever displays "Unassigned" when capacity exists.
+ * System-controlled Pod Allocation (40 members/Pod across 30 Pods = 30 Pod Leaders):
+ * - Pod Leaders have a dedicated slot of 20 direct referrals into their own Pod.
+ * - After a Pod Leader fills their 20 direct-referral slots, they can keep referring indefinitely
+ *   (earning full Referral Value points on every referral), while referred creators beyond 20
+ *   are automatically distributed to available Pods (< 40 capacity) by the system.
  */
 export async function assignCreatorToOptimalPod(userId: string): Promise<string | null> {
-  // Founders do not occupy regular 20-member creator Pod slots
+  // Founders do not occupy regular 40-member creator Pod slots
   const founderCheck = await query<{ cnt: number }>(
     `SELECT COUNT(*)::int AS cnt FROM user_roles ur JOIN roles r ON r.id = ur.role_id
      WHERE ur.user_id = $1 AND r.slug = 'founder'`,
@@ -521,9 +529,101 @@ export async function assignCreatorToOptimalPod(userId: string): Promise<string 
   if (existing.rows.length > 0) return existing.rows[0].pod_id;
 
   const rotCfg = await getPodRotationConfig();
-  const maxCap = Math.min(20, rotCfg.maxPodCapacity);
+  const maxCap = Math.min(MAX_POD_CAPACITY, rotCfg.maxPodCapacity || MAX_POD_CAPACITY);
 
-  // Activate next standby Pod automatically if all currently active Pods are at 20/20 capacity
+  // 1. Check if creator was referred by a Pod Leader who still has direct-to-Pod referral slots (< 20)
+  let overflowLeaderPodId: string | null = null;
+  const refRes = await query<{ id: string; referrer_user_id: string }>(
+    `SELECT id, referrer_user_id FROM referrals WHERE referred_user_id = $1 LIMIT 1`,
+    [userId]
+  );
+
+  if (refRes.rows.length > 0) {
+    const refRow = refRes.rows[0];
+    const leaderPodRes = await query<{
+      id: string;
+      pod_number: number;
+      name: string;
+      capacity: number;
+      is_active: boolean;
+      member_count: number;
+    }>(
+      `SELECT
+         p.id,
+         p.pod_number,
+         p.name,
+         LEAST(40, p.capacity)::int AS capacity,
+         p.is_active,
+         COUNT(pm.id)::int AS member_count
+       FROM pods p
+       LEFT JOIN pod_members pm ON pm.pod_id = p.id
+       WHERE p.leader_user_id = $1
+          OR EXISTS (
+            SELECT 1 FROM pod_members pm_lead
+            WHERE pm_lead.pod_id = p.id
+              AND pm_lead.user_id = $1
+              AND pm_lead.role_in_pod = 'POD_LEADER'
+          )
+       GROUP BY p.id
+       ORDER BY p.pod_number ASC
+       LIMIT 1`,
+      [refRow.referrer_user_id]
+    );
+
+    if (leaderPodRes.rows.length > 0) {
+      const leaderPod = leaderPodRes.rows[0];
+      const usedSlotsRes = await query<{ cnt: number }>(
+        `SELECT COUNT(*)::int AS cnt
+         FROM referrals
+         WHERE referrer_user_id = $1
+           AND placed_in_referrer_pod = TRUE`,
+        [refRow.referrer_user_id]
+      );
+      const usedSlots = Number(usedSlotsRes.rows[0]?.cnt || 0);
+      const podCapLimit = Math.min(MAX_POD_CAPACITY, leaderPod.capacity, maxCap);
+
+      if (usedSlots < POD_LEADER_DIRECT_REFERRAL_SLOTS && leaderPod.member_count < podCapLimit) {
+        if (!leaderPod.is_active) {
+          await query(`UPDATE pods SET is_active = TRUE, capacity = 40 WHERE id = $1`, [
+            leaderPod.id,
+          ]);
+        }
+
+        await query(
+          `INSERT INTO pod_members (pod_id, user_id, role_in_pod)
+           VALUES ($1, $2, 'MEMBER')
+           ON CONFLICT (user_id) DO NOTHING`,
+          [leaderPod.id, userId]
+        );
+
+        await query(`UPDATE referrals SET placed_in_referrer_pod = TRUE WHERE id = $1`, [
+          refRow.id,
+        ]);
+
+        await query(
+          `INSERT INTO ranking (user_id, pod_id, consistency_score)
+           VALUES ($1, $2, 50)
+           ON CONFLICT (user_id) DO UPDATE SET pod_id = EXCLUDED.pod_id`,
+          [userId, leaderPod.id]
+        );
+
+        await logActivity(userId, 'POD_ASSIGNED', {
+          podId: leaderPod.id,
+          podNumber: leaderPod.pod_number,
+          podName: leaderPod.name,
+          assignmentMode: 'POD_LEADER_REFERRAL_SLOT',
+          podLeaderReferralSlot: usedSlots + 1,
+        });
+        return leaderPod.id;
+      } else {
+        // Pod Leader's 20 direct-referral slots are filled (or Pod is at 40/40):
+        // Referrer still earns full Value points, and creator is distributed to another available Pod!
+        overflowLeaderPodId = leaderPod.id;
+      }
+    }
+  }
+
+  // 2. Standard System Creator-Pod Distribution (< 40 members per Pod across the 30 Pods)
   let podsRes = await query<{
     id: string;
     pod_number: number;
@@ -531,34 +631,38 @@ export async function assignCreatorToOptimalPod(userId: string): Promise<string 
     capacity: number;
     member_count: number;
   }>(
-    `SELECT p.id, p.pod_number, p.name, LEAST(20, p.capacity)::int AS capacity, COUNT(pm.id)::int AS member_count
+    `SELECT p.id, p.pod_number, p.name, LEAST(40, p.capacity)::int AS capacity, COUNT(pm.id)::int AS member_count
      FROM pods p
      LEFT JOIN pod_members pm ON pm.pod_id = p.id
      WHERE p.is_active = TRUE
+       AND ($2::uuid IS NULL OR p.id <> $2::uuid)
      GROUP BY p.id
-     HAVING COUNT(pm.id) < LEAST(20, p.capacity, $1)
+     HAVING COUNT(pm.id) < LEAST(40, p.capacity, $1)
      ORDER BY COUNT(pm.id) ASC, p.pod_number ASC
      LIMIT 1`,
-    [maxCap]
+    [maxCap, overflowLeaderPodId]
   );
 
   if (podsRes.rows.length === 0) {
     const nextStandby = await query<{ id: string }>(
       `UPDATE pods
-       SET is_active = TRUE, capacity = 20
+       SET is_active = TRUE, capacity = 40
        WHERE id = (
          SELECT p2.id FROM pods p2
          LEFT JOIN pod_members pm2 ON pm2.pod_id = p2.id
+         WHERE p2.is_active = FALSE
+           AND ($1::uuid IS NULL OR p2.id <> $1::uuid)
          GROUP BY p2.id
-         HAVING COUNT(pm2.id) < 20
+         HAVING COUNT(pm2.id) < 40
          ORDER BY p2.pod_number ASC
          LIMIT 1
        )
-       RETURNING id`
+       RETURNING id`,
+      [overflowLeaderPodId]
     );
     if (nextStandby.rows.length > 0) {
       podsRes = await query(
-        `SELECT p.id, p.pod_number, p.name, LEAST(20, p.capacity)::int AS capacity, COUNT(pm.id)::int AS member_count
+        `SELECT p.id, p.pod_number, p.name, LEAST(40, p.capacity)::int AS capacity, COUNT(pm.id)::int AS member_count
          FROM pods p
          LEFT JOIN pod_members pm ON pm.pod_id = p.id
          WHERE p.id = $1
@@ -566,6 +670,21 @@ export async function assignCreatorToOptimalPod(userId: string): Promise<string 
         [nextStandby.rows[0].id]
       );
     }
+  }
+
+  // Fallback if all other 29 Pods are at 40/40 and only overflowLeaderPodId still has < 40 room
+  if (podsRes.rows.length === 0 && overflowLeaderPodId) {
+    podsRes = await query(
+      `SELECT p.id, p.pod_number, p.name, LEAST(40, p.capacity)::int AS capacity, COUNT(pm.id)::int AS member_count
+       FROM pods p
+       LEFT JOIN pod_members pm ON pm.pod_id = p.id
+       WHERE p.is_active = TRUE
+       GROUP BY p.id
+       HAVING COUNT(pm.id) < LEAST(40, p.capacity, $1)
+       ORDER BY COUNT(pm.id) ASC, p.pod_number ASC
+       LIMIT 1`,
+      [maxCap]
+    );
   }
 
   if (podsRes.rows.length === 0) return null;
@@ -589,22 +708,23 @@ export async function assignCreatorToOptimalPod(userId: string): Promise<string 
     podId: chosenPod.id,
     podNumber: chosenPod.pod_number,
     podName: chosenPod.name,
+    assignmentMode: overflowLeaderPodId ? 'SYSTEM_OVERFLOW_DISTRIBUTION' : 'SYSTEM_BALANCED',
   });
   return chosenPod.id;
 }
 
 /**
- * Rebalances any over-20 Pods and ensures every onboarded non-evicted creator is assigned to a Pod.
+ * Rebalances any over-40 Pods and ensures every onboarded non-evicted creator is assigned to a Pod.
  */
 export async function rebalanceAllPodsAndAssignUnassigned(): Promise<void> {
-  await query(`UPDATE pods SET capacity = 20 WHERE capacity > 20 OR capacity IS NULL`);
+  await query(`UPDATE pods SET capacity = 40 WHERE capacity <> 40 OR capacity IS NULL`);
 
-  // Move any overflow members (> 20 in any Pod, keeping POD_LEADER first)
+  // Move any overflow members (> 40 in any Pod, keeping POD_LEADER first)
   const overPods = await query<{ id: string }>(
     `SELECT p.id FROM pods p
      JOIN pod_members pm ON pm.pod_id = p.id
      GROUP BY p.id
-     HAVING COUNT(pm.id) > 20`
+     HAVING COUNT(pm.id) > 40`
   );
 
   for (const op of overPods.rows) {
@@ -612,7 +732,7 @@ export async function rebalanceAllPodsAndAssignUnassigned(): Promise<void> {
       `SELECT user_id FROM pod_members
        WHERE pod_id = $1
        ORDER BY CASE WHEN role_in_pod = 'POD_LEADER' THEN 0 ELSE 1 END ASC, joined_at ASC
-       OFFSET 20`,
+       OFFSET 40`,
       [op.id]
     );
     for (const m of overflowMembers.rows) {
@@ -644,7 +764,7 @@ export async function rebalanceAllPodsAndAssignUnassigned(): Promise<void> {
 /**
  * Automatic Quarterly Pod Rotation Engine (Part 5.2):
  * Executes every 90 days automatically (or via Founder executive trigger).
- * - Strictly respects <= 20 members per Pod (including Pod Leader)
+ * - Strictly respects <= 40 members per Pod (including Pod Leader) across 30 Pods
  * - Rotates creators into different Pods so members are not stuck in the same Pod
  * - Updates pod_members, ranking, Pod Leader rosters, notifies all rotated members, and logs rotation history.
  */
@@ -658,9 +778,9 @@ export async function runQuarterlyPodRotation(options: {
   nextScheduledAt: string;
 }> {
   const rotCfg = await getPodRotationConfig();
-  const maxCap = Math.min(20, rotCfg.maxPodCapacity);
+  const maxCap = Math.min(MAX_POD_CAPACITY, rotCfg.maxPodCapacity || MAX_POD_CAPACITY);
 
-  // Fetch all active Pods (and activate enough Pods if needed to hold everyone at <= 20/Pod)
+  // Fetch all active Pods (and activate enough Pods if needed to hold everyone at <= 40/Pod)
   const eligibleMembersRes = await query<{
     user_id: string;
     current_pod_id: string | null;
@@ -688,7 +808,7 @@ export async function runQuarterlyPodRotation(options: {
   const minPodsNeeded = Math.max(4, Math.ceil(Math.max(1, totalMembers) / maxCap));
 
   await query(
-    `UPDATE pods SET is_active = TRUE, capacity = 20 WHERE pod_number <= $1`,
+    `UPDATE pods SET is_active = TRUE, capacity = 40 WHERE pod_number <= $1`,
     [Math.min(30, minPodsNeeded)]
   );
 
@@ -1485,7 +1605,7 @@ export async function ensureAutonomousEngineTick(force = false): Promise<{
       const isNewDay = ctrl.lastAutoCycleDate !== todayIso;
       const isHeartbeatDue = force || isNewDay || nowMs - lastBeatMs >= 15 * 60 * 1000;
 
-      // Ensure no onboarded creator is left Unassigned and no Pod exceeds 20 members
+      // Ensure no onboarded creator is left Unassigned and no Pod exceeds 40 members
       if (isHeartbeatDue) {
         await rebalanceAllPodsAndAssignUnassigned();
       }

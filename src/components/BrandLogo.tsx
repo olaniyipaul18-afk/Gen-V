@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useId } from 'react';
 
 interface BrandLogoProps {
   size?: 'sm' | 'md' | 'lg';
@@ -6,45 +6,47 @@ interface BrandLogoProps {
 }
 
 export function BrandLogo({ size = 'md', showTagline = false }: BrandLogoProps) {
-  const box =
-    size === 'sm' ? 'w-8 h-8 rounded-lg' : size === 'lg' ? 'w-12 h-12 rounded-2xl' : 'w-9 h-9 rounded-xl';
-  const text =
-    size === 'sm' ? 'text-base' : size === 'lg' ? 'text-2xl' : 'text-lg';
+  const rawId = useId();
+  const maskId = `genv-v-mask-${rawId.replace(/[^a-zA-Z0-9_-]/g, '')}`;
+  const textSize =
+    size === 'sm' ? 'text-lg' : size === 'lg' ? 'text-2xl' : 'text-xl';
 
   return (
-    <div className="flex items-center gap-2.5 select-none">
+    <div className="inline-flex flex-col select-none leading-none">
       <div
-        className={`${box} bg-[#12151F] border border-rose-500/50 flex items-center justify-center shadow-sm shrink-0 relative overflow-visible`}
+        className={`inline-flex items-center font-extrabold tracking-tight leading-none ${textSize}`}
+        aria-label="GEN V"
       >
-        <svg viewBox="0 0 40 40" className="w-[74%] h-[74%]" fill="none" aria-hidden="true">
-          {/* Refined curved-flow 'V' mark with high-contrast pure white strokes against deep obsidian */}
+        <span>GEN</span>
+        <svg
+          viewBox="6 4.6 31 28.6"
+          className="h-[0.98em] w-auto ml-[0.14em] -translate-y-[0.07em] shrink-0 overflow-visible"
+          fill="none"
+          aria-hidden="true"
+        >
+          <defs>
+            <mask id={maskId}>
+              <rect x="0" y="0" width="44" height="40" fill="white" />
+              <circle cx="32" cy="9.5" r="5.7" fill="black" />
+            </mask>
+          </defs>
+          {/* Red curved-edge V mark */}
           <path
             d="M7.5 10.5C11.1 10.5 13.1 12.1 14.8 15.6L20 26.8L25.2 15.6C26.9 12.1 28.9 10.5 32.5 10.5H33.6L22.4 31.2C21.4 33.1 18.6 33.1 17.6 31.2L6.4 10.5H7.5Z"
-            fill="#FFFFFF"
+            fill="#F43F5E"
+            mask={`url(#${maskId})`}
           />
-          {/* High-visibility contrasting emerald dot with dark separator halo */}
-          <circle
-            cx="32"
-            cy="9.5"
-            r="4.3"
-            fill="#10B981"
-            stroke="#12151F"
-            strokeWidth="2"
-          />
+          {/* Signature green dot at top-right curve */}
+          <circle cx="32" cy="9.5" r="4.3" fill="#10B981" />
           <circle cx="30.8" cy="8.4" r="1.1" fill="#A7F3D0" />
         </svg>
+        <span className="sr-only"> V</span>
       </div>
-      <div className="leading-tight">
-        <div className={`font-semibold tracking-tight ${text} flex items-center gap-0.5`}>
-          <span>GEN</span>
-          <span className="text-rose-500">V</span>
+      {showTagline && (
+        <div className="text-[10px] font-medium tracking-wide text-slate-400 mt-1">
+          YouTube Creator OS
         </div>
-        {showTagline && (
-          <div className="text-[10px] font-medium tracking-wide text-slate-400">
-            YouTube Creator OS
-          </div>
-        )}
-      </div>
+      )}
     </div>
   );
 }

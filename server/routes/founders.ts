@@ -25,7 +25,7 @@ import {
 } from '../services/engine.js';
 import { getYouTubeIntegrationStatus } from '../services/youtube.js';
 
-const MAX_POD_CAPACITY = 20;
+const MAX_POD_CAPACITY = 40;
 
 export const foundersRouter = Router();
 
@@ -331,7 +331,7 @@ foundersRouter.get('/founders/overview', async (_req, res) => {
     query<any>(
       `SELECT
          pods.*,
-         LEAST(20, pods.capacity)::int AS capacity,
+         LEAST(40, pods.capacity)::int AS capacity,
          lp.display_name AS leader_name,
          sap.display_name AS supervising_admin_name,
          COUNT(pm.id)::int AS member_count
@@ -681,7 +681,7 @@ foundersRouter.post('/founders/users/:userId/pod', async (req, res) => {
   }
 
   const podInfo = await query<{ id: string; name: string; capacity: number; member_count: number }>(
-    `SELECT pods.id, pods.name, LEAST(20, pods.capacity)::int AS capacity,
+    `SELECT pods.id, pods.name, LEAST(40, pods.capacity)::int AS capacity,
             COUNT(pm.id) FILTER (WHERE pm.user_id <> $2)::int AS member_count
      FROM pods
      LEFT JOIN pod_members pm ON pm.pod_id = pods.id
@@ -698,7 +698,7 @@ foundersRouter.post('/founders/users/:userId/pod', async (req, res) => {
   const targetPod = podInfo.rows[0];
   if (targetPod.member_count >= Math.min(MAX_POD_CAPACITY, targetPod.capacity)) {
     res.status(400).json({
-      error: `${targetPod.name} is already at full capacity (20/20 members). Choose another Pod.`,
+      error: `${targetPod.name} is already at full capacity (40/40 members). Choose another Pod.`,
     });
     return;
   }
@@ -846,7 +846,7 @@ foundersRouter.put('/founders/pods/:podId', async (req, res) => {
      SET name = COALESCE($2, name),
          capacity = COALESCE($3, capacity),
          whatsapp_link = COALESCE($4, whatsapp_link),
-         is_active = COALESCE($5, is_active),
+         is_active = CASE WHEN $6::text IS NOT NULL AND $6::text <> '' THEN TRUE ELSE COALESCE($5, is_active) END,
          leader_user_id = CASE WHEN $6::text IS NOT NULL THEN NULLIF($6::text, '')::uuid ELSE leader_user_id END,
          supervising_admin_id = CASE WHEN $7::text IS NOT NULL THEN NULLIF($7::text, '')::uuid ELSE supervising_admin_id END
      WHERE id = $1`,
@@ -878,7 +878,7 @@ foundersRouter.put('/founders/pods/:podId', async (req, res) => {
   }
 
   await recordFounderAction(founderId, 'UPDATE_POD', leaderUserId || null, 'pods', `Updated Pod ${podId}`);
-  res.json({ message: 'Pod configuration saved (max 20 capacity enforced).' });
+  res.json({ message: 'Pod configuration saved (40-member Pod capacity).' });
 });
 
 foundersRouter.post('/founders/pods/rebalance', async (req, res) => {
@@ -889,10 +889,10 @@ foundersRouter.post('/founders/pods/rebalance', async (req, res) => {
     'REBALANCE_PODS',
     null,
     'pods',
-    'Rebalanced Pods and assigned any unassigned creators (<= 20 per Pod)'
+    'Rebalanced Pods and assigned any unassigned creators (40 members per Pod across 30 Pods)'
   );
   res.json({
-    message: 'Pod rebalancing complete: all active creators assigned across Pods (<= 20 cap enforced).',
+    message: 'Pod rebalancing complete: all active creators assigned across Pods (40-member Pod capacity).',
   });
 });
 
@@ -933,12 +933,12 @@ foundersRouter.post('/founders/pods/rotate', async (req, res) => {
     'TRIGGER_QUARTERLY_POD_ROTATION',
     null,
     'pod_rotations',
-    `Executed quarterly Pod rotation (${outcome.membersRotated} creators rotated across <= 20 capacity Pods)`
+    `Executed quarterly Pod rotation (${outcome.membersRotated} creators rotated across 40-member Pods)`
   );
 
   res.json({
     outcome,
-    message: `Quarterly Pod rotation completed: ${outcome.membersRotated} creators rotated across active Pods (<= 20 cap enforced) and notified.`,
+    message: `Quarterly Pod rotation completed: ${outcome.membersRotated} creators rotated across active Pods (40-member capacity) and notified.`,
   });
 });
 
