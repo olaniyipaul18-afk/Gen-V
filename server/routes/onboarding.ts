@@ -514,9 +514,9 @@ onboardingRouter.post('/onboarding/step', requireAuth, async (req, res) => {
       return;
     }
 
-    if (!adultConfirmed || !ndpaConsent || !termsAccepted) {
+    if (!ndpaConsent || !termsAccepted) {
       res.status(400).json({
-        error: 'All eligibility, NDPA consent, and community rule confirmations are required.',
+        error: 'NDPA consent and community rule confirmations are required.',
       });
       return;
     }

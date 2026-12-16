@@ -72,7 +72,6 @@ export function OnboardingWizard({
       ? user.selected_niche_ids.slice(0, 5)
       : []
   );
-  const [adultConfirmed, setAdultConfirmed] = useState(true);
   const [ndpaConsent, setNdpaConsent] = useState(true);
   const [termsAccepted, setTermsAccepted] = useState(true);
   const [lookupBusy, setLookupBusy] = useState(false);
@@ -191,7 +190,6 @@ export function OnboardingWizard({
             channelHandle,
             bio,
             selectedNicheIds,
-            adultConfirmed,
             ndpaConsent,
             termsAccepted,
           },
@@ -751,15 +749,6 @@ export function OnboardingWizard({
               <label className="flex items-center gap-2 cursor-pointer">
                 <input
                   type="checkbox"
-                  checked={adultConfirmed}
-                  onChange={(e) => setAdultConfirmed(e.target.checked)}
-                  className="rounded border-slate-700"
-                />
-                <span>I confirm that I am 18 years of age or older.</span>
-              </label>
-              <label className="flex items-center gap-2 cursor-pointer">
-                <input
-                  type="checkbox"
                   checked={ndpaConsent}
                   onChange={(e) => setNdpaConsent(e.target.checked)}
                   className="rounded border-slate-700"
@@ -818,7 +807,12 @@ export function OnboardingWizard({
                   <button
                     key={q.plan.code}
                     type="button"
-                    onClick={() => setSelectedPlanCode(q.plan.code)}
+                    onClick={() => {
+                      if (q.plan.code !== selectedPlanCode) {
+                        setSelectedPlanCode(q.plan.code);
+                        setPendingPaymentRef('');
+                      }
+                    }}
                     className={`p-3.5 rounded-xl border text-left transition flex flex-col justify-between ${
                       selected
                         ? 'border-rose-500 bg-rose-500/15 text-white'
