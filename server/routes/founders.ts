@@ -1,15 +1,22 @@
 import { Router } from 'express';
+import crypto from 'node:crypto';
 import bcrypt from 'bcryptjs';
-import { query } from '../db/client.js';
+import { getDbEngineName, query, withTransaction } from '../db/client.js';
 import { decryptAtRest } from '../lib/crypto.js';
+import { getSupabaseAdminClient, getSupabaseInfrastructureStatus } from '../lib/supabase.js';
 import { validateEmail } from '../lib/validation.js';
 import { requireFounderPortal } from '../middleware/auth.js';
 import { issueFoundersSessionToken } from '../services/sessionSnapshot.js';
 import {
+  assignCreatorToOptimalPod,
   checkQuarterlyPodAudits,
   computeRankFromSubscribers,
   ensureAutonomousEngineTick,
+  ensureWeeklyVideoReviewsForMember,
+  finalizeReferralIfEligible,
+  generateDailyAssignmentsForMember,
   getAutomationControllerState,
+  getBankTransferConfig,
   getMultiAccountDiscountConfig,
   getPodRotationConfig,
   getReferralConfig,
@@ -21,11 +28,14 @@ import {
   runDailyAssignmentCycleForAll,
   runQuarterlyPodRotation,
   updateAutomationControllerState,
+  updateBankTransferConfig,
   updatePodRotationConfig,
 } from '../services/engine.js';
+import { readPrivatePaymentReceipt } from '../services/storage.js';
 import { getYouTubeIntegrationStatus } from '../services/youtube.js';
 
 const MAX_POD_CAPACITY = 40;
+const MAX_FOUNDERS_COUNT = 2;
 
 export const foundersRouter = Router();
 
@@ -111,6 +121,201 @@ async function resolveBroadcastRecipientIds(
   );
   return res.rows.map((r) => r.user_id);
 }
+
+// 0. Secure Initial Two-Founder Account Setup (Zero Hardcoded Credentials — Part 3A)
+foundersRouter.get('/founders/auth/setup-status', async (_req, res) => {
+  const cntRes = await query<{ cnt: number }>(
+    `SELECT COUNT(DISTINCT ur.user_id)::int AS cnt
+     FROM user_roles ur
+     JOIN roles r ON r.id = ur.role_id
+     WHERE r.slug = 'founder'`
+  );
+  const configuredFoundersCount = Number(cntRes.rows[0]?.cnt || 0);
+  const setupKeyEnvConfigured = Boolean(process.env.FOUNDER_SETUP_KEY?.trim());
+
+  res.json({
+    configuredFoundersCount,
+    maxFounders: MAX_FOUNDERS_COUNT,
+    setupAvailable: configuredFoundersCount < MAX_FOUNDERS_COUNT,
+    setupKeyEnvConfigured,
+  });
+});
+
+foundersRouter.post('/founders/auth/setup', async (req, res) => {
+  const { setupKey, fullName, email, password } = req.body || {};
+
+  const expectedKey = process.env.FOUNDER_SETUP_KEY?.trim() || '';
+  if (!expectedKey) {
+    res.status(503).json({
+      error:
+        'FOUNDER_SETUP_KEY is not configured in server environment variables. Add FOUNDER_SETUP_KEY in your hosting environment to configure the two Founder accounts.',
+    });
+    return;
+  }
+
+  const providedKey = typeof setupKey === 'string' ? setupKey.trim() : '';
+  const keyBufA = Buffer.from(expectedKey, 'utf8');
+  const keyBufB = Buffer.from(providedKey, 'utf8');
+  if (keyBufA.length !== keyBufB.length || !crypto.timingSafeEqual(keyBufA, keyBufB)) {
+    res.status(403).json({ error: 'Invalid Founder Setup Key.' });
+    return;
+  }
+
+  const cleanName = typeof fullName === 'string' ? fullName.trim() : '';
+  if (!cleanName || cleanName.length < 2) {
+    res.status(400).json({ error: 'Enter the Founder full name.' });
+    return;
+  }
+
+  const emailCheck = validateEmail(email);
+  if (!emailCheck.valid) {
+    res.status(400).json({ error: emailCheck.error || 'Enter a valid Founder email address.' });
+    return;
+  }
+
+  const rawPass = typeof password === 'string' ? password : '';
+  if (rawPass.length < 10) {
+    res.status(400).json({
+      error: 'Founder password must be at least 10 characters long.',
+    });
+    return;
+  }
+
+  try {
+    const createdFounder = await withTransaction(async (txQuery) => {
+      const cntRes = await txQuery<{ cnt: number }>(
+        `SELECT COUNT(DISTINCT ur.user_id)::int AS cnt
+         FROM user_roles ur
+         JOIN roles r ON r.id = ur.role_id
+         WHERE r.slug = 'founder'`
+      );
+      const currentCount = Number(cntRes.rows[0]?.cnt || 0);
+      if (currentCount >= MAX_FOUNDERS_COUNT) {
+        throw new Error('MAX_FOUNDERS_REACHED');
+      }
+
+      const dupEmail = await txQuery<{ id: string }>(
+        `SELECT id FROM users WHERE email = $1`,
+        [emailCheck.normalized]
+      );
+      if (dupEmail.rows.length > 0) {
+        throw new Error('EMAIL_ALREADY_REGISTERED');
+      }
+
+      const founderRoleRes = await txQuery<{ id: number }>(
+        `SELECT id FROM roles WHERE slug = 'founder'`
+      );
+      const memberRoleRes = await txQuery<{ id: number }>(
+        `SELECT id FROM roles WHERE slug = 'creator'`
+      );
+      if (!founderRoleRes.rows[0]?.id) {
+        throw new Error('Founder role missing in database.');
+      }
+
+      const passwordHash = await bcrypt.hash(rawPass, 12);
+      const insUser = await txQuery<{ id: string }>(
+        `INSERT INTO users (email, password_hash, email_verified, is_demo, last_login_at)
+         VALUES ($1, $2, TRUE, FALSE, NOW())
+         RETURNING id`,
+        [emailCheck.normalized, passwordHash]
+      );
+      const fUid = insUser.rows[0].id;
+
+      await txQuery(
+        `INSERT INTO profiles (
+           user_id, full_name, display_name, country, city, timezone, bio,
+           ndpa_consent, ndpa_consent_at, terms_accepted, terms_accepted_at,
+           onboarding_step, onboarding_completed
+         ) VALUES (
+           $1, $2, $3, 'Nigeria', 'Lagos', 'Africa/Lagos', 'Founder at GEN V.',
+           TRUE, NOW(), TRUE, NOW(), 4, TRUE
+         )`,
+        [fUid, cleanName, `${cleanName} (Founder)`]
+      );
+
+      await txQuery(
+        `INSERT INTO creator_profiles (user_id, member_status, membership_status, current_rank, reciprocity_balance)
+         VALUES ($1, 'ACTIVE', 'WAIVED', 'Icon', 0)`,
+        [fUid]
+      );
+
+      if (memberRoleRes.rows[0]?.id) {
+        await txQuery(
+          `INSERT INTO user_roles (user_id, role_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`,
+          [fUid, memberRoleRes.rows[0].id]
+        );
+      }
+      await txQuery(
+        `INSERT INTO user_roles (user_id, role_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`,
+        [fUid, founderRoleRes.rows[0].id]
+      );
+
+      return {
+        id: fUid,
+        email: emailCheck.normalized,
+        fullName: cleanName,
+        displayName: `${cleanName} (Founder)`,
+        slotNumber: currentCount + 1,
+      };
+    });
+
+    // Optionally provision matching Supabase Auth account when SUPABASE_SERVICE_ROLE_KEY is present
+    const sbAdmin = getSupabaseAdminClient();
+    if (sbAdmin) {
+      try {
+        const { data: sbCreated } = await sbAdmin.auth.admin.createUser({
+          email: createdFounder.email,
+          password: rawPass,
+          email_confirm: true,
+          user_metadata: { full_name: createdFounder.fullName, role: 'founder' },
+        });
+        if (sbCreated?.user?.id) {
+          await query(`UPDATE users SET supabase_auth_id = $2 WHERE id = $1`, [
+            createdFounder.id,
+            sbCreated.user.id,
+          ]);
+        }
+      } catch {
+        // Non-fatal if Supabase user already exists
+      }
+    }
+
+    await recordFounderAction(
+      createdFounder.id,
+      'INITIAL_SETUP',
+      createdFounder.id,
+      'users',
+      `Configured Founder account #${createdFounder.slotNumber} (${createdFounder.email})`
+    );
+
+    const token = await issueFoundersSessionToken(res, createdFounder.id);
+    res.status(201).json({
+      token,
+      founder: {
+        id: createdFounder.id,
+        email: createdFounder.email,
+        fullName: createdFounder.fullName,
+        displayName: createdFounder.displayName,
+        roles: ['founder', 'creator'],
+      },
+      message: `Founder account #${createdFounder.slotNumber} of ${MAX_FOUNDERS_COUNT} configured successfully.`,
+    });
+  } catch (err: any) {
+    if (err.message === 'MAX_FOUNDERS_REACHED') {
+      res.status(403).json({
+        error: 'Both Founder accounts (2 of 2) have already been configured.',
+      });
+      return;
+    }
+    if (err.message === 'EMAIL_ALREADY_REGISTERED') {
+      res.status(409).json({
+        error: 'That email address is already registered. Use a distinct Founder email address.',
+      });
+      return;
+    }
+    res.status(500).json({ error: err.message || 'Founder account setup failed.' });
+  }
+});
 
 // 1. Isolated Founders Authentication (POST /api/founders/auth/login)
 foundersRouter.post('/founders/auth/login', async (req, res) => {
@@ -226,11 +431,14 @@ foundersRouter.get('/founders/overview', async (_req, res) => {
     multiAccountDiscounts,
     referralConfig,
     podRotationConfig,
+    bankTransferConfig,
+    paymentSubmissionsRes,
+    paymentHistoryRes,
   ] = await Promise.all([
     query<any>(
       `SELECT
-         (SELECT COUNT(*)::int FROM users) AS total_users,
-         (SELECT COUNT(*)::int FROM creator_profiles WHERE member_status = 'ACTIVE') AS active_creators,
+         (SELECT COUNT(*)::int FROM users WHERE is_demo = FALSE) AS total_users,
+         (SELECT COUNT(*)::int FROM creator_profiles WHERE member_status = 'ACTIVE' AND membership_status IN ('ACTIVE', 'WAIVED')) AS active_creators,
          (SELECT COUNT(*)::int FROM creator_profiles WHERE member_status = 'WARNING') AS warning_creators,
          (SELECT COUNT(*)::int FROM creator_profiles WHERE member_status = 'PAUSED') AS paused_creators,
          (SELECT COUNT(*)::int FROM creator_profiles WHERE member_status = 'SUSPENDED') AS suspended_creators,
@@ -246,8 +454,10 @@ foundersRouter.get('/founders/overview', async (_req, res) => {
          (SELECT COUNT(*)::int FROM pods) AS total_pods,
          (SELECT COUNT(*)::int FROM assignments WHERE cycle_date = $1::date) AS assignments_today,
          (SELECT COUNT(*)::int FROM assignments WHERE cycle_date = $1::date AND status = 'VERIFIED') AS verified_today,
-         (SELECT COALESCE(SUM(amount_ngn), 0)::int FROM subscription_payments WHERE status = 'PAID') AS total_revenue_ngn,
-         (SELECT COUNT(*)::int FROM subscription_payments WHERE status = 'PAID') AS paid_subscriptions_count,
+         (SELECT COALESCE(SUM(amount_ngn), 0)::int FROM payment_submissions WHERE verification_status = 'APPROVED') AS total_revenue_ngn,
+         (SELECT COUNT(*)::int FROM payment_submissions WHERE verification_status = 'APPROVED') AS paid_subscriptions_count,
+         (SELECT COUNT(*)::int FROM payment_submissions WHERE verification_status = 'PENDING_VERIFICATION') AS pending_payments_count,
+         (SELECT COUNT(*)::int FROM payment_submissions WHERE verification_status = 'REJECTED') AS rejected_payments_count,
          (SELECT COUNT(*)::int FROM messages WHERE approval_status = 'PENDING_APPROVAL') AS pending_broadcasts,
          (SELECT COUNT(*)::int FROM reports WHERE status IN ('OPEN', 'UNDER_REVIEW', 'DEFERRED')) AS open_reports,
          (SELECT COUNT(*)::int FROM appeals WHERE status IN ('OPEN', 'UNDER_REVIEW')) AS open_appeals,
@@ -421,6 +631,36 @@ foundersRouter.get('/founders/overview', async (_req, res) => {
     getMultiAccountDiscountConfig(),
     getReferralConfig(),
     getPodRotationConfig(),
+    getBankTransferConfig(),
+    query<any>(
+      `SELECT
+         ps.*,
+         p.full_name,
+         p.display_name,
+         fp.display_name AS reviewed_by_founder_name,
+         fu.email AS reviewed_by_founder_email
+       FROM payment_submissions ps
+       LEFT JOIN profiles p ON p.user_id = ps.user_id
+       LEFT JOIN profiles fp ON fp.user_id = ps.reviewed_by_founder_id
+       LEFT JOIN users fu ON fu.id = ps.reviewed_by_founder_id
+       ORDER BY
+         CASE WHEN ps.verification_status = 'PENDING_VERIFICATION' THEN 0 ELSE 1 END ASC,
+         ps.submitted_at DESC
+       LIMIT 200`
+    ),
+    query<any>(
+      `SELECT
+         pvh.*,
+         mp.full_name AS member_name,
+         mu.email AS member_email,
+         ap.display_name AS actor_name
+       FROM payment_verification_history pvh
+       LEFT JOIN users mu ON mu.id = pvh.user_id
+       LEFT JOIN profiles mp ON mp.user_id = pvh.user_id
+       LEFT JOIN profiles ap ON ap.user_id = pvh.actor_user_id
+       ORDER BY pvh.created_at DESC
+       LIMIT 150`
+    ),
   ]);
 
   const users = usersRes.rows.map((u) => {
@@ -444,10 +684,17 @@ foundersRouter.get('/founders/overview', async (_req, res) => {
     subscriptionPlans,
     multiAccountDiscounts,
     referralConfig,
+    bankTransferConfig,
+    paymentSubmissions: paymentSubmissionsRes.rows,
+    paymentVerificationHistory: paymentHistoryRes.rows,
     broadcastQueue: broadcastQueueRes.rows,
     reportAuditLogs: reportAuditLogsRes.rows,
     settings: settingsRes.rows,
     integration: getYouTubeIntegrationStatus(),
+    supabaseInfrastructure: {
+      ...getSupabaseInfrastructureStatus(),
+      dbEngine: getDbEngineName(),
+    },
     automationController: autoCtrl,
     activityLogs: logsRes.rows,
     adminActions: actionsRes.rows,
@@ -1345,3 +1592,507 @@ foundersRouter.post('/founders/broadcast', async (req, res) => {
 
   res.json({ message: `Founders directive sent to ${recipientIds.length} recipient(s).` });
 });
+
+// ============================================================================
+// Payment Verification Dashboard Routes (Part 3C — Strictly Founder-Only!)
+// ============================================================================
+
+// View Original Private Payment Screenshot (Authenticated Founders Only)
+foundersRouter.get('/founders/payments/:submissionId/receipt', async (req, res) => {
+  const { submissionId } = req.params;
+  const subRes = await query<{
+    id: string;
+    receipt_storage_bucket: string;
+    receipt_storage_path: string;
+    receipt_mime_type: string;
+  }>(
+    `SELECT id, receipt_storage_bucket, receipt_storage_path, receipt_mime_type
+     FROM payment_submissions
+     WHERE id = $1`,
+    [submissionId]
+  );
+
+  if (subRes.rows.length === 0) {
+    res.status(404).json({ error: 'Payment receipt submission not found.' });
+    return;
+  }
+
+  const row = subRes.rows[0];
+  try {
+    const file = await readPrivatePaymentReceipt({
+      submissionId: row.id,
+      bucket: row.receipt_storage_bucket,
+      storagePath: row.receipt_storage_path,
+      mimeType: row.receipt_mime_type,
+    });
+    res.setHeader('Content-Type', file.mimeType);
+    res.setHeader('Cache-Control', 'private, no-store, max-age=0');
+    res.send(file.buffer);
+  } catch (err: any) {
+    res.status(404).json({ error: err.message || 'Could not retrieve payment screenshot.' });
+  }
+});
+
+// APPROVE PAYMENT (Atomic Row-Locked Transaction — Prevents Duplicate/Conflicting Decisions)
+foundersRouter.post('/founders/payments/:submissionId/approve', async (req, res) => {
+  const founderId = req.founderUser!.id;
+  const founderName = req.founderUser!.displayName;
+  const { submissionId } = req.params;
+  const { note = '' } = req.body || {};
+
+  try {
+    const outcome = await withTransaction(async (txQuery) => {
+      const lockRes = await txQuery<any>(
+        `SELECT ps.*, p.onboarding_completed
+         FROM payment_submissions ps
+         LEFT JOIN profiles p ON p.user_id = ps.user_id
+         WHERE ps.id = $1
+         FOR UPDATE OF ps`,
+        [submissionId]
+      );
+
+      if (lockRes.rows.length === 0) {
+        throw new Error('SUBMISSION_NOT_FOUND');
+      }
+
+      const sub = lockRes.rows[0];
+      if (sub.verification_status !== 'PENDING_VERIFICATION') {
+        throw new Error(`ALREADY_DECIDED:${sub.verification_status}`);
+      }
+
+      const updRes = await txQuery<any>(
+        `UPDATE payment_submissions
+         SET verification_status = 'APPROVED',
+             reviewed_by_founder_id = $2,
+             reviewed_at = NOW(),
+             updated_at = NOW()
+         WHERE id = $1 AND verification_status = 'PENDING_VERIFICATION'
+         RETURNING *`,
+        [submissionId, founderId]
+      );
+
+      if (updRes.rows.length === 0) {
+        throw new Error('ALREADY_DECIDED:CONFLICT');
+      }
+
+      const reference = `GENV-BANK-${sub.plan_code}-${sub.id.slice(0, 8).toUpperCase()}`;
+      await txQuery(
+        `INSERT INTO subscription_payments (
+           user_id, plan_code, duration_days, base_amount_ngn, savings_ngn,
+           discount_pct, discount_amount_ngn, amount_ngn, currency,
+           provider, reference, billing_period_start, billing_period_end,
+           status, verified_at
+         ) VALUES (
+           $1, $2, $3, $4, $5,
+           $6, $7, $8, 'NGN',
+           'MANUAL_BANK_TRANSFER', $9, CURRENT_DATE,
+           (CURRENT_DATE + ($3::int || ' days')::interval)::date,
+           'SUCCESSFUL', NOW()
+         )
+         ON CONFLICT (reference) DO NOTHING`,
+        [
+          sub.user_id,
+          sub.plan_code,
+          sub.duration_days,
+          sub.base_amount_ngn,
+          sub.savings_ngn,
+          sub.discount_pct,
+          sub.discount_amount_ngn,
+          sub.amount_ngn,
+          reference,
+        ]
+      );
+
+      await txQuery(
+        `UPDATE creator_profiles
+         SET membership_status = 'ACTIVE',
+             subscription_plan = $2,
+             membership_approved_at = NOW(),
+             subscription_expires_at = GREATEST(COALESCE(subscription_expires_at, NOW()), NOW()) + ($3::int || ' days')::interval,
+             updated_at = NOW()
+         WHERE user_id = $1`,
+        [sub.user_id, sub.plan_code, sub.duration_days]
+      );
+
+      const cleanNote =
+        typeof note === 'string' && note.trim()
+          ? note.trim()
+          : `Approved ${sub.plan_label} (₦${Number(sub.amount_ngn).toLocaleString()}) by ${founderName}`;
+
+      await txQuery(
+        `INSERT INTO payment_verification_history (
+           payment_submission_id, user_id, actor_user_id, action, previous_status, new_status, note
+         ) VALUES ($1, $2, $3, 'APPROVED', 'PENDING_VERIFICATION', 'APPROVED', $4)`,
+        [submissionId, sub.user_id, founderId, cleanNote]
+      );
+
+      await txQuery(
+        `INSERT INTO notifications (user_id, notif_type, title, body, action_tab)
+         VALUES ($1, 'ACCOUNT_STATUS', $2, $3, 'dashboard')`,
+        [
+          sub.user_id,
+          'Payment Confirmed — Welcome to GEN V!',
+          `Your ${sub.plan_label} payment of ₦${Number(sub.amount_ngn).toLocaleString()} has been verified and your GEN V account access is now active.`,
+        ]
+      );
+
+      return {
+        submission: updRes.rows[0],
+        onboardingCompleted: Boolean(sub.onboarding_completed),
+      };
+    });
+
+    // If the member has completed onboarding, activate Pod assignment, Daily Actions & Referral credit immediately!
+    let assignedPodId: string | null = null;
+    if (outcome.onboardingCompleted) {
+      assignedPodId = await assignCreatorToOptimalPod(outcome.submission.user_id);
+      await generateDailyAssignmentsForMember(outcome.submission.user_id);
+      await ensureWeeklyVideoReviewsForMember(outcome.submission.user_id);
+      await finalizeReferralIfEligible(outcome.submission.user_id);
+      await recalculateLeaderboards();
+    }
+
+    await recordFounderAction(
+      founderId,
+      'APPROVE_PAYMENT',
+      outcome.submission.user_id,
+      'payment_submissions',
+      `Approved ${outcome.submission.plan_label} (₦${Number(outcome.submission.amount_ngn).toLocaleString()}) for ${outcome.submission.user_email}`,
+      { submissionId, assignedPodId }
+    );
+
+    res.json({
+      submission: outcome.submission,
+      assignedPodId,
+      message: `Payment approved for ${outcome.submission.user_email}. Subscription activated and account restriction removed.`,
+    });
+  } catch (err: any) {
+    if (err.message === 'SUBMISSION_NOT_FOUND') {
+      res.status(404).json({ error: 'Payment submission not found.' });
+      return;
+    }
+    if (String(err.message).startsWith('ALREADY_DECIDED:')) {
+      const st = String(err.message).split(':')[1];
+      res.status(409).json({
+        error: `This payment receipt was already marked as ${st} by a Founder and cannot be approved again.`,
+      });
+      return;
+    }
+    res.status(500).json({ error: err.message || 'Failed to approve payment.' });
+  }
+});
+
+// REJECT PAYMENT (Requires Rejection Reason, Keeps Account Restricted, Allows Resubmission)
+foundersRouter.post('/founders/payments/:submissionId/reject', async (req, res) => {
+  const founderId = req.founderUser!.id;
+  const { submissionId } = req.params;
+  const { rejectionReason } = req.body || {};
+
+  const cleanReason = typeof rejectionReason === 'string' ? rejectionReason.trim() : '';
+  if (!cleanReason || cleanReason.length < 3) {
+    res.status(400).json({
+      error: 'A clear rejection reason is required when rejecting a payment receipt.',
+    });
+    return;
+  }
+
+  try {
+    const rejectedSub = await withTransaction(async (txQuery) => {
+      const lockRes = await txQuery<any>(
+        `SELECT ps.*, cp.membership_status, cp.subscription_expires_at
+         FROM payment_submissions ps
+         LEFT JOIN creator_profiles cp ON cp.user_id = ps.user_id
+         WHERE ps.id = $1
+         FOR UPDATE OF ps`,
+        [submissionId]
+      );
+
+      if (lockRes.rows.length === 0) {
+        throw new Error('SUBMISSION_NOT_FOUND');
+      }
+
+      const sub = lockRes.rows[0];
+      if (sub.verification_status !== 'PENDING_VERIFICATION') {
+        throw new Error(`ALREADY_DECIDED:${sub.verification_status}`);
+      }
+
+      const updRes = await txQuery<any>(
+        `UPDATE payment_submissions
+         SET verification_status = 'REJECTED',
+             rejection_reason = $3,
+             reviewed_by_founder_id = $2,
+             reviewed_at = NOW(),
+             updated_at = NOW()
+         WHERE id = $1 AND verification_status = 'PENDING_VERIFICATION'
+         RETURNING *`,
+        [submissionId, founderId, cleanReason]
+      );
+
+      if (updRes.rows.length === 0) {
+        throw new Error('ALREADY_DECIDED:CONFLICT');
+      }
+
+      // Keep account restricted unless user already has an unexpired active subscription from an earlier payment
+      const hasUnexpiredActive =
+        (sub.membership_status === 'ACTIVE' || sub.membership_status === 'WAIVED') &&
+        sub.subscription_expires_at &&
+        Date.parse(sub.subscription_expires_at) > Date.now();
+
+      if (!hasUnexpiredActive) {
+        await txQuery(
+          `UPDATE creator_profiles
+           SET membership_status = 'REJECTED',
+               updated_at = NOW()
+           WHERE user_id = $1`,
+          [sub.user_id]
+        );
+      }
+
+      await txQuery(
+        `INSERT INTO payment_verification_history (
+           payment_submission_id, user_id, actor_user_id, action, previous_status, new_status, note
+         ) VALUES ($1, $2, $3, 'REJECTED', 'PENDING_VERIFICATION', 'REJECTED', $4)`,
+        [submissionId, sub.user_id, founderId, cleanReason]
+      );
+
+      await txQuery(
+        `INSERT INTO notifications (user_id, notif_type, title, body, action_tab)
+         VALUES ($1, 'ACCOUNT_STATUS', $2, $3, 'profile')`,
+        [
+          sub.user_id,
+          'Payment Receipt Requires Correction',
+          `Your ${sub.plan_label} payment receipt could not be verified: "${cleanReason}". Please sign in to upload a corrected payment screenshot.`,
+        ]
+      );
+
+      return updRes.rows[0];
+    });
+
+    await recordFounderAction(
+      founderId,
+      'REJECT_PAYMENT',
+      rejectedSub.user_id,
+      'payment_submissions',
+      `Rejected ${rejectedSub.plan_label} for ${rejectedSub.user_email}: ${cleanReason}`,
+      { submissionId }
+    );
+
+    res.json({
+      submission: rejectedSub,
+      message: `Payment rejected for ${rejectedSub.user_email}. Account remains restricted and the user has been notified to resubmit.`,
+    });
+  } catch (err: any) {
+    if (err.message === 'SUBMISSION_NOT_FOUND') {
+      res.status(404).json({ error: 'Payment submission not found.' });
+      return;
+    }
+    if (String(err.message).startsWith('ALREADY_DECIDED:')) {
+      const st = String(err.message).split(':')[1];
+      res.status(409).json({
+        error: `This payment receipt was already marked as ${st} by a Founder.`,
+      });
+      return;
+    }
+    res.status(500).json({ error: err.message || 'Failed to reject payment.' });
+  }
+});
+
+// Configurable Bank Transfer Account Details (Part 2B — Replaceable Without Code Changes)
+foundersRouter.put('/founders/config/bank-account', async (req, res) => {
+  const founderId = req.founderUser!.id;
+  const { accountName, bankName, accountNumber, instructions } = req.body || {};
+
+  if (!accountName || !bankName || !accountNumber) {
+    res.status(400).json({
+      error: 'Bank Name, Account Name, and Account Number are required.',
+    });
+    return;
+  }
+
+  const updated = await updateBankTransferConfig(
+    {
+      accountName: String(accountName),
+      bankName: String(bankName),
+      accountNumber: String(accountNumber),
+      instructions: instructions ? String(instructions) : undefined,
+    },
+    founderId
+  );
+
+  await recordFounderAction(
+    founderId,
+    'UPDATE_BANK_TRANSFER_CONFIG',
+    null,
+    'system_settings',
+    `Updated bank transfer details (${updated.bankName} · ${updated.accountNumber})`
+  );
+
+  res.json({
+    bankTransferConfig: updated,
+    message: 'Bank transfer account details updated successfully.',
+  });
+});
+
+// Create & Appoint New Admin Account (Part 5 — Pre-authorizes Google OAuth Email with Admin Role)
+foundersRouter.post('/founders/admins/create', async (req, res) => {
+  const founderId = req.founderUser!.id;
+  const { fullName, email } = req.body || {};
+
+  const cleanName = typeof fullName === 'string' ? fullName.trim() : '';
+  const emailCheck = validateEmail(email);
+  if (!cleanName || cleanName.length < 2 || !emailCheck.valid) {
+    res.status(400).json({
+      error: 'Provide a valid Admin full name and Google email address.',
+    });
+    return;
+  }
+
+  const adminRoleRes = await query<{ id: number }>(
+    `SELECT id FROM roles WHERE slug = 'community_admin'`
+  );
+  const memberRoleRes = await query<{ id: number }>(
+    `SELECT id FROM roles WHERE slug = 'creator'`
+  );
+  const adminRoleId = adminRoleRes.rows[0]?.id;
+  if (!adminRoleId) {
+    res.status(500).json({ error: 'Admin role not found in database.' });
+    return;
+  }
+
+  const existing = await query<{ id: string }>(`SELECT id FROM users WHERE email = $1`, [
+    emailCheck.normalized,
+  ]);
+
+  let targetUid: string;
+  if (existing.rows.length > 0) {
+    targetUid = existing.rows[0].id;
+    await query(
+      `INSERT INTO user_roles (user_id, role_id, assigned_by)
+       VALUES ($1, $2, $3)
+       ON CONFLICT (user_id, role_id) DO NOTHING`,
+      [targetUid, adminRoleId, founderId]
+    );
+    await query(
+      `UPDATE creator_profiles SET membership_status = 'WAIVED', updated_at = NOW() WHERE user_id = $1`,
+      [targetUid]
+    );
+  } else {
+    const placeholderHash = await bcrypt.hash(
+      `oauth-admin:${crypto.randomBytes(24).toString('hex')}`,
+      10
+    );
+    const ins = await query<{ id: string }>(
+      `INSERT INTO users (email, password_hash, email_verified, is_demo)
+       VALUES ($1, $2, TRUE, FALSE)
+       RETURNING id`,
+      [emailCheck.normalized, placeholderHash]
+    );
+    targetUid = ins.rows[0].id;
+
+    await query(
+      `INSERT INTO profiles (
+         user_id, full_name, display_name, country, city, timezone,
+         ndpa_consent, terms_accepted, onboarding_step, onboarding_completed
+       ) VALUES ($1, $2, $3, 'Nigeria', 'Lagos', 'Africa/Lagos', TRUE, TRUE, 4, TRUE)`,
+      [targetUid, cleanName, cleanName]
+    );
+
+    await query(
+      `INSERT INTO creator_profiles (user_id, member_status, membership_status, current_rank)
+       VALUES ($1, 'ACTIVE', 'WAIVED', 'Builder')`,
+      [targetUid]
+    );
+
+    if (memberRoleRes.rows[0]?.id) {
+      await query(`INSERT INTO user_roles (user_id, role_id, assigned_by) VALUES ($1, $2, $3)`, [
+        targetUid,
+        memberRoleRes.rows[0].id,
+        founderId,
+      ]);
+    }
+    await query(`INSERT INTO user_roles (user_id, role_id, assigned_by) VALUES ($1, $2, $3)`, [
+      targetUid,
+      adminRoleId,
+      founderId,
+    ]);
+  }
+
+  await recordFounderAction(
+    founderId,
+    'APPOINT_ADMIN',
+    targetUid,
+    'user_roles',
+    `Appointed Admin account: ${cleanName} (${emailCheck.normalized})`
+  );
+
+  res.status(201).json({
+    userId: targetUid,
+    message: `Admin account appointed for ${cleanName} (${emailCheck.normalized}). They can sign in with Google using ${emailCheck.normalized} to access the Admin Workspace.`,
+  });
+});
+
+// Founder Self-Service Email & Password Update
+foundersRouter.put('/founders/account/credentials', async (req, res) => {
+  const founderId = req.founderUser!.id;
+  const { currentPassword, newEmail, newPassword } = req.body || {};
+
+  if (!currentPassword) {
+    res.status(400).json({ error: 'Enter your current Founder password to confirm changes.' });
+    return;
+  }
+
+  const uRes = await query<{ email: string; password_hash: string }>(
+    `SELECT email, password_hash FROM users WHERE id = $1`,
+    [founderId]
+  );
+  if (uRes.rows.length === 0) {
+    res.status(404).json({ error: 'Founder account not found.' });
+    return;
+  }
+
+  const valid = await bcrypt.compare(String(currentPassword), uRes.rows[0].password_hash);
+  if (!valid) {
+    res.status(401).json({ error: 'Current password is incorrect.' });
+    return;
+  }
+
+  let updatedEmail = uRes.rows[0].email;
+  if (newEmail && String(newEmail).trim()) {
+    const chk = validateEmail(newEmail);
+    if (!chk.valid) {
+      res.status(400).json({ error: 'Enter a valid new email address.' });
+      return;
+    }
+    updatedEmail = chk.normalized;
+  }
+
+  let updatedHash = uRes.rows[0].password_hash;
+  if (newPassword && String(newPassword).length > 0) {
+    if (String(newPassword).length < 10) {
+      res.status(400).json({ error: 'New Founder password must be at least 10 characters.' });
+      return;
+    }
+    updatedHash = await bcrypt.hash(String(newPassword), 12);
+  }
+
+  await query(
+    `UPDATE users SET email = $2, password_hash = $3, updated_at = NOW() WHERE id = $1`,
+    [founderId, updatedEmail, updatedHash]
+  );
+
+  const freshToken = await issueFoundersSessionToken(res, founderId);
+  await recordFounderAction(
+    founderId,
+    'UPDATE_OWN_CREDENTIALS',
+    founderId,
+    'users',
+    `Updated Founder login credentials (${updatedEmail})`
+  );
+
+  res.json({
+    token: freshToken,
+    email: updatedEmail,
+    message: 'Founder login credentials updated.',
+  });
+});
+

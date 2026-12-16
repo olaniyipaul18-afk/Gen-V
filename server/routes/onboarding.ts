@@ -1,420 +1,508 @@
 import { Router } from 'express';
 import crypto from 'node:crypto';
-import { query } from '../db/client.js';
-import { decryptAtRest, encryptAtRest, hashPhoneForLookup, signOAuthState } from '../lib/crypto.js';
-import { isValidTimezone, validatePhoneNumber } from '../lib/validation.js';
+import { query, withTransaction } from '../db/client.js';
+import { decryptAtRest, encryptAtRest, hashPhoneForLookup } from '../lib/crypto.js';
 import { requireAuth } from '../middleware/auth.js';
-import { buildSessionPayload, resolveAndValidateReferrerPhone } from './auth.js';
-import {
-  buildGoogleOAuthUrl,
-  isGoogleOAuthConfigured,
-  lookupYouTubeChannel,
-} from '../services/youtube.js';
-import { issueFreshSessionToken } from '../services/sessionSnapshot.js';
 import {
   assignCreatorToOptimalPod,
-  calculateSubscriptionQuote,
   ensureWeeklyVideoReviewsForMember,
   finalizeReferralIfEligible,
   generateDailyAssignmentsForMember,
+  getBankTransferConfig,
   getMultiAccountDiscountConfig,
   getSubscriptionPlansConfig,
-  getSystemConfig,
   logActivity,
   recalculateLeaderboards,
-  syncCreatorVideoCount,
-  syncMilestonesAndRank,
+  type SubscriptionPlanOption,
 } from '../services/engine.js';
+import { issueFreshSessionToken } from '../services/sessionSnapshot.js';
+import {
+  parseAndValidateReceiptDataUrl,
+  readPrivatePaymentReceipt,
+  storePrivatePaymentReceipt,
+} from '../services/storage.js';
+import { lookupYouTubeChannel } from '../services/youtube.js';
+import { isValidTimezone, validatePhoneNumber } from '../lib/validation.js';
+import { buildSessionPayload, resolveAndValidateReferrerPhone } from './auth.js';
 
 export const onboardingRouter = Router();
 
-onboardingRouter.post('/youtube/lookup', requireAuth, async (req, res) => {
+export async function computePlanQuote(userId: string, planCode: string) {
+  const [plans, discountCfg, userRes] = await Promise.all([
+    getSubscriptionPlansConfig(),
+    getMultiAccountDiscountConfig(),
+    query<{ account_sequence: number; primary_account_id: string | null }>(
+      `SELECT account_sequence, primary_account_id FROM users WHERE id = $1`,
+      [userId]
+    ),
+  ]);
+
+  const normalizedCode = String(planCode || 'MONTHLY').toUpperCase();
+  const plan: SubscriptionPlanOption =
+    plans.find((p) => p.code === normalizedCode) || plans[0];
+
+  const seq = Number(userRes.rows[0]?.account_sequence || 1);
+  const isSecondary = Boolean(userRes.rows[0]?.primary_account_id) || seq > 1;
+
+  let discountPct = 0;
+  if (isSecondary && discountCfg.enabled) {
+    const exactTier = discountCfg.tiers.find((t) => t.accountNumber === seq);
+    const highestTier = [...discountCfg.tiers]
+      .filter((t) => t.accountNumber <= seq)
+      .sort((a, b) => b.accountNumber - a.accountNumber)[0];
+    discountPct = Number((exactTier || highestTier)?.discountPct || 0);
+  }
+
+  const baseAmountNgn = Number(plan.amountNgn);
+  const discountAmountNgn = Math.round((baseAmountNgn * discountPct) / 100);
+  const payableAmountNgn = Math.max(0, baseAmountNgn - discountAmountNgn);
+
+  return {
+    plan,
+    accountSequence: seq,
+    isSecondaryAccount: isSecondary,
+    baseAmountNgn,
+    regularMonthlyEquivalentNgn: plan.regularAmountNgn,
+    planSavingsNgn: plan.savingsNgn,
+    multiAccountDiscountPct: discountPct,
+    multiAccountDiscountNgn: discountAmountNgn,
+    payableAmountNgn,
+  };
+}
+
+// Optional Public YouTube Data API v3 Channel Lookup Helper
+onboardingRouter.post(['/youtube/lookup', '/onboarding/youtube/lookup'], requireAuth, async (req, res) => {
   const { channelInput } = req.body || {};
   if (!channelInput || typeof channelInput !== 'string') {
-    res.status(400).json({ error: 'Please paste your YouTube channel URL or @handle.' });
+    res.status(400).json({ error: 'Provide your YouTube channel URL, @handle, or Channel ID.' });
     return;
   }
-  const result = await lookupYouTubeChannel(channelInput);
-  res.json(result);
+  try {
+    const result = await lookupYouTubeChannel(channelInput);
+    res.json(result);
+  } catch (err: any) {
+    res.status(400).json({ error: err.message || 'YouTube lookup failed.' });
+  }
 });
 
-onboardingRouter.post('/youtube/oauth-url', requireAuth, async (req, res) => {
-  const stateToken = signOAuthState({
-    nonce: crypto.randomBytes(12).toString('hex'),
-    intent: 'verify_step3',
-    currentUserId: req.user!.id,
-  });
-  const proto = String(req.headers['x-forwarded-proto'] || req.protocol || 'http');
-  const host = String(req.headers['x-forwarded-host'] || req.headers.host || 'localhost:3000');
-  const origin = `${proto}://${host}`;
-  const url = buildGoogleOAuthUrl(stateToken, origin);
-
-  res.json({
-    configured: Boolean(url),
-    sandboxOAuthAvailable: !isGoogleOAuthConfigured(),
-    state: stateToken,
-    authUrl: url,
-  });
-});
-
-// Subscription Plans, Personalized Multi-Account Quotes, Initialization & Verification (Part 3 & Part 4.2)
+// Subscription Plans, Configurable Bank Account Details & User Payment Submissions (Part 2)
 onboardingRouter.get('/subscriptions/plans', requireAuth, async (req, res) => {
   const userId = req.user!.id;
-  const plans = await getSubscriptionPlansConfig();
-  const quotes = [];
-  for (const p of plans) {
-    quotes.push(await calculateSubscriptionQuote(userId, p.code));
-  }
-
-  const [cpRes, latestPayRes, discCfg] = await Promise.all([
+  const [plans, bankAccount, cpRes, submissionsRes] = await Promise.all([
+    getSubscriptionPlansConfig(),
+    getBankTransferConfig(),
     query<{
       membership_status: string;
       subscription_plan: string;
       subscription_expires_at: string | null;
     }>(
       `SELECT membership_status, subscription_plan, subscription_expires_at
-       FROM creator_profiles WHERE user_id = $1`,
+       FROM creator_profiles
+       WHERE user_id = $1`,
       [userId]
     ),
     query<any>(
-      `SELECT id, plan_code, duration_days, base_amount_ngn, savings_ngn, discount_pct,
-              discount_amount_ngn, amount_ngn, provider, reference,
-              billing_period_start, billing_period_end, status, verified_at, created_at
-       FROM subscription_payments
+      `SELECT
+         id,
+         plan_code,
+         plan_label,
+         duration_days,
+         base_amount_ngn,
+         savings_ngn,
+         discount_pct,
+         discount_amount_ngn,
+         amount_ngn,
+         currency,
+         bank_name_snapshot,
+         bank_account_name_snapshot,
+         bank_account_number_snapshot,
+         receipt_file_name,
+         receipt_mime_type,
+         receipt_size_bytes,
+         verification_status,
+         rejection_reason,
+         submitted_at,
+         reviewed_at
+       FROM payment_submissions
        WHERE user_id = $1
-       ORDER BY created_at DESC
-       LIMIT 10`,
+       ORDER BY submitted_at DESC
+       LIMIT 15`,
       [userId]
     ),
-    getMultiAccountDiscountConfig(),
   ]);
 
+  const quotes = await Promise.all(plans.map((p) => computePlanQuote(userId, p.code)));
   const cp = cpRes.rows[0];
-  const latest = latestPayRes.rows[0] || null;
-  let currentPaymentStatus: 'Pending' | 'Successful' | 'Failed' | 'Expired' = 'Pending';
-  if (cp?.membership_status === 'EXPIRED' || latest?.status === 'EXPIRED') {
-    currentPaymentStatus = 'Expired';
+  const submissions = submissionsRes.rows;
+  const latestSubmission = submissions[0] || null;
+
+  let currentPaymentStatus: 'Pending Verification' | 'Approved' | 'Rejected' | 'Not Submitted' =
+    'Not Submitted';
+
+  if (cp?.membership_status === 'ACTIVE' || cp?.membership_status === 'WAIVED') {
+    currentPaymentStatus = 'Approved';
+  } else if (latestSubmission?.verification_status === 'PENDING_VERIFICATION') {
+    currentPaymentStatus = 'Pending Verification';
   } else if (
-    cp?.membership_status === 'ACTIVE' ||
-    cp?.membership_status === 'WAIVED' ||
-    latest?.status === 'SUCCESSFUL' ||
-    latest?.status === 'PAID'
+    latestSubmission?.verification_status === 'REJECTED' ||
+    cp?.membership_status === 'REJECTED'
   ) {
-    currentPaymentStatus = 'Successful';
-  } else if (latest?.status === 'FAILED') {
-    currentPaymentStatus = 'Failed';
-  } else {
-    currentPaymentStatus = 'Pending';
+    currentPaymentStatus = 'Rejected';
+  } else if (latestSubmission?.verification_status === 'APPROVED') {
+    currentPaymentStatus = 'Approved';
   }
 
   res.json({
-    plans,
     quotes,
-    multiAccountDiscountConfig: discCfg,
-    currentMembershipStatus: cp?.membership_status || 'PENDING',
+    bankAccount,
+    bankTransferConfig: bankAccount,
+    membershipStatus: cp?.membership_status || 'PENDING_VERIFICATION',
+    currentPlanCode: cp?.subscription_plan || latestSubmission?.plan_code || 'MONTHLY',
+    subscriptionExpiresAt: cp?.subscription_expires_at || null,
     currentPaymentStatus,
-    currentPlanCode: cp?.subscription_plan || 'MONTHLY',
-    subscriptionExpiresAt: cp?.subscription_expires_at || latest?.billing_period_end || null,
-    payments: latestPayRes.rows,
+    latestSubmission,
+    submissions,
   });
 });
 
-// Initialize Payment Transaction (Creates PENDING record ONLY — NEVER activates subscription before verification!)
-onboardingRouter.post('/subscriptions/initialize', requireAuth, async (req, res) => {
+// Submit Manual Bank Transfer Screenshot Proof (NEVER auto-activates subscription — Part 2C & 2D)
+onboardingRouter.post('/payments/submit-receipt', requireAuth, async (req, res) => {
   const userId = req.user!.id;
-  const { planCode = 'MONTHLY' } = req.body || {};
+  const userEmail = req.user!.email;
+  const {
+    planCode = 'MONTHLY',
+    receiptDataUrl,
+    imageDataUrl,
+    receiptFileName,
+    fileName,
+  } = req.body || {};
 
-  const quote = await calculateSubscriptionQuote(userId, String(planCode));
-  const ref = `GENV-${quote.plan.code}-${Date.now()}-${userId.slice(0, 6)}`;
-  const paystackSecret = process.env.PAYSTACK_SECRET_KEY?.trim();
+  const effectiveDataUrl = receiptDataUrl || imageDataUrl;
+  const effectiveFileName = receiptFileName || fileName;
 
-  let authorizationUrl: string | null = null;
-  let providerName: 'PAYSTACK' | 'VERIFIED_GATEWAY' = paystackSecret ? 'PAYSTACK' : 'VERIFIED_GATEWAY';
-
-  if (paystackSecret && quote.payableAmountNgn > 0) {
-    try {
-      const initRes = await fetch('https://api.paystack.co/transaction/initialize', {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${paystackSecret}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          email: req.user!.email,
-          amount: quote.payableAmountNgn * 100,
-          currency: 'NGN',
-          reference: ref,
-          metadata: {
-            userId,
-            planCode: quote.plan.code,
-            durationDays: quote.plan.durationDays,
-          },
-        }),
-      });
-      if (initRes.ok) {
-        const payload: any = await initRes.json();
-        authorizationUrl = payload?.data?.authorization_url || null;
-      }
-    } catch {
-      providerName = 'VERIFIED_GATEWAY';
-    }
-  }
-
-  const ins = await query<{ id: string }>(
-    `INSERT INTO subscription_payments (
-       user_id, plan_code, duration_days, base_amount_ngn, savings_ngn,
-       discount_pct, discount_amount_ngn, amount_ngn, currency, provider,
-       reference, billing_period_start, billing_period_end, status
-     ) VALUES (
-       $1, $2, $3, $4, $5,
-       $6, $7, $8, 'NGN', $9,
-       $10, CURRENT_DATE, (CURRENT_DATE + ($3::int || ' days')::interval)::date, 'PENDING'
-     ) RETURNING id`,
-    [
-      userId,
-      quote.plan.code,
-      quote.plan.durationDays,
-      quote.baseAmountNgn,
-      quote.planSavingsNgn,
-      quote.multiAccountDiscountPct,
-      quote.multiAccountDiscountNgn,
-      quote.payableAmountNgn,
-      providerName,
-      ref,
-    ]
-  );
-
-  await logActivity(userId, 'SUBSCRIPTION_PAYMENT_INITIATED', {
-    paymentId: ins.rows[0].id,
-    reference: ref,
-    planCode: quote.plan.code,
-    amountNgn: quote.payableAmountNgn,
-    status: 'PENDING',
-  });
-
-  res.status(201).json({
-    paymentId: ins.rows[0].id,
-    reference: ref,
-    status: 'PENDING',
-    mode: authorizationUrl ? 'PAYSTACK_REDIRECT' : 'GATEWAY_VERIFICATION',
-    authorizationUrl,
-    quote,
-  });
-});
-
-// Verify Payment Transaction — Activates subscription ONLY upon confirmed payment verification!
-onboardingRouter.post('/subscriptions/verify', requireAuth, async (req, res) => {
-  const userId = req.user!.id;
-  const { reference, simulateStatus } = req.body || {};
-  if (!reference || typeof reference !== 'string') {
-    res.status(400).json({ error: 'Payment reference is required for verification.' });
+  let parsedReceipt;
+  try {
+    parsedReceipt = parseAndValidateReceiptDataUrl(effectiveDataUrl, effectiveFileName);
+  } catch (err: any) {
+    res.status(400).json({ error: err.message || 'Invalid payment receipt image.' });
     return;
   }
 
-  const payRes = await query<any>(
-    `SELECT * FROM subscription_payments WHERE reference = $1 AND user_id = $2`,
-    [reference.trim(), userId]
-  );
-  if (payRes.rows.length === 0) {
-    res.status(404).json({ error: 'Payment transaction record not found.' });
-    return;
-  }
-
-  const payRow = payRes.rows[0];
-  if (payRow.status === 'SUCCESSFUL' || payRow.status === 'PAID') {
-    const updatedUser = await buildSessionPayload(userId);
-    res.json({
-      status: 'SUCCESSFUL',
-      message: 'Subscription payment is already verified and active.',
-      user: updatedUser,
-    });
-    return;
-  }
-
-  // Allow explicit failed-transaction testing or live Paystack verification
-  if (simulateStatus === 'FAILED') {
-    await query(`UPDATE subscription_payments SET status = 'FAILED' WHERE id = $1`, [payRow.id]);
-    await logActivity(userId, 'SUBSCRIPTION_PAYMENT_FAILED', { reference: payRow.reference });
-    res.status(400).json({
-      status: 'FAILED',
-      error: 'Payment transaction failed verification. Subscription was not activated.',
-    });
-    return;
-  }
-
-  const paystackSecret = process.env.PAYSTACK_SECRET_KEY?.trim();
-  if (paystackSecret && payRow.provider === 'PAYSTACK') {
-    try {
-      const verResp = await fetch(
-        `https://api.paystack.co/transaction/verify/${encodeURIComponent(payRow.reference)}`,
-        {
-          headers: { Authorization: `Bearer ${paystackSecret}` },
-          signal: AbortSignal.timeout(10000),
-        }
-      );
-      const verJson: any = verResp.ok ? await verResp.json() : null;
-      if (verJson?.data?.status !== 'success') {
-        await query(`UPDATE subscription_payments SET status = 'FAILED' WHERE id = $1`, [payRow.id]);
-        res.status(400).json({
-          status: 'FAILED',
-          error: 'Payment gateway reported that this transaction has not been completed yet.',
-        });
-        return;
-      }
-    } catch {
-      res.status(400).json({
-        status: 'PENDING',
-        error: 'Could not reach payment gateway to verify transaction. Please retry.',
-      });
-      return;
-    }
-  }
-
-  const durationDays = Number(payRow.duration_days || 30);
-
-  const updPay = await query<{ billing_period_end: string }>(
-    `UPDATE subscription_payments
-     SET status = 'SUCCESSFUL',
-         verified_at = NOW(),
-         billing_period_start = CURRENT_DATE,
-         billing_period_end = (CURRENT_DATE + ($2::int || ' days')::interval)::date
-     WHERE id = $1
-     RETURNING billing_period_end::text`,
-    [payRow.id, durationDays]
-  );
-
-  await query(
-    `UPDATE creator_profiles
-     SET membership_status = 'ACTIVE',
-         subscription_plan = $2,
-         subscription_expires_at = NOW() + ($3::int || ' days')::interval,
-         membership_approved_at = COALESCE(membership_approved_at, NOW()),
-         updated_at = NOW()
-     WHERE user_id = $1`,
-    [userId, payRow.plan_code, durationDays]
-  );
-
-  // Advance onboarding_step from 2 -> 3 if currently at Step 2
-  await query(
-    `UPDATE profiles
-     SET onboarding_step = CASE WHEN onboarding_step = 2 THEN 3 ELSE onboarding_step END,
-         updated_at = NOW()
-     WHERE user_id = $1`,
+  // Check if user already has a PENDING_VERIFICATION submission
+  const existingPending = await query<{ id: string }>(
+    `SELECT id FROM payment_submissions
+     WHERE user_id = $1 AND verification_status = 'PENDING_VERIFICATION'
+     LIMIT 1`,
     [userId]
   );
-
-  await logActivity(userId, 'SUBSCRIPTION_PAYMENT_VERIFIED', {
-    reference: payRow.reference,
-    planCode: payRow.plan_code,
-    amountNgn: payRow.amount_ngn,
-    expiresAt: updPay.rows[0]?.billing_period_end,
-  });
-
-  const token = await issueFreshSessionToken(res, userId);
-  const updatedUser = await buildSessionPayload(userId);
-  res.json({
-    status: 'SUCCESSFUL',
-    expiresAt: updPay.rows[0]?.billing_period_end,
-    message: `${payRow.plan_code.replace('_', ' ')} subscription verified (₦${Number(payRow.amount_ngn).toLocaleString()}).`,
-    token,
-    user: updatedUser,
-  });
-});
-
-// Paystack Signed Webhook (HMAC-SHA512)
-onboardingRouter.post('/webhooks/paystack', async (req, res) => {
-  const secret = process.env.PAYSTACK_SECRET_KEY?.trim();
-  if (!secret) {
-    res.status(200).json({ ignored: true });
-    return;
-  }
-  const sig = String(req.headers['x-paystack-signature'] || '');
-  const computed = crypto
-    .createHmac('sha512', secret)
-    .update(JSON.stringify(req.body || {}))
-    .digest('hex');
-
-  if (sig !== computed) {
-    res.status(401).json({ error: 'Invalid webhook signature.' });
+  if (existingPending.rows.length > 0) {
+    res.status(409).json({
+      error:
+        'You already have a payment screenshot under verification. Please wait for the Founder team to review your submission.',
+    });
     return;
   }
 
-  const event = req.body?.event;
-  const ref = req.body?.data?.reference;
-  if (event === 'charge.success' && ref) {
-    const payRes = await query<any>(
-      `SELECT * FROM subscription_payments WHERE reference = $1`,
-      [String(ref)]
-    );
-    if (payRes.rows[0] && payRes.rows[0].status === 'PENDING') {
-      const p = payRes.rows[0];
-      await query(
-        `UPDATE subscription_payments SET status = 'SUCCESSFUL', verified_at = NOW() WHERE id = $1`,
-        [p.id]
+  const [quote, bankAccount, prevRejectedRes, curCpRes] = await Promise.all([
+    computePlanQuote(userId, String(planCode)),
+    getBankTransferConfig(),
+    query<{ id: string }>(
+      `SELECT id FROM payment_submissions
+       WHERE user_id = $1 AND verification_status = 'REJECTED'
+       ORDER BY submitted_at DESC LIMIT 1`,
+      [userId]
+    ),
+    query<{ membership_status: string; onboarding_step: number }>(
+      `SELECT cp.membership_status, p.onboarding_step
+       FROM creator_profiles cp
+       JOIN profiles p ON p.user_id = cp.user_id
+       WHERE cp.user_id = $1`,
+      [userId]
+    ),
+  ]);
+
+  const submissionId = crypto.randomUUID();
+  const isResubmission = prevRejectedRes.rows.length > 0;
+  const curMembership = curCpRes.rows[0]?.membership_status || 'PENDING_VERIFICATION';
+  const isCurrentlyActive = curMembership === 'ACTIVE' || curMembership === 'WAIVED';
+
+  try {
+    // Upload private receipt image first (Supabase Storage private bucket or encrypted fallback)
+    // Wait: if encrypted_pg fallback is used, payment_receipt_blobs references payment_submissions(id),
+    // so we insert payment_submissions first inside a transaction and then store the receipt!
+    const storedSubmission = await withTransaction(async (txQuery) => {
+      const placeholderPath = `${userId}/${submissionId}.${parsedReceipt.extension}`;
+      const ins = await txQuery<any>(
+        `INSERT INTO payment_submissions (
+           id, user_id, user_email, plan_code, plan_label, duration_days,
+           base_amount_ngn, savings_ngn, discount_pct, discount_amount_ngn,
+           amount_ngn, currency,
+           bank_name_snapshot, bank_account_name_snapshot, bank_account_number_snapshot,
+           receipt_storage_bucket, receipt_storage_path,
+           receipt_file_name, receipt_mime_type, receipt_size_bytes,
+           verification_status
+         ) VALUES (
+           $1, $2, $3, $4, $5, $6,
+           $7, $8, $9, $10,
+           $11, 'NGN',
+           $12, $13, $14,
+           'payment-receipts', $15,
+           $16, $17, $18,
+           'PENDING_VERIFICATION'
+         )
+         RETURNING *`,
+        [
+          submissionId,
+          userId,
+          userEmail,
+          quote.plan.code,
+          quote.plan.label,
+          quote.plan.durationDays,
+          quote.baseAmountNgn,
+          quote.planSavingsNgn,
+          quote.multiAccountDiscountPct,
+          quote.multiAccountDiscountNgn,
+          quote.payableAmountNgn,
+          bankAccount.bankName,
+          bankAccount.accountName,
+          bankAccount.accountNumber,
+          placeholderPath,
+          parsedReceipt.safeFileName,
+          parsedReceipt.mimeType,
+          parsedReceipt.sizeBytes,
+        ]
       );
-      await query(
-        `UPDATE creator_profiles
-         SET membership_status = 'ACTIVE',
-             subscription_plan = $2,
-             subscription_expires_at = NOW() + ($3::int || ' days')::interval,
+
+      await txQuery(
+        `INSERT INTO payment_verification_history (
+           payment_submission_id, user_id, actor_user_id, action, previous_status, new_status, note
+         ) VALUES ($1, $2, $2, $3, $4, 'PENDING_VERIFICATION', $5)`,
+        [
+          submissionId,
+          userId,
+          isResubmission ? 'RESUBMITTED' : 'SUBMITTED',
+          isResubmission ? 'REJECTED' : null,
+          `${quote.plan.label} (₦${quote.payableAmountNgn.toLocaleString()}) bank transfer receipt uploaded.`,
+        ]
+      );
+
+      // Keep membership restricted as PENDING_VERIFICATION until a Founder approves (unless already active and renewing early)
+      if (!isCurrentlyActive) {
+        await txQuery(
+          `UPDATE creator_profiles
+           SET membership_status = 'PENDING_VERIFICATION',
+               subscription_plan = $2,
+               updated_at = NOW()
+           WHERE user_id = $1`,
+          [userId, quote.plan.code]
+        );
+      }
+
+      // Allow user to advance past Step 1 (Payment) to complete remaining onboarding while Pending Verification
+      await txQuery(
+        `UPDATE profiles
+         SET onboarding_step = GREATEST(onboarding_step, 2),
              updated_at = NOW()
          WHERE user_id = $1`,
-        [p.user_id, p.plan_code, Number(p.duration_days || 30)]
+        [userId]
       );
-    }
+
+      return ins.rows[0];
+    });
+
+    const storageResult = await storePrivatePaymentReceipt({
+      submissionId,
+      userId,
+      parsed: parsedReceipt,
+    });
+
+    await query(
+      `UPDATE payment_submissions
+       SET receipt_storage_bucket = $2, receipt_storage_path = $3
+       WHERE id = $1`,
+      [submissionId, storageResult.bucket, storageResult.storagePath]
+    );
+
+    await logActivity(userId, isResubmission ? 'PAYMENT_RECEIPT_RESUBMITTED' : 'PAYMENT_RECEIPT_SUBMITTED', {
+      submissionId,
+      planCode: quote.plan.code,
+      amountNgn: quote.payableAmountNgn,
+      storageBackend: storageResult.backend,
+    });
+
+    const token = await issueFreshSessionToken(res, userId);
+    const updatedUser = await buildSessionPayload(userId);
+
+    res.status(201).json({
+      token,
+      user: updatedUser,
+      submission: {
+        ...storedSubmission,
+        receipt_storage_bucket: storageResult.bucket,
+        receipt_storage_path: storageResult.storagePath,
+      },
+      message:
+        'Your payment receipt has been submitted and is Pending Verification by the Founder team.',
+    });
+  } catch (err: any) {
+    await query(`DELETE FROM payment_submissions WHERE id = $1`, [submissionId]).catch(() => {});
+    res.status(500).json({
+      error: err.message || 'Could not upload your payment receipt. Please try again.',
+    });
   }
-  res.status(200).json({ received: true });
+});
+
+// Member Private Receipt Access — Strictly Owner Only (Never Public, Never Accessible to Other Members or Admins!)
+onboardingRouter.get('/payments/:submissionId/receipt', requireAuth, async (req, res) => {
+  const userId = req.user!.id;
+  const { submissionId } = req.params;
+
+  const subRes = await query<{
+    id: string;
+    user_id: string;
+    receipt_storage_bucket: string;
+    receipt_storage_path: string;
+    receipt_mime_type: string;
+  }>(
+    `SELECT id, user_id, receipt_storage_bucket, receipt_storage_path, receipt_mime_type
+     FROM payment_submissions
+     WHERE id = $1`,
+    [submissionId]
+  );
+
+  if (subRes.rows.length === 0) {
+    res.status(404).json({ error: 'Payment receipt not found.' });
+    return;
+  }
+
+  const row = subRes.rows[0];
+  if (row.user_id !== userId) {
+    res.status(403).json({ error: 'You are only permitted to view your own payment receipts.' });
+    return;
+  }
+
+  try {
+    const file = await readPrivatePaymentReceipt({
+      submissionId: row.id,
+      bucket: row.receipt_storage_bucket,
+      storagePath: row.receipt_storage_path,
+      mimeType: row.receipt_mime_type,
+    });
+    res.setHeader('Content-Type', file.mimeType);
+    res.setHeader('Cache-Control', 'private, no-store, max-age=0');
+    res.send(file.buffer);
+  } catch (err: any) {
+    res.status(404).json({ error: err.message || 'Could not load payment receipt.' });
+  }
 });
 
 /**
- * Sequential 5-Step Onboarding Wizard (Part 2):
- *   Step 1: Creator Profile, Channel Details & Content Niches (1..5 niches strictly enforced; NO Collab/Mentor/Track)
- *   Step 2: Subscription Plan & Verified Payment (MUST precede Step 3!)
- *   Step 3: Channel Verification via Google OAuth ONLY (blocks Step 4 until Google OAuth succeeds!)
- *   Step 4: Starting Baseline — ONLY Current Subscribers & Published Video Count (NO Growth Goal Motivation!)
- *   Step 5: Growth Goal & System Pod Allocation (<= 20/Pod, auto-assigns Pod & qualifies pending referral!)
+ * Production 4-Stage Onboarding Flow (Part 1, Part 2 & Part 4):
+ *   Step 1: Select Subscription Plan -> View Bank Transfer Details -> Upload Screenshot Proof (Pending Verification)
+ *   Step 2: Google Identity & YouTube Data API v3 Channel Verification (Mandatory server-confirmed gate!)
+ *   Step 3: Creator Profile, Encrypted WhatsApp Phone, Content Niches (1..5), NDPA & Community Rules
+ *   Step 4: Starting Baseline & 360-Day Growth Goal -> Completes account setup (restricted until Founder payment approval!)
  */
 onboardingRouter.post('/onboarding/step', requireAuth, async (req, res) => {
   const userId = req.user!.id;
   const { step, data } = req.body || {};
+  const stepPayload = data && typeof data === 'object' ? data : req.body || {};
   const stepNum = Number(step);
 
-  const stateRes = await query<{
-    onboarding_step: number;
-    onboarding_completed: boolean;
-    google_id: string | null;
-    membership_status: string;
-    google_oauth_verified: boolean;
-  }>(
-    `SELECT
-       p.onboarding_step,
-       p.onboarding_completed,
-       u.google_id,
-       COALESCE(cp.membership_status, 'PENDING') AS membership_status,
-       COALESCE(yc.google_oauth_verified, FALSE) AS google_oauth_verified
-     FROM profiles p
-     JOIN users u ON u.id = p.user_id
-     LEFT JOIN creator_profiles cp ON cp.user_id = p.user_id
-     LEFT JOIN youtube_channels yc ON yc.user_id = p.user_id
-     WHERE p.user_id = $1`,
-    [userId]
-  );
-
-  const cur = stateRes.rows[0];
-  if (!cur) {
-    res.status(404).json({ error: 'Profile not found.' });
+  if (![1, 2, 3, 4].includes(stepNum)) {
+    res.status(400).json({ error: 'Invalid onboarding step.' });
     return;
   }
 
-  // Enforce sequential completion: user cannot jump ahead of their unlocked onboarding_step
-  if (stepNum > Number(cur.onboarding_step || 1)) {
-    res.status(403).json({
-      error: `Please complete Step ${cur.onboarding_step} before proceeding to Step ${stepNum}.`,
-    });
+  const curRes = await query<{
+    google_id: string | null;
+    onboarding_step: number;
+    onboarding_completed: boolean;
+    membership_status: string;
+    google_oauth_verified: boolean;
+    channel_id: string | null;
+    channel_url: string | null;
+    channel_name: string | null;
+    channel_handle: string | null;
+  }>(
+    `SELECT
+       u.google_id,
+       p.onboarding_step,
+       p.onboarding_completed,
+       cp.membership_status,
+       COALESCE(yc.google_oauth_verified, FALSE) AS google_oauth_verified,
+       yc.channel_id,
+       yc.channel_url,
+       yc.channel_name,
+       yc.channel_handle
+     FROM users u
+     JOIN profiles p ON p.user_id = u.id
+     JOIN creator_profiles cp ON cp.user_id = u.id
+     LEFT JOIN youtube_channels yc ON yc.user_id = u.id
+     WHERE u.id = $1`,
+    [userId]
+  );
+
+  const cur = curRes.rows[0];
+  if (!cur) {
+    res.status(404).json({ error: 'Account record not found.' });
     return;
   }
 
   if (stepNum === 1) {
+    // Step 1: Must have uploaded a payment receipt (Pending Verification or Approved) or hold WAIVED status
+    const subCountRes = await query<{ cnt: number }>(
+      `SELECT COUNT(*)::int AS cnt
+       FROM payment_submissions
+       WHERE user_id = $1
+         AND verification_status IN ('PENDING_VERIFICATION', 'APPROVED')`,
+      [userId]
+    );
+
+    const hasReceipt = (subCountRes.rows[0]?.cnt ?? 0) > 0;
+    const isApprovedOrWaived = ['ACTIVE', 'WAIVED'].includes(cur.membership_status);
+
+    if (!hasReceipt && !isApprovedOrWaived) {
+      res.status(400).json({
+        error:
+          'Please complete your bank transfer and upload a screenshot of your payment receipt before continuing to Step 2.',
+      });
+      return;
+    }
+
+    await query(
+      `UPDATE profiles SET onboarding_step = GREATEST(onboarding_step, 2), updated_at = NOW() WHERE user_id = $1`,
+      [userId]
+    );
+  } else if (stepNum === 2) {
+    // Step 2: Mandatory Google Authentication & YouTube Data API v3 Channel Verification!
+    if (!cur.google_id) {
+      res.status(403).json({
+        error: 'Google OAuth 2.0 authentication is required before proceeding.',
+      });
+      return;
+    }
+    if (!cur.google_oauth_verified || !cur.channel_id) {
+      res.status(403).json({
+        error:
+          'YouTube channel verification is incomplete. Click "Authorize & Verify YouTube Channel with Google" so GEN V can confirm your YouTube Channel ID before proceeding.',
+      });
+      return;
+    }
+
+    await query(
+      `UPDATE profiles SET onboarding_step = GREATEST(onboarding_step, 3), updated_at = NOW() WHERE user_id = $1`,
+      [userId]
+    );
+  } else if (stepNum === 3) {
+    // Enforce that user cannot bypass Step 2 Google/YouTube verification!
+    if (!cur.google_id || !cur.google_oauth_verified || !cur.channel_id) {
+      res.status(403).json({
+        error: 'Complete Google & YouTube channel verification (Step 2) before Step 3.',
+      });
+      return;
+    }
+
     const {
       fullName,
       displayName,
@@ -426,14 +514,10 @@ onboardingRouter.post('/onboarding/step', requireAuth, async (req, res) => {
       phone,
       altPhone,
       referrerPhone,
-      channelUrl,
-      channelName,
-      channelHandle,
       selectedNicheIds,
-      adultConfirmed,
       ndpaConsent,
       termsAccepted,
-    } = data || {};
+    } = stepPayload;
 
     const cleanFullName = typeof fullName === 'string' ? fullName.trim() : '';
     const cleanDisplayName = typeof displayName === 'string' ? displayName.trim() : '';
@@ -441,8 +525,6 @@ onboardingRouter.post('/onboarding/step', requireAuth, async (req, res) => {
     const cleanCity = typeof city === 'string' ? city.trim() : '';
     const cleanTimezone = typeof timezone === 'string' ? timezone.trim() : '';
     const cleanBio = typeof bio === 'string' ? bio.trim() : '';
-    const cleanChannelUrl = typeof channelUrl === 'string' ? channelUrl.trim() : '';
-    const cleanChannelName = typeof channelName === 'string' ? channelName.trim() : '';
 
     if (!cleanFullName || cleanFullName.length < 2) {
       res.status(400).json({ error: 'Full name is required.' });
@@ -484,22 +566,13 @@ onboardingRouter.post('/onboarding/step', requireAuth, async (req, res) => {
       return;
     }
 
-    if (!cleanChannelUrl) {
-      res.status(400).json({ error: 'YouTube Channel URL or @Handle is required.' });
-      return;
-    }
-    if (!cleanChannelName || cleanChannelName.length < 2) {
-      res.status(400).json({ error: 'YouTube Channel Name is required.' });
-      return;
-    }
     if (!cleanBio || cleanBio.length < 10) {
       res.status(400).json({
-        error: 'Please tell us about your channel (at least 10 characters).',
+        error: 'Please describe your YouTube channel (at least 10 characters).',
       });
       return;
     }
 
-    // Strictly enforce 1 to 5 niches in backend (Part 2.4)
     const rawNiches = Array.isArray(selectedNicheIds)
       ? Array.from(new Set(selectedNicheIds.map((x: any) => Number(x)).filter((x) => x > 0)))
       : [];
@@ -516,12 +589,11 @@ onboardingRouter.post('/onboarding/step', requireAuth, async (req, res) => {
 
     if (!ndpaConsent || !termsAccepted) {
       res.status(400).json({
-        error: 'NDPA consent and community rule confirmations are required.',
+        error: 'NDPA data consent and GEN V Community Rules confirmations are required.',
       });
       return;
     }
 
-    // Validate optional Referrer's Phone Number (blocks self-referral & unregistered numbers!)
     let validRefUserId: string | undefined;
     let validRefPhone: string | null = null;
     if (referrerPhone !== undefined && String(referrerPhone).trim() !== '') {
@@ -553,12 +625,11 @@ onboardingRouter.post('/onboarding/step', requireAuth, async (req, res) => {
            phone_hash = $9,
            alt_phone_encrypted = $10,
            referred_by_phone = COALESCE($11, referred_by_phone),
-           adult_confirmed = TRUE,
            ndpa_consent = TRUE,
            ndpa_consent_at = COALESCE(ndpa_consent_at, NOW()),
            terms_accepted = TRUE,
            terms_accepted_at = COALESCE(terms_accepted_at, NOW()),
-           onboarding_step = GREATEST(onboarding_step, 2),
+           onboarding_step = GREATEST(onboarding_step, 4),
            updated_at = NOW()
        WHERE user_id = $1`,
       [
@@ -579,46 +650,26 @@ onboardingRouter.post('/onboarding/step', requireAuth, async (req, res) => {
     await query(
       `INSERT INTO rule_acceptances (user_id, rule_version, accepted_username)
        VALUES ($1, 'v1.0', $2)
-       ON CONFLICT (user_id, rule_version) DO UPDATE SET accepted_username = EXCLUDED.accepted_username`,
+       ON CONFLICT (user_id, rule_version) DO UPDATE SET
+         accepted_username = EXCLUDED.accepted_username,
+         accepted_at = NOW()`,
       [userId, cleanDisplayName]
     );
 
-    await query(`DELETE FROM creator_niches WHERE user_id = $1`, [userId]);
-    for (let idx = 0; idx < rawNiches.length; idx++) {
-      await query(
-        `INSERT INTO creator_niches (user_id, niche_id, is_primary) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING`,
-        [userId, rawNiches[idx], idx === 0]
-      );
-    }
-
     await query(
-      `UPDATE creator_profiles
-       SET primary_niche_id = $2, updated_at = NOW()
-       WHERE user_id = $1`,
+      `UPDATE creator_profiles SET primary_niche_id = $2, updated_at = NOW() WHERE user_id = $1`,
       [userId, rawNiches[0]]
     );
 
-    const formattedUrl = cleanChannelUrl.startsWith('http')
-      ? cleanChannelUrl
-      : `https://www.youtube.com/${cleanChannelUrl.startsWith('@') ? cleanChannelUrl : `@${cleanChannelUrl}`}`;
-    const handle =
-      typeof channelHandle === 'string' && channelHandle.trim()
-        ? channelHandle.trim()
-        : cleanChannelUrl.startsWith('@')
-          ? cleanChannelUrl
-          : `@${cleanChannelName.replace(/\s+/g, '')}`;
-
-    await query(
-      `INSERT INTO youtube_channels (
-         user_id, channel_url, channel_name, channel_handle, description, verification_mode, verification_status
-       ) VALUES ($1, $2, $3, $4, $5, 'OAUTH_API', 'VERIFIED')
-       ON CONFLICT (user_id) DO UPDATE SET
-         channel_url = EXCLUDED.channel_url,
-         channel_name = EXCLUDED.channel_name,
-         channel_handle = EXCLUDED.channel_handle,
-         description = EXCLUDED.description`,
-      [userId, formattedUrl, cleanChannelName, handle, cleanBio]
-    );
+    await query(`DELETE FROM creator_niches WHERE user_id = $1`, [userId]);
+    for (let i = 0; i < rawNiches.length; i++) {
+      await query(
+        `INSERT INTO creator_niches (user_id, niche_id, is_primary)
+         VALUES ($1, $2, $3)
+         ON CONFLICT DO NOTHING`,
+        [userId, rawNiches[i], i === 0]
+      );
+    }
 
     if (validRefUserId && validRefUserId !== userId && validRefPhone) {
       await query(
@@ -628,142 +679,65 @@ onboardingRouter.post('/onboarding/step', requireAuth, async (req, res) => {
         [validRefUserId, userId, validRefPhone]
       );
     }
-  } else if (stepNum === 2) {
-    // Step 2: Subscription Plan & Verified Payment MUST be active before Step 3!
-    const paidCheck = await query<{ cnt: number }>(
-      `SELECT COUNT(*)::int AS cnt
-       FROM subscription_payments
-       WHERE user_id = $1
-         AND status IN ('SUCCESSFUL', 'PAID')
-         AND billing_period_end >= CURRENT_DATE`,
-      [userId]
-    );
-
-    if ((paidCheck.rows[0]?.cnt ?? 0) === 0 && cur.membership_status !== 'WAIVED') {
-      res.status(400).json({
-        error:
-          'Subscription payment has not been verified yet. Select a plan and complete payment verification before proceeding to Step 3.',
-      });
-      return;
-    }
-
-    await query(
-      `UPDATE profiles SET onboarding_step = GREATEST(onboarding_step, 3), updated_at = NOW() WHERE user_id = $1`,
-      [userId]
-    );
-  } else if (stepNum === 3) {
-    // Step 3: Exclusively Google OAuth Channel Verification! Block Step 4 until Google OAuth completes!
-    if (!['ACTIVE', 'WAIVED'].includes(cur.membership_status)) {
-      res.status(403).json({
-        error: 'Verified subscription payment (Step 2) is required before Step 3 verification.',
-      });
-      return;
-    }
-
-    if (!cur.google_id || !cur.google_oauth_verified) {
-      res.status(403).json({
-        error:
-          'Google OAuth channel verification is required. Click "Verify Channel with Google OAuth" to complete Step 3 before proceeding to Step 4.',
-      });
-      return;
-    }
-
-    await query(
-      `UPDATE profiles SET onboarding_step = GREATEST(onboarding_step, 4), updated_at = NOW() WHERE user_id = $1`,
-      [userId]
-    );
   } else if (stepNum === 4) {
-    // Step 4: Starting Baseline — ONLY Current Subscribers & Published Video Count!
-    if (!cur.google_id || !cur.google_oauth_verified) {
+    // Step 4: Final Stage — Baseline & 360-Day Growth Goal
+    // Mandatory restriction: Cannot complete onboarding without verified Google + YouTube channel AND submitted payment proof!
+    if (!cur.google_id || !cur.google_oauth_verified || !cur.channel_id) {
       res.status(403).json({
-        error: 'Step 3 Google OAuth verification must be completed before entering Starting Baseline.',
+        error:
+          'Google OAuth & YouTube channel verification must be completed before finishing account setup.',
       });
       return;
     }
 
-    const { baselineSubscribers, baselineVideosCount } = data || {};
-    if (
-      baselineSubscribers === undefined ||
-      baselineSubscribers === '' ||
-      baselineVideosCount === undefined ||
-      baselineVideosCount === ''
-    ) {
-      res.status(400).json({
-        error: 'Both Current Subscribers and Published Video Count are required.',
-      });
-      return;
-    }
-
-    const subs = Number(baselineSubscribers);
-    const vids = Number(baselineVideosCount);
-
-    if (!Number.isFinite(subs) || subs < 0 || !Number.isFinite(vids) || vids < 0) {
-      res.status(400).json({
-        error: 'Current Subscribers and Published Video Count must be valid non-negative numbers.',
-      });
-      return;
-    }
-
-    const cleanSubs = Math.floor(subs);
-    const cleanVids = Math.floor(vids);
-
-    await query(
-      `UPDATE youtube_channels
-       SET subscribers_count = $2, videos_count = $3, last_synced_at = NOW()
-       WHERE user_id = $1`,
-      [userId, cleanSubs, cleanVids]
-    );
-
-    await query(
-      `INSERT INTO creator_goals (
-         user_id, baseline_subscribers, target_subscribers, baseline_videos_count, target_date
-       ) VALUES ($1, $2, $3, $4, CURRENT_DATE + INTERVAL '360 days')
-       ON CONFLICT (user_id) DO UPDATE SET
-         baseline_subscribers = EXCLUDED.baseline_subscribers,
-         target_subscribers = EXCLUDED.target_subscribers,
-         baseline_videos_count = EXCLUDED.baseline_videos_count`,
-      [userId, cleanSubs, Math.max(1000, cleanSubs + 1000), cleanVids]
-    );
-
-    await query(
-      `UPDATE analytics
-       SET current_subscribers = $2, videos_published_total = $3, updated_at = NOW()
-       WHERE user_id = $1`,
-      [userId, cleanSubs, cleanVids]
-    );
-
-    await query(
-      `INSERT INTO analytics_snapshots (user_id, snapshot_date, subscribers, videos_count, daily_actions_completed)
-       VALUES ($1, CURRENT_DATE, $2, $3, 0)
-       ON CONFLICT (user_id, snapshot_date) DO UPDATE SET
-         subscribers = EXCLUDED.subscribers,
-         videos_count = EXCLUDED.videos_count`,
-      [userId, cleanSubs, cleanVids]
-    );
-
-    await syncCreatorVideoCount(userId);
-    await syncMilestonesAndRank(userId, cleanSubs);
-
-    await query(
-      `UPDATE profiles SET onboarding_step = GREATEST(onboarding_step, 5), updated_at = NOW() WHERE user_id = $1`,
+    const subCountRes = await query<{ cnt: number }>(
+      `SELECT COUNT(*)::int AS cnt
+       FROM payment_submissions
+       WHERE user_id = $1
+         AND verification_status IN ('PENDING_VERIFICATION', 'APPROVED')`,
       [userId]
     );
-  } else if (stepNum === 5) {
-    // Step 5: Growth Goal & Automatic System Pod Allocation (40 members/Pod across 30 Pods)
-    if (!['ACTIVE', 'WAIVED'].includes(cur.membership_status) || !cur.google_oauth_verified) {
+    const hasValidPaymentRecord =
+      (subCountRes.rows[0]?.cnt ?? 0) > 0 ||
+      ['ACTIVE', 'WAIVED'].includes(cur.membership_status);
+
+    if (!hasValidPaymentRecord) {
       res.status(403).json({
-        error: 'Verified subscription payment and Google OAuth channel verification are required to complete onboarding.',
+        error: 'A submitted payment receipt is required before completing account setup.',
       });
       return;
     }
 
-    const { postingFrequencyMonthly = 4, targetSubscribers = 1000 } = data || {};
-    const freq = Number(postingFrequencyMonthly);
-    if (!Number.isFinite(freq) || freq < 4) {
+    const {
+      baselineSubscribers = 0,
+      baselineVideosCount = 0,
+      postingFrequencyMonthly = 4,
+      targetSubscribers = 1000,
+    } = stepPayload;
+
+    const cleanSubs = Math.max(0, Math.floor(Number(baselineSubscribers) || 0));
+    const cleanVids = Math.max(0, Math.floor(Number(baselineVideosCount) || 0));
+    const freq = Math.floor(Number(postingFrequencyMonthly) || 4);
+    if (freq < 4) {
       res.status(400).json({ error: 'Minimum upload commitment is 4 videos per month.' });
       return;
     }
     const cleanTargetSubs = Math.max(100, Math.floor(Number(targetSubscribers) || 1000));
+
+    await query(
+      `INSERT INTO creator_goals (
+         user_id, baseline_subscribers, target_subscribers,
+         baseline_videos_count, monthly_upload_goal, target_date, updated_at
+       )
+       VALUES ($1, $2, $3, $4, $5, CURRENT_DATE + INTERVAL '360 days', NOW())
+       ON CONFLICT (user_id) DO UPDATE SET
+         baseline_subscribers = EXCLUDED.baseline_subscribers,
+         target_subscribers = EXCLUDED.target_subscribers,
+         baseline_videos_count = EXCLUDED.baseline_videos_count,
+         monthly_upload_goal = EXCLUDED.monthly_upload_goal,
+         updated_at = NOW()`,
+      [userId, cleanSubs, cleanTargetSubs, cleanVids, freq]
+    );
 
     await query(
       `UPDATE creator_profiles
@@ -771,108 +745,88 @@ onboardingRouter.post('/onboarding/step', requireAuth, async (req, res) => {
            target_completion_date = CURRENT_DATE + INTERVAL '360 days',
            updated_at = NOW()
        WHERE user_id = $1`,
-      [userId, Math.floor(freq)]
+      [userId, freq]
     );
 
     await query(
-      `UPDATE creator_goals
-       SET target_subscribers = $2, monthly_upload_goal = $3, updated_at = NOW()
+      `UPDATE profiles
+       SET onboarding_step = 4,
+           onboarding_completed = TRUE,
+           updated_at = NOW()
        WHERE user_id = $1`,
-      [userId, cleanTargetSubs, Math.floor(freq)]
-    );
-
-    await query(
-      `UPDATE profiles SET onboarding_step = 5, onboarding_completed = TRUE, updated_at = NOW() WHERE user_id = $1`,
       [userId]
     );
 
-    const assignedPodId = await assignCreatorToOptimalPod(userId);
-    const assignmentsGenerated = await generateDailyAssignmentsForMember(userId);
-    await ensureWeeklyVideoReviewsForMember(userId);
-    await finalizeReferralIfEligible(userId);
-    await recalculateLeaderboards();
-
-    await logActivity(userId, 'ONBOARDING_COMPLETED', {
-      podId: assignedPodId,
-      assignmentsGenerated,
-    });
-  } else {
-    res.status(400).json({ error: 'Invalid onboarding step.' });
-    return;
+    // Activate Pod & Daily Assignments ONLY if payment has ALREADY been approved by a Founder!
+    // Otherwise account stays restricted in PENDING_VERIFICATION until Founder approval!
+    if (['ACTIVE', 'WAIVED'].includes(cur.membership_status)) {
+      const assignedPodId = await assignCreatorToOptimalPod(userId);
+      const assignmentsGenerated = await generateDailyAssignmentsForMember(userId);
+      await ensureWeeklyVideoReviewsForMember(userId);
+      await finalizeReferralIfEligible(userId);
+      await recalculateLeaderboards();
+      await logActivity(userId, 'ONBOARDING_COMPLETED_ACTIVE', {
+        assignedPodId,
+        assignmentsGenerated,
+      });
+    } else {
+      await logActivity(userId, 'ONBOARDING_COMPLETED_PENDING_PAYMENT_VERIFICATION', {
+        membershipStatus: cur.membership_status,
+      });
+    }
   }
 
-  const token = await issueFreshSessionToken(res, userId);
+  const freshToken = await issueFreshSessionToken(res, userId);
   const updatedUser = await buildSessionPayload(userId);
-  res.json({ token, user: updatedUser });
+  res.json({
+    stepCompleted: stepNum,
+    token: freshToken,
+    user: updatedUser,
+  });
 });
 
-// Profile & Account Settings update (Removed Open to Collab, Available to Mentor & Growth Goal Motivation)
+// Profile Settings Update
 onboardingRouter.put('/profile', requireAuth, async (req, res) => {
   const userId = req.user!.id;
   const {
     displayName,
-    city,
     country,
+    city,
     timezone,
     bio,
     whatsappPhone,
     phone,
     altPhone,
     postingFrequencyMonthly,
-    selectedNicheIds,
   } = req.body || {};
 
-  if (postingFrequencyMonthly !== undefined && Number(postingFrequencyMonthly) < 4) {
-    res.status(400).json({ error: 'Monthly upload goal must be at least 4 videos.' });
+  if (!displayName || String(displayName).trim().length < 2) {
+    res.status(400).json({ error: 'Display name must be at least 2 characters.' });
+    return;
+  }
+  if (timezone && !isValidTimezone(String(timezone))) {
+    res.status(400).json({ error: 'Invalid timezone selected.' });
     return;
   }
 
-  if (timezone !== undefined && !isValidTimezone(timezone)) {
-    res.status(400).json({ error: 'Please select a valid timezone.' });
-    return;
-  }
-
-  if (Array.isArray(selectedNicheIds)) {
-    const cleanNiches = Array.from(
-      new Set(selectedNicheIds.map((x: any) => Number(x)).filter((x) => x > 0))
-    );
-    if (cleanNiches.length === 0 || cleanNiches.length > 5) {
-      res.status(400).json({ error: 'Select between 1 and 5 content niches.' });
-      return;
-    }
-    await query(`DELETE FROM creator_niches WHERE user_id = $1`, [userId]);
-    for (let i = 0; i < cleanNiches.length; i++) {
-      await query(
-        `INSERT INTO creator_niches (user_id, niche_id, is_primary) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING`,
-        [userId, cleanNiches[i], i === 0]
-      );
-    }
-    await query(`UPDATE creator_profiles SET primary_niche_id = $2 WHERE user_id = $1`, [
-      userId,
-      cleanNiches[0],
-    ]);
-  }
-
-  const primaryPhoneInput = whatsappPhone !== undefined ? whatsappPhone : phone;
-  let encryptedPrimaryPhone: string | null = null;
-  let primaryPhoneHash: string | null = null;
-  if (primaryPhoneInput !== undefined && String(primaryPhoneInput).trim() !== '') {
-    const pCheck = validatePhoneNumber(primaryPhoneInput, {
+  const primaryRaw = whatsappPhone !== undefined ? whatsappPhone : phone;
+  let encryptedWp: string | null | undefined = undefined;
+  let wpHash: string | null | undefined = undefined;
+  if (primaryRaw !== undefined) {
+    const wpCheck = validatePhoneNumber(primaryRaw, {
       required: true,
       fieldLabel: 'WhatsApp Phone Number',
     });
-    if (!pCheck.valid) {
-      res.status(400).json({ error: pCheck.error });
+    if (!wpCheck.valid) {
+      res.status(400).json({ error: wpCheck.error });
       return;
     }
-    encryptedPrimaryPhone = encryptAtRest(pCheck.formatted);
-    primaryPhoneHash = hashPhoneForLookup(pCheck.formatted);
+    encryptedWp = encryptAtRest(wpCheck.formatted);
+    wpHash = hashPhoneForLookup(wpCheck.formatted);
   }
 
-  let updateAltPhone = false;
-  let encryptedAltPhone: string | null = null;
+  let encryptedAlt: string | null | undefined = undefined;
   if (altPhone !== undefined) {
-    updateAltPhone = true;
     const altCheck = validatePhoneNumber(altPhone, {
       required: false,
       fieldLabel: 'Alternative Phone Number',
@@ -881,141 +835,102 @@ onboardingRouter.put('/profile', requireAuth, async (req, res) => {
       res.status(400).json({ error: altCheck.error });
       return;
     }
-    encryptedAltPhone = altCheck.formatted ? encryptAtRest(altCheck.formatted) : null;
+    encryptedAlt = altCheck.formatted ? encryptAtRest(altCheck.formatted) : null;
   }
 
   await query(
     `UPDATE profiles
-     SET display_name = COALESCE($2, display_name),
-         city = COALESCE($3, city),
-         country = COALESCE($4, country),
+     SET display_name = $2,
+         country = COALESCE($3, country),
+         city = COALESCE($4, city),
          timezone = COALESCE($5, timezone),
          bio = COALESCE($6, bio),
          phone_encrypted = COALESCE($7, phone_encrypted),
          phone_hash = COALESCE($8, phone_hash),
-         alt_phone_encrypted = CASE WHEN $9 THEN $10 ELSE alt_phone_encrypted END,
+         alt_phone_encrypted = CASE WHEN $9::boolean THEN $10 ELSE alt_phone_encrypted END,
          updated_at = NOW()
      WHERE user_id = $1`,
     [
       userId,
-      displayName ? String(displayName).trim() : null,
-      city ? String(city).trim() : null,
+      String(displayName).trim(),
       country ? String(country).trim() : null,
+      city ? String(city).trim() : null,
       timezone ? String(timezone).trim() : null,
       bio !== undefined ? String(bio).trim() : null,
-      encryptedPrimaryPhone,
-      primaryPhoneHash,
-      updateAltPhone,
-      encryptedAltPhone,
+      encryptedWp ?? null,
+      wpHash ?? null,
+      altPhone !== undefined,
+      encryptedAlt ?? null,
     ]
   );
 
   if (postingFrequencyMonthly !== undefined) {
+    const freq = Math.max(4, Math.floor(Number(postingFrequencyMonthly) || 4));
     await query(
       `UPDATE creator_profiles SET posting_frequency_monthly = $2, updated_at = NOW() WHERE user_id = $1`,
-      [userId, Number(postingFrequencyMonthly)]
+      [userId, freq]
     );
   }
 
-  await logActivity(userId, 'PROFILE_UPDATED', {});
-  const token = await issueFreshSessionToken(res, userId);
+  const freshToken = await issueFreshSessionToken(res, userId);
   const updatedUser = await buildSessionPayload(userId);
-  res.json({ message: 'Account settings updated.', token, user: updatedUser });
+  res.json({
+    token: freshToken,
+    user: updatedUser,
+    message: 'Profile settings saved.',
+  });
 });
 
-// Get own decrypted phone numbers + subscription billing history for Account Settings
 onboardingRouter.get('/profile/account-details', requireAuth, async (req, res) => {
   const userId = req.user!.id;
-  const cfg = await getSystemConfig();
-  const [profRes, paymentsRes, leavesRes, appealsRes, plans] = await Promise.all([
-    query<{ phone_encrypted: string | null; alt_phone_encrypted: string | null }>(
-      `SELECT phone_encrypted, alt_phone_encrypted FROM profiles WHERE user_id = $1`,
-      [userId]
-    ),
-    query<any>(
-      `SELECT id, plan_code, duration_days, base_amount_ngn, savings_ngn, discount_pct,
-              discount_amount_ngn, amount_ngn, currency, provider, reference,
-              billing_period_start, billing_period_end, status, verified_at, created_at
-       FROM subscription_payments WHERE user_id = $1 ORDER BY created_at DESC LIMIT 12`,
-      [userId]
-    ),
-    query<any>(
-      `SELECT id, reason_category, reason_detail, days_requested, start_date, end_date, status, created_at
-       FROM leave_requests WHERE user_id = $1 ORDER BY created_at DESC`,
-      [userId]
-    ),
-    query<any>(
-      `SELECT id, status_at_appeal, appeal_reason, status, decision_note, created_at, decided_at
-       FROM appeals WHERE user_id = $1 ORDER BY created_at DESC`,
-      [userId]
-    ),
-    getSubscriptionPlansConfig(),
-  ]);
-
-  const whatsappPhone = decryptAtRest(profRes.rows[0]?.phone_encrypted) || '';
-  const altPhone = decryptAtRest(profRes.rows[0]?.alt_phone_encrypted) || '';
-
+  const pRes = await query<{
+    phone_encrypted: string | null;
+    alt_phone_encrypted: string | null;
+    referred_by_phone: string | null;
+    ndpa_consent: boolean;
+    ndpa_consent_at: string | null;
+  }>(
+    `SELECT phone_encrypted, alt_phone_encrypted, referred_by_phone, ndpa_consent, ndpa_consent_at
+     FROM profiles
+     WHERE user_id = $1`,
+    [userId]
+  );
+  const row = pRes.rows[0];
   res.json({
-    monthlyFeeNgn: cfg.monthlyFeeNgn || 1000,
-    subscriptionPlans: plans,
-    phone: whatsappPhone,
-    whatsappPhone,
-    altPhone,
-    payments: paymentsRes.rows,
-    leaveRequests: leavesRes.rows,
-    appeals: appealsRes.rows,
+    whatsappPhone: decryptAtRest(row?.phone_encrypted) || '',
+    altPhone: decryptAtRest(row?.alt_phone_encrypted) || '',
+    referredByPhone: row?.referred_by_phone || '',
+    ndpaConsent: Boolean(row?.ndpa_consent),
+    ndpaConsentAt: row?.ndpa_consent_at || null,
   });
 });
 
-// NDPA Data Protection Export
 onboardingRouter.get('/profile/privacy-export', requireAuth, async (req, res) => {
   const userId = req.user!.id;
-  const [profile, creatorProfile, channel, videoLogs, assignments, rules] = await Promise.all([
+  const [profile, payments, videos, referrals] = await Promise.all([
+    buildSessionPayload(userId),
     query(
-      `SELECT full_name, display_name, country, city, timezone, bio, ndpa_consent_at, terms_accepted_at FROM profiles WHERE user_id = $1`,
+      `SELECT id, plan_code, plan_label, amount_ngn, currency, verification_status, rejection_reason, submitted_at, reviewed_at
+       FROM payment_submissions WHERE user_id = $1 ORDER BY submitted_at DESC`,
       [userId]
     ),
-    query(`SELECT * FROM creator_profiles WHERE user_id = $1`, [userId]),
-    query(
-      `SELECT channel_url, channel_name, channel_handle, subscribers_count, videos_count FROM youtube_channels WHERE user_id = $1`,
-      [userId]
-    ),
-    query(
-      `SELECT video_title, video_url, published_at, notes, created_at FROM video_logs WHERE user_id = $1 ORDER BY published_at DESC`,
-      [userId]
-    ),
-    query(
-      `SELECT cycle_date, match_reason, status, completed_at FROM assignments WHERE subscriber_user_id = $1 ORDER BY cycle_date DESC`,
-      [userId]
-    ),
-    query(`SELECT rule_version, accepted_username, accepted_at FROM rule_acceptances WHERE user_id = $1`, [
-      userId,
-    ]),
+    query(`SELECT * FROM video_logs WHERE user_id = $1 ORDER BY published_at DESC`, [userId]),
+    query(`SELECT * FROM referrals WHERE referrer_user_id = $1`, [userId]),
   ]);
 
-  await logActivity(userId, 'PRIVACY_EXPORT', { framework: 'NDPA' });
   res.json({
     exportedAt: new Date().toISOString(),
-    complianceFramework: 'Nigeria Data Protection Act (NDPA)',
-    accountEmail: req.user!.email,
-    profile: profile.rows[0],
-    creatorProfile: creatorProfile.rows[0],
-    youtubeChannel: channel.rows[0],
-    videoLogs: videoLogs.rows,
-    ruleAcceptances: rules.rows,
-    dailyCheckIns: assignments.rows,
+    compliance: 'Nigeria Data Protection Act (NDPA)',
+    profile,
+    paymentSubmissions: payments.rows,
+    videoLogs: videos.rows,
+    referrals: referrals.rows,
   });
 });
 
-// NDPA Account Deletion
 onboardingRouter.delete('/profile/account', requireAuth, async (req, res) => {
-  if (req.user!.isDemo) {
-    res.status(400).json({
-      error: 'Shared system accounts are protected from deletion. Create a personal account to test account deletion.',
-    });
-    return;
-  }
-  await query(`DELETE FROM users WHERE id = $1`, [req.user!.id]);
+  const userId = req.user!.id;
+  await query(`DELETE FROM users WHERE id = $1`, [userId]);
   res.clearCookie('genv_session', { path: '/' });
-  res.json({ message: 'Your account and personal data have been permanently deleted.' });
+  res.json({ message: 'Your GEN V account and personal data have been permanently deleted.' });
 });

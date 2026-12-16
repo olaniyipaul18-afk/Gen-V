@@ -2,9 +2,12 @@ import React, { useEffect, useState } from 'react';
 import {
   Activity,
   ArrowLeft,
+  Building2,
   CheckCircle2,
   CreditCard,
   Crown,
+  Eye,
+  KeyRound,
   Layers,
   Lock,
   LogOut,
@@ -17,7 +20,9 @@ import {
   Search,
   ShieldAlert,
   ShieldCheck,
+  UserPlus,
   Users,
+  X,
   XCircle,
 } from 'lucide-react';
 import { BrandLogo, RankBadge, StatusBadge } from '../components/BrandLogo';
@@ -37,20 +42,56 @@ export function FoundersPortalView({ onExitPortal }: FoundersPortalProps) {
   const [founder, setFounder] = useState<any | null>(null);
   const [checkingAuth, setCheckingAuth] = useState(true);
 
-  // Isolated Login state (Show/Hide Password toggle via PasswordInput; NO credentials exposed!)
+  // Isolated Login & Secure Two-Founder Initial Setup state (Zero hardcoded credentials!)
+  const [authTab, setAuthTab] = useState<'login' | 'setup'>('login');
+  const [setupStatus, setSetupStatus] = useState<{
+    configuredFoundersCount: number;
+    maxFounders: number;
+    setupAvailable: boolean;
+    setupKeyEnvConfigured: boolean;
+  } | null>(null);
+  const [setupKey, setSetupKey] = useState('');
+  const [setupFullName, setSetupFullName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [authBusy, setAuthBusy] = useState(false);
   const [authErr, setAuthErr] = useState<string | null>(null);
 
-  // Executive tabs
+  // Executive tabs (includes dedicated Payment Verification Dashboard!)
   const [tab, setTab] = useState<
-    'overview' | 'broadcasts' | 'users' | 'admins_pods' | 'pricing' | 'logs'
-  >('overview');
+    'payments' | 'overview' | 'broadcasts' | 'users' | 'admins_pods' | 'pricing' | 'logs'
+  >('payments');
   const [data, setData] = useState<any>(null);
   const [loadingData, setLoadingData] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  // Payment Verification Dashboard state
+  const [paymentStatusFilter, setPaymentStatusFilter] = useState<
+    'ALL' | 'PENDING_VERIFICATION' | 'APPROVED' | 'REJECTED'
+  >('ALL');
+  const [paymentSearch, setPaymentSearch] = useState('');
+  const [rejectionReasons, setRejectionReasons] = useState<Record<string, string>>({});
+  const [decidingPaymentId, setDecidingPaymentId] = useState<string | null>(null);
+  const [receiptModal, setReceiptModal] = useState<{
+    open: boolean;
+    loading: boolean;
+    blobUrl: string;
+    submission: any | null;
+    error: string;
+  }>({ open: false, loading: false, blobUrl: '', submission: null, error: '' });
+
+  // Bank Transfer Account Config state
+  const [bankAccountName, setBankAccountName] = useState('GEN V TECHNOLOGIES');
+  const [bankName, setBankName] = useState('Example Bank');
+  const [bankAccountNumber, setBankAccountNumber] = useState('0123456789');
+  const [bankInstructions, setBankInstructions] = useState(
+    'Make payment to the bank account displayed above. After completing your transfer, upload a screenshot of your successful payment for verification.'
+  );
+
+  // Create / Appoint New Admin state
+  const [newAdminName, setNewAdminName] = useState('');
+  const [newAdminEmail, setNewAdminEmail] = useState('');
 
   // User search & Founder-exclusive Subscriber Override / Pod Move
   const [userSearch, setUserSearch] = useState('');
@@ -112,6 +153,16 @@ export function FoundersPortalView({ onExitPortal }: FoundersPortalProps) {
 
       setAutoRotationEnabled(res.podRotation?.config?.autoRotationEnabled !== false);
       setRotationIntervalDays(Number(res.podRotation?.config?.intervalDays ?? 90));
+
+      if (res.bankTransferConfig) {
+        setBankAccountName(res.bankTransferConfig.accountName || 'GEN V TECHNOLOGIES');
+        setBankName(res.bankTransferConfig.bankName || 'Example Bank');
+        setBankAccountNumber(res.bankTransferConfig.accountNumber || '0123456789');
+        setBankInstructions(
+          res.bankTransferConfig.instructions ||
+            'Make payment to the bank account displayed above. After completing your transfer, upload a screenshot of your successful payment for verification.'
+        );
+      }
     } catch (e: any) {
       setErrorMsg(e.message);
     } finally {
@@ -119,7 +170,20 @@ export function FoundersPortalView({ onExitPortal }: FoundersPortalProps) {
     }
   }
 
+  async function refreshSetupStatus() {
+    try {
+      const st = await foundersApiFetch('/founders/auth/setup-status');
+      setSetupStatus(st);
+      if (st?.configuredFoundersCount === 0 && st?.setupAvailable) {
+        setAuthTab('setup');
+      }
+    } catch {
+      // ignore
+    }
+  }
+
   useEffect(() => {
+    refreshSetupStatus();
     const existing = getStoredFoundersToken();
     if (!existing) {
       setCheckingAuth(false);
@@ -136,6 +200,34 @@ export function FoundersPortalView({ onExitPortal }: FoundersPortalProps) {
       })
       .finally(() => setCheckingAuth(false));
   }, []);
+
+  async function handleFounderInitialSetup(e: React.FormEvent) {
+    e.preventDefault();
+    setAuthBusy(true);
+    setAuthErr(null);
+    try {
+      const res = await foundersApiFetch('/founders/auth/setup', {
+        method: 'POST',
+        body: JSON.stringify({
+          setupKey: setupKey.trim(),
+          fullName: setupFullName.trim(),
+          email: email.trim(),
+          password,
+        }),
+      });
+      setStoredFoundersToken(res.token);
+      setFounder(res.founder);
+      setSetupKey('');
+      setPassword('');
+      await refreshSetupStatus();
+      await loadOverview();
+      setFeedback(res.message);
+    } catch (err: any) {
+      setAuthErr(err.message);
+    } finally {
+      setAuthBusy(false);
+    }
+  }
 
   async function handleFounderLogin(e: React.FormEvent) {
     e.preventDefault();
@@ -417,6 +509,153 @@ export function FoundersPortalView({ onExitPortal }: FoundersPortalProps) {
     }
   }
 
+  async function handleOpenReceiptImage(sub: any) {
+    if (receiptModal.blobUrl) {
+      URL.revokeObjectURL(receiptModal.blobUrl);
+    }
+    setReceiptModal({
+      open: true,
+      loading: true,
+      blobUrl: '',
+      submission: sub,
+      error: '',
+    });
+    try {
+      const token = getStoredFoundersToken();
+      const resp = await fetch(`/api/founders/payments/${sub.id}/receipt`, {
+        method: 'GET',
+        credentials: 'include',
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+      });
+      if (!resp.ok) {
+        const errBody = await resp.json().catch(() => ({}));
+        throw new Error(errBody.error || `Failed to load receipt (${resp.status})`);
+      }
+      const blob = await resp.blob();
+      const url = URL.createObjectURL(blob);
+      setReceiptModal({
+        open: true,
+        loading: false,
+        blobUrl: url,
+        submission: sub,
+        error: '',
+      });
+    } catch (err: any) {
+      setReceiptModal({
+        open: true,
+        loading: false,
+        blobUrl: '',
+        submission: sub,
+        error: err.message || 'Could not load receipt image.',
+      });
+    }
+  }
+
+  function handleCloseReceiptModal() {
+    if (receiptModal.blobUrl) {
+      URL.revokeObjectURL(receiptModal.blobUrl);
+    }
+    setReceiptModal({
+      open: false,
+      loading: false,
+      blobUrl: '',
+      submission: null,
+      error: '',
+    });
+  }
+
+  async function handleApprovePayment(submissionId: string) {
+    setFeedback(null);
+    setErrorMsg(null);
+    setDecidingPaymentId(submissionId);
+    try {
+      const res = await foundersApiFetch(`/founders/payments/${submissionId}/approve`, {
+        method: 'POST',
+        body: JSON.stringify({}),
+      });
+      setFeedback(res.message);
+      if (receiptModal.submission?.id === submissionId) {
+        handleCloseReceiptModal();
+      }
+      await loadOverview();
+    } catch (e: any) {
+      setErrorMsg(e.message);
+      await loadOverview();
+    } finally {
+      setDecidingPaymentId(null);
+    }
+  }
+
+  async function handleRejectPayment(submissionId: string) {
+    const reason = (rejectionReasons[submissionId] || '').trim();
+    if (!reason) {
+      setErrorMsg('Enter a rejection reason before rejecting a payment receipt.');
+      return;
+    }
+    setFeedback(null);
+    setErrorMsg(null);
+    setDecidingPaymentId(submissionId);
+    try {
+      const res = await foundersApiFetch(`/founders/payments/${submissionId}/reject`, {
+        method: 'POST',
+        body: JSON.stringify({ rejectionReason: reason }),
+      });
+      setFeedback(res.message);
+      setRejectionReasons((prev) => ({ ...prev, [submissionId]: '' }));
+      if (receiptModal.submission?.id === submissionId) {
+        handleCloseReceiptModal();
+      }
+      await loadOverview();
+    } catch (e: any) {
+      setErrorMsg(e.message);
+      await loadOverview();
+    } finally {
+      setDecidingPaymentId(null);
+    }
+  }
+
+  async function handleSaveBankConfig(e: React.FormEvent) {
+    e.preventDefault();
+    setFeedback(null);
+    setErrorMsg(null);
+    try {
+      const res = await foundersApiFetch('/founders/config/bank-account', {
+        method: 'PUT',
+        body: JSON.stringify({
+          accountName: bankAccountName.trim(),
+          bankName: bankName.trim(),
+          accountNumber: bankAccountNumber.trim(),
+          instructions: bankInstructions.trim(),
+        }),
+      });
+      setFeedback(res.message);
+      await loadOverview();
+    } catch (e: any) {
+      setErrorMsg(e.message);
+    }
+  }
+
+  async function handleCreateAdminAccount(e: React.FormEvent) {
+    e.preventDefault();
+    setFeedback(null);
+    setErrorMsg(null);
+    try {
+      const res = await foundersApiFetch('/founders/admins/create', {
+        method: 'POST',
+        body: JSON.stringify({
+          fullName: newAdminName.trim(),
+          email: newAdminEmail.trim(),
+        }),
+      });
+      setFeedback(res.message);
+      setNewAdminName('');
+      setNewAdminEmail('');
+      await loadOverview();
+    } catch (e: any) {
+      setErrorMsg(e.message);
+    }
+  }
+
   if (checkingAuth) {
     return (
       <div className="min-h-screen bg-[#090A0F] text-slate-100 flex items-center justify-center text-xs text-slate-400">
@@ -425,8 +664,11 @@ export function FoundersPortalView({ onExitPortal }: FoundersPortalProps) {
     );
   }
 
-  // Isolated Founders Portal Sign-In (NO credentials exposed!)
+  // Isolated Founders Portal Sign-In & Two-Founder Initial Setup (NO hardcoded credentials!)
   if (!founder) {
+    const canSetup = Boolean(setupStatus?.setupAvailable);
+    const configuredCount = Number(setupStatus?.configuredFoundersCount ?? 0);
+
     return (
       <div className="min-h-screen studio-bg bg-[#090A0F] text-slate-100 flex flex-col items-center justify-center p-4">
         <div className="w-full max-w-md rounded-2xl border border-amber-500/35 bg-[#11131C] p-6 sm:p-8 shadow-2xl space-y-5 studio-surface">
@@ -447,58 +689,168 @@ export function FoundersPortalView({ onExitPortal }: FoundersPortalProps) {
             </div>
             <h1 className="text-xl font-bold">Founders Control Portal</h1>
             <p className="text-xs text-slate-400 mt-1">
-              Restricted exclusively to the 2 authorized GEN V Founders.
+              Restricted exclusively to the 2 authorized GEN V Founders ({configuredCount} of 2 configured).
             </p>
           </div>
 
+          {canSetup && (
+            <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-slate-950 border border-slate-800 text-xs font-bold">
+              <button
+                type="button"
+                onClick={() => {
+                  setAuthTab('login');
+                  setAuthErr(null);
+                }}
+                className={`py-2 rounded-lg transition ${
+                  authTab === 'login'
+                    ? 'bg-amber-500 text-slate-950 font-bold'
+                    : 'text-slate-400'
+                }`}
+              >
+                Founder Sign In
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setAuthTab('setup');
+                  setAuthErr(null);
+                }}
+                className={`py-2 rounded-lg transition ${
+                  authTab === 'setup'
+                    ? 'bg-amber-500 text-slate-950 font-bold'
+                    : 'text-slate-400'
+                }`}
+              >
+                Initial Setup ({configuredCount}/2)
+              </button>
+            </div>
+          )}
+
           {authErr && (
-            <div className="p-3 rounded-xl bg-rose-500/15 border border-rose-500/40 text-xs text-rose-300">
+            <div className="p-3 rounded-xl bg-rose-500/15 border border-rose-500/40 text-xs text-rose-300 leading-relaxed">
               {authErr}
             </div>
           )}
 
-          <form onSubmit={handleFounderLogin} className="space-y-4">
-            <div>
-              <label className="block text-xs font-semibold text-slate-300 mb-1">
-                Founder Email *
-              </label>
-              <div className="relative">
-                <Mail className="w-4 h-4 text-slate-500 absolute left-3 top-2.5" />
+          {authTab === 'setup' && canSetup ? (
+            <form onSubmit={handleFounderInitialSetup} className="space-y-3.5">
+              <div className="p-3 rounded-xl bg-slate-950/80 border border-slate-800 text-xs text-slate-300 leading-relaxed">
+                Configure independent Founder account #{configuredCount + 1} of 2 using your server&apos;s{' '}
+                <code className="text-amber-300">FOUNDER_SETUP_KEY</code>.
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-300 mb-1">
+                  Founder Setup Key *
+                </label>
+                <div className="relative">
+                  <KeyRound className="w-4 h-4 text-slate-500 absolute left-3 top-2.5 z-10 pointer-events-none" />
+                  <PasswordInput
+                    required
+                    value={setupKey}
+                    onChange={(e) => setSetupKey(e.target.value)}
+                    placeholder="Enter FOUNDER_SETUP_KEY"
+                    className="w-full pl-9 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-sm focus:outline-none focus:border-amber-500"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-300 mb-1">
+                  Founder Full Name *
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={setupFullName}
+                  onChange={(e) => setSetupFullName(e.target.value)}
+                  placeholder="Founder Full Name"
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-sm focus:outline-none focus:border-amber-500"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-300 mb-1">
+                  Founder Email *
+                </label>
                 <input
                   type="email"
                   required
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
-                  placeholder="Enter authorized Founder email"
-                  className="w-full pl-9 pr-3 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-sm focus:outline-none focus:border-amber-500"
+                  placeholder="founder@yourdomain.com"
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-sm focus:outline-none focus:border-amber-500"
                 />
               </div>
-            </div>
 
-            <div>
-              <label className="block text-xs font-semibold text-slate-300 mb-1">
-                Founder Password *
-              </label>
-              <div className="relative">
-                <Lock className="w-4 h-4 text-slate-500 absolute left-3 top-2.5 z-10 pointer-events-none" />
+              <div>
+                <label className="block text-xs font-semibold text-slate-300 mb-1">
+                  Founder Password (min 10 characters) *
+                </label>
                 <PasswordInput
                   required
+                  minLength={10}
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
-                  placeholder="••••••••"
-                  className="w-full pl-9 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-sm focus:outline-none focus:border-amber-500"
+                  placeholder="Minimum 10 characters"
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-sm focus:outline-none focus:border-amber-500"
                 />
               </div>
-            </div>
 
-            <button
-              type="submit"
-              disabled={authBusy}
-              className="w-full py-3 rounded-xl bg-gradient-to-r from-amber-500 to-rose-600 text-white keep-white font-bold text-sm shadow-lg transition"
-            >
-              {authBusy ? 'Authenticating…' : 'Sign In as Founder'}
-            </button>
-          </form>
+              <button
+                type="submit"
+                disabled={authBusy}
+                className="w-full py-3 rounded-xl bg-gradient-to-r from-amber-500 to-rose-600 text-white keep-white font-bold text-sm shadow-lg transition"
+              >
+                {authBusy
+                  ? 'Configuring Founder Account…'
+                  : `Create Founder Account #${configuredCount + 1}`}
+              </button>
+            </form>
+          ) : (
+            <form onSubmit={handleFounderLogin} className="space-y-4">
+              <div>
+                <label className="block text-xs font-semibold text-slate-300 mb-1">
+                  Founder Email *
+                </label>
+                <div className="relative">
+                  <Mail className="w-4 h-4 text-slate-500 absolute left-3 top-2.5" />
+                  <input
+                    type="email"
+                    required
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    placeholder="Enter authorized Founder email"
+                    className="w-full pl-9 pr-3 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-sm focus:outline-none focus:border-amber-500"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-300 mb-1">
+                  Founder Password *
+                </label>
+                <div className="relative">
+                  <Lock className="w-4 h-4 text-slate-500 absolute left-3 top-2.5 z-10 pointer-events-none" />
+                  <PasswordInput
+                    required
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    placeholder="••••••••"
+                    className="w-full pl-9 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-sm focus:outline-none focus:border-amber-500"
+                  />
+                </div>
+              </div>
+
+              <button
+                type="submit"
+                disabled={authBusy}
+                className="w-full py-3 rounded-xl bg-gradient-to-r from-amber-500 to-rose-600 text-white keep-white font-bold text-sm shadow-lg transition"
+              >
+                {authBusy ? 'Authenticating…' : 'Sign In as Founder'}
+              </button>
+            </form>
+          )}
         </div>
       </div>
     );
@@ -538,6 +890,26 @@ export function FoundersPortalView({ onExitPortal }: FoundersPortalProps) {
   });
 
   const pendingBroadcastCount = Number(metrics.pending_broadcasts || 0);
+  const paymentSubmissions: any[] = data?.paymentSubmissions || [];
+  const paymentVerificationHistory: any[] = data?.paymentVerificationHistory || [];
+  const pendingPaymentsCount = paymentSubmissions.filter(
+    (p) => p.verification_status === 'PENDING_VERIFICATION'
+  ).length;
+
+  const filteredPayments = paymentSubmissions.filter((sub) => {
+    if (paymentStatusFilter !== 'ALL' && sub.verification_status !== paymentStatusFilter) {
+      return false;
+    }
+    if (paymentSearch.trim()) {
+      const q = paymentSearch.trim().toLowerCase();
+      return (
+        String(sub.user_full_name || sub.full_name || '').toLowerCase().includes(q) ||
+        String(sub.user_email || '').toLowerCase().includes(q) ||
+        String(sub.plan_label || '').toLowerCase().includes(q)
+      );
+    }
+    return true;
+  });
 
   return (
     <div className="min-h-screen studio-bg bg-[#090A0F] text-slate-100">
@@ -582,6 +954,13 @@ export function FoundersPortalView({ onExitPortal }: FoundersPortalProps) {
       <div className="max-w-7xl mx-auto p-4 sm:p-6 lg:p-8 space-y-6">
         <div className="flex flex-wrap gap-2">
           {[
+            {
+              id: 'payments',
+              label: `Payment Verification${
+                pendingPaymentsCount > 0 ? ` (${pendingPaymentsCount})` : ''
+              }`,
+              icon: CreditCard,
+            },
             { id: 'overview', label: 'Executive Overview', icon: Activity },
             {
               id: 'broadcasts',
@@ -589,8 +968,8 @@ export function FoundersPortalView({ onExitPortal }: FoundersPortalProps) {
               icon: Megaphone,
             },
             { id: 'users', label: 'Users & Subscriber Overrides', icon: Users },
-            { id: 'admins_pods', label: '5 Admins & 90-Day Pods', icon: Layers },
-            { id: 'pricing', label: 'Plans, Discounts & Referrals', icon: CreditCard },
+            { id: 'admins_pods', label: 'Admins & 90-Day Pods', icon: Layers },
+            { id: 'pricing', label: 'Bank Account, Plans & Referrals', icon: Building2 },
             { id: 'logs', label: 'Founder-Only Escalation & Admin Logs', icon: ShieldAlert },
           ].map((t) => (
             <button
@@ -615,6 +994,261 @@ export function FoundersPortalView({ onExitPortal }: FoundersPortalProps) {
         {errorMsg && (
           <div className="p-3.5 rounded-xl bg-rose-500/12 border border-rose-500/30 text-xs text-rose-300">
             {errorMsg}
+          </div>
+        )}
+
+        {/* TAB 0: FOUNDER PAYMENT VERIFICATION DASHBOARD (SHARED BY BOTH FOUNDERS) */}
+        {tab === 'payments' && (
+          <div className="space-y-6">
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+              <div className="p-4 rounded-xl border border-amber-500/35 bg-[#11131C] studio-surface">
+                <div className="text-xs text-slate-400">Pending Verification</div>
+                <div className="text-2xl font-bold text-amber-400 mt-1">
+                  {pendingPaymentsCount}
+                </div>
+                <div className="text-[11px] text-slate-500 mt-0.5">Awaiting Founder review</div>
+              </div>
+              <div className="p-4 rounded-xl border border-slate-800 bg-[#11131C] studio-surface">
+                <div className="text-xs text-slate-400">Approved Subscriptions</div>
+                <div className="text-2xl font-bold text-emerald-400 mt-1">
+                  {metrics.paid_subscriptions_count || 0}
+                </div>
+                <div className="text-[11px] text-slate-500 mt-0.5">Active verified receipts</div>
+              </div>
+              <div className="p-4 rounded-xl border border-slate-800 bg-[#11131C] studio-surface">
+                <div className="text-xs text-slate-400">Rejected Receipts</div>
+                <div className="text-2xl font-bold text-rose-400 mt-1">
+                  {metrics.rejected_payments_count || 0}
+                </div>
+                <div className="text-[11px] text-slate-500 mt-0.5">Awaiting user resubmission</div>
+              </div>
+              <div className="p-4 rounded-xl border border-slate-800 bg-[#11131C] studio-surface">
+                <div className="text-xs text-slate-400">Verified Transfer Revenue</div>
+                <div className="text-2xl font-bold text-cyan-400 mt-1">
+                  ₦{Number(metrics.total_revenue_ngn || 0).toLocaleString()}
+                </div>
+                <div className="text-[11px] text-slate-500 mt-0.5">Approved bank transfers</div>
+              </div>
+            </div>
+
+            <div className="p-5 rounded-2xl border border-slate-800 bg-[#11131C] space-y-4 studio-surface">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div>
+                  <h2 className="text-base font-semibold">
+                    Payment Verification Queue (Visible to Both Founders)
+                  </h2>
+                  <p className="text-xs text-slate-400 mt-0.5">
+                    Inspect uploaded bank transfer screenshots, verify amount &amp; plan, and approve or reject with database conflict protection.
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="relative">
+                    <Search className="w-3.5 h-3.5 text-slate-500 absolute left-3 top-2.5" />
+                    <input
+                      type="text"
+                      value={paymentSearch}
+                      onChange={(e) => setPaymentSearch(e.target.value)}
+                      placeholder="Search name or email…"
+                      className="pl-8 pr-3 py-1.5 rounded-xl bg-slate-950 border border-slate-800 text-xs"
+                    />
+                  </div>
+                  <select
+                    value={paymentStatusFilter}
+                    onChange={(e) => setPaymentStatusFilter(e.target.value as any)}
+                    className="px-3 py-1.5 rounded-xl bg-slate-950 border border-slate-800 text-xs"
+                  >
+                    <option value="ALL">All Statuses ({paymentSubmissions.length})</option>
+                    <option value="PENDING_VERIFICATION">
+                      Pending Verification ({pendingPaymentsCount})
+                    </option>
+                    <option value="APPROVED">Approved</option>
+                    <option value="REJECTED">Rejected</option>
+                  </select>
+                </div>
+              </div>
+
+              {filteredPayments.length === 0 ? (
+                <div className="py-10 text-center text-xs text-slate-500">
+                  No payment receipt submissions match your filter.
+                </div>
+              ) : (
+                <div className="space-y-3.5">
+                  {filteredPayments.map((sub: any) => {
+                    const isPending = sub.verification_status === 'PENDING_VERIFICATION';
+                    const isApproved = sub.verification_status === 'APPROVED';
+                    const busy = decidingPaymentId === sub.id;
+
+                    return (
+                      <div
+                        key={sub.id}
+                        className={`p-4 rounded-2xl border space-y-3 text-xs ${
+                          isPending
+                            ? 'border-amber-500/40 bg-amber-500/5'
+                            : isApproved
+                            ? 'border-emerald-500/25 bg-slate-950/70'
+                            : 'border-rose-500/25 bg-slate-950/70'
+                        }`}
+                      >
+                        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+                          <div className="space-y-1">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="text-sm font-bold text-white">
+                                {sub.user_full_name || sub.full_name || sub.display_name || 'Member'}
+                              </span>
+                              <span className="text-slate-400">({sub.user_email})</span>
+                              <span
+                                className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${
+                                  isPending
+                                    ? 'bg-amber-500/15 text-amber-300 border-amber-500/30'
+                                    : isApproved
+                                    ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+                                    : 'bg-rose-500/15 text-rose-300 border-rose-500/30'
+                                }`}
+                              >
+                                {isPending
+                                  ? 'Pending Verification'
+                                  : isApproved
+                                  ? 'Approved'
+                                  : 'Rejected'}
+                              </span>
+                            </div>
+
+                            <div className="text-slate-300 flex flex-wrap items-center gap-x-4 gap-y-1">
+                              <span>
+                                Plan: <strong className="text-white">{sub.plan_label}</strong> ({sub.duration_days} days)
+                              </span>
+                              <span>
+                                Amount:{' '}
+                                <strong className="text-emerald-400">
+                                  ₦{Number(sub.amount_ngn || 0).toLocaleString()}
+                                </strong>
+                              </span>
+                              <span>
+                                Uploaded:{' '}
+                                <span className="text-slate-400">
+                                  {new Date(sub.submitted_at).toLocaleString()}
+                                </span>
+                              </span>
+                            </div>
+
+                            {!isPending && (
+                              <div className="text-[11px] text-slate-400">
+                                Reviewed by{' '}
+                                <strong className="text-slate-200">
+                                  {sub.reviewed_by_founder_name || sub.reviewed_by_founder_email || 'Founder'}
+                                </strong>{' '}
+                                {sub.reviewed_at ? `on ${new Date(sub.reviewed_at).toLocaleString()}` : ''}
+                                {sub.rejection_reason ? (
+                                  <span className="text-rose-300">
+                                    {' '}
+                                    · Rejection Reason: &ldquo;{sub.rejection_reason}&rdquo;
+                                  </span>
+                                ) : null}
+                              </div>
+                            )}
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => handleOpenReceiptImage(sub)}
+                              className="px-3.5 py-2 rounded-xl border border-slate-700 hover:border-amber-400 text-white font-semibold inline-flex items-center gap-1.5 transition"
+                            >
+                              <Eye className="w-3.5 h-3.5 text-amber-400" />
+                              <span>Inspect Screenshot</span>
+                            </button>
+
+                            {isPending && (
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() => handleApprovePayment(sub.id)}
+                                className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white keep-white font-bold inline-flex items-center gap-1.5 transition"
+                              >
+                                <CheckCircle2 className="w-4 h-4" />
+                                <span>{busy ? 'Processing…' : 'APPROVE PAYMENT'}</span>
+                              </button>
+                            )}
+                          </div>
+                        </div>
+
+                        {isPending && (
+                          <div className="pt-2.5 border-t border-slate-800/80 flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+                            <input
+                              type="text"
+                              value={rejectionReasons[sub.id] || ''}
+                              onChange={(e) =>
+                                setRejectionReasons((prev) => ({
+                                  ...prev,
+                                  [sub.id]: e.target.value,
+                                }))
+                              }
+                              placeholder="Enter rejection reason (required to reject — e.g. wrong transfer amount or blurry receipt)…"
+                              className="flex-1 px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs"
+                            />
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => handleRejectPayment(sub.id)}
+                              className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 disabled:opacity-50 text-white keep-white font-bold inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition"
+                            >
+                              <XCircle className="w-4 h-4" />
+                              <span>REJECT PAYMENT</span>
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            {/* Payment Verification Audit History */}
+            <div className="p-5 rounded-2xl border border-slate-800 bg-[#11131C] space-y-3 studio-surface">
+              <h3 className="text-sm font-semibold text-white">
+                Payment Verification Audit Trail ({paymentVerificationHistory.length})
+              </h3>
+              <div className="space-y-2 max-h-64 overflow-y-auto">
+                {paymentVerificationHistory.length === 0 ? (
+                  <div className="text-xs text-slate-500 py-4 text-center">
+                    No payment verification history entries yet.
+                  </div>
+                ) : (
+                  paymentVerificationHistory.map((h: any) => (
+                    <div
+                      key={h.id}
+                      className="p-3 rounded-xl bg-slate-950/70 border border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs"
+                    >
+                      <div>
+                        <span
+                          className={`font-mono font-bold ${
+                            h.action === 'APPROVED'
+                              ? 'text-emerald-400'
+                              : h.action === 'REJECTED'
+                              ? 'text-rose-400'
+                              : 'text-amber-300'
+                          }`}
+                        >
+                          {h.action}
+                        </span>
+                        <span className="text-slate-300 ml-2">
+                          Member: <strong>{h.member_name || h.member_email || '—'}</strong>
+                        </span>
+                        {h.actor_name && (
+                          <span className="text-slate-400 ml-2">· By {h.actor_name}</span>
+                        )}
+                        {h.note && <div className="text-[11px] text-slate-400 mt-0.5">{h.note}</div>}
+                      </div>
+                      <span className="text-[11px] text-slate-500 shrink-0">
+                        {new Date(h.created_at).toLocaleString()}
+                      </span>
+                    </div>
+                  ))
+                )}
+              </div>
+            </div>
           </div>
         )}
 
@@ -990,9 +1624,54 @@ export function FoundersPortalView({ onExitPortal }: FoundersPortalProps) {
           </div>
         )}
 
-        {/* TAB 4: 5 ADMINS × 6 PODS & AUTOMATIC 90-DAY POD ROTATION */}
+        {/* TAB 4: ADMINS & AUTOMATIC 90-DAY POD ROTATION */}
         {tab === 'admins_pods' && (
           <div className="space-y-6">
+            {/* Create / Pre-Authorize New Admin Account */}
+            <form
+              onSubmit={handleCreateAdminAccount}
+              className="p-5 rounded-2xl border border-amber-500/30 bg-[#11131C] space-y-4 studio-surface"
+            >
+              <div>
+                <h2 className="text-base font-semibold inline-flex items-center gap-2">
+                  <UserPlus className="w-4 h-4 text-amber-400" /> Appoint New Admin Account
+                </h2>
+                <p className="text-xs text-slate-400 mt-0.5">
+                  Grant Admin workspace access to a Google email address. Admins manage community oversight, pods, and reports — they can never view or approve payment receipts.
+                </p>
+              </div>
+              <div className="grid sm:grid-cols-3 gap-3 items-end">
+                <div>
+                  <label className="block text-xs text-slate-300 mb-1">Admin Full Name *</label>
+                  <input
+                    type="text"
+                    required
+                    value={newAdminName}
+                    onChange={(e) => setNewAdminName(e.target.value)}
+                    placeholder="Admin Full Name"
+                    className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs text-slate-300 mb-1">Admin Google Email *</label>
+                  <input
+                    type="email"
+                    required
+                    value={newAdminEmail}
+                    onChange={(e) => setNewAdminEmail(e.target.value)}
+                    placeholder="admin@gmail.com"
+                    className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs"
+                  />
+                </div>
+                <button
+                  type="submit"
+                  className="px-4 py-2 rounded-xl bg-amber-500 text-slate-950 font-bold text-xs"
+                >
+                  Appoint Admin
+                </button>
+              </div>
+            </form>
+
             <div className="p-5 rounded-2xl border border-slate-800 bg-[#11131C] space-y-4 studio-surface">
               <div>
                 <h2 className="text-base font-semibold">
@@ -1143,9 +1822,78 @@ export function FoundersPortalView({ onExitPortal }: FoundersPortalProps) {
           </div>
         )}
 
-        {/* TAB 5: SUBSCRIPTION PLANS, MULTI-ACCOUNT DISCOUNTS & REFERRAL RULES */}
+        {/* TAB 5: BANK TRANSFER ACCOUNT, SUBSCRIPTION PLANS, MULTI-ACCOUNT DISCOUNTS & REFERRAL RULES */}
         {tab === 'pricing' && (
-          <div className="grid lg:grid-cols-12 gap-6">
+          <div className="space-y-6">
+            {/* Configurable Bank Transfer Details (Replaceable Anytime Without Code Changes) */}
+            <form
+              onSubmit={handleSaveBankConfig}
+              className="p-6 rounded-2xl border border-amber-500/35 bg-[#11131C] space-y-4 studio-surface"
+            >
+              <div>
+                <h2 className="text-base font-semibold inline-flex items-center gap-2">
+                  <Building2 className="w-4 h-4 text-amber-400" /> Manual Bank Transfer Account Details
+                </h2>
+                <p className="text-xs text-slate-400 mt-0.5">
+                  Displayed on the member subscription &amp; renewal screens. Replace placeholder details anytime without touching code.
+                </p>
+              </div>
+
+              <div className="grid sm:grid-cols-3 gap-4 text-xs">
+                <div>
+                  <label className="block text-slate-300 font-semibold mb-1">Bank Name *</label>
+                  <input
+                    type="text"
+                    required
+                    value={bankName}
+                    onChange={(e) => setBankName(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800"
+                  />
+                </div>
+                <div>
+                  <label className="block text-slate-300 font-semibold mb-1">Account Name *</label>
+                  <input
+                    type="text"
+                    required
+                    value={bankAccountName}
+                    onChange={(e) => setBankAccountName(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800"
+                  />
+                </div>
+                <div>
+                  <label className="block text-slate-300 font-semibold mb-1">Account Number *</label>
+                  <input
+                    type="text"
+                    required
+                    value={bankAccountNumber}
+                    onChange={(e) => setBankAccountNumber(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 font-mono"
+                  />
+                </div>
+              </div>
+
+              <div className="text-xs">
+                <label className="block text-slate-300 font-semibold mb-1">
+                  Transfer Instructions Shown to Members *
+                </label>
+                <textarea
+                  rows={2}
+                  required
+                  value={bankInstructions}
+                  onChange={(e) => setBankInstructions(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800"
+                />
+              </div>
+
+              <button
+                type="submit"
+                className="px-4 py-2 rounded-xl bg-amber-500 text-slate-950 font-bold text-xs"
+              >
+                Save Bank Account Details
+              </button>
+            </form>
+
+            <div className="grid lg:grid-cols-12 gap-6">
             <form
               onSubmit={handleSavePricingAndDiscounts}
               className="lg:col-span-7 p-6 rounded-2xl border border-slate-800 bg-[#11131C] space-y-4 studio-surface"
@@ -1291,6 +2039,7 @@ export function FoundersPortalView({ onExitPortal }: FoundersPortalProps) {
                 Save Referral Rules
               </button>
             </form>
+            </div>
           </div>
         )}
 
@@ -1371,6 +2120,86 @@ export function FoundersPortalView({ onExitPortal }: FoundersPortalProps) {
           </div>
         )}
       </div>
+
+      {/* Private Payment Screenshot Inspection Modal (Founders Only) */}
+      {receiptModal.open && receiptModal.submission && (
+        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="w-full max-w-2xl rounded-2xl bg-[#11131C] border border-slate-700 p-5 shadow-2xl space-y-4 studio-surface max-h-[92vh] flex flex-col">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h3 className="text-sm font-bold text-white">
+                  Payment Screenshot — {receiptModal.submission.user_full_name || receiptModal.submission.user_email}
+                </h3>
+                <p className="text-xs text-slate-400 mt-0.5">
+                  {receiptModal.submission.plan_label} · ₦
+                  {Number(receiptModal.submission.amount_ngn || 0).toLocaleString()} · Uploaded{' '}
+                  {new Date(receiptModal.submission.submitted_at).toLocaleString()}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={handleCloseReceiptModal}
+                className="p-1.5 rounded-lg text-slate-400 hover:text-white"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-auto rounded-xl border border-slate-800 bg-black/75 p-3 flex items-center justify-center min-h-[260px]">
+              {receiptModal.loading ? (
+                <div className="text-xs text-slate-400">Loading private receipt image…</div>
+              ) : receiptModal.error ? (
+                <div className="text-xs text-rose-400">{receiptModal.error}</div>
+              ) : (
+                <img
+                  src={receiptModal.blobUrl}
+                  alt="Uploaded bank transfer screenshot"
+                  className="max-h-[60vh] w-auto object-contain rounded-lg"
+                />
+              )}
+            </div>
+
+            {receiptModal.submission.verification_status === 'PENDING_VERIFICATION' && (
+              <div className="space-y-2.5 pt-2 border-t border-slate-800">
+                <div className="flex flex-col sm:flex-row gap-2">
+                  <button
+                    type="button"
+                    disabled={decidingPaymentId === receiptModal.submission.id}
+                    onClick={() => handleApprovePayment(receiptModal.submission.id)}
+                    className="flex-1 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white keep-white text-xs font-bold inline-flex items-center justify-center gap-1.5"
+                  >
+                    <CheckCircle2 className="w-4 h-4" />
+                    <span>APPROVE PAYMENT</span>
+                  </button>
+                </div>
+                <div className="flex flex-col sm:flex-row gap-2">
+                  <input
+                    type="text"
+                    value={rejectionReasons[receiptModal.submission.id] || ''}
+                    onChange={(e) =>
+                      setRejectionReasons((prev) => ({
+                        ...prev,
+                        [receiptModal.submission.id]: e.target.value,
+                      }))
+                    }
+                    placeholder="Reason if rejecting…"
+                    className="flex-1 px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs"
+                  />
+                  <button
+                    type="button"
+                    disabled={decidingPaymentId === receiptModal.submission.id}
+                    onClick={() => handleRejectPayment(receiptModal.submission.id)}
+                    className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white keep-white text-xs font-bold inline-flex items-center justify-center gap-1.5"
+                  >
+                    <XCircle className="w-4 h-4" />
+                    <span>REJECT PAYMENT</span>
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
     </div>
   );
 }

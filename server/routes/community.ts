@@ -1,11 +1,11 @@
 import { Router } from 'express';
 import { query } from '../db/client.js';
-import { requireAuth } from '../middleware/auth.js';
+import { requireActiveSubscription } from '../middleware/auth.js';
 
 export const communityRouter = Router();
 
 // Approved Broadcasts & Direct Messages Inbox (Part 11 — ONLY Founder-approved messages are visible)
-communityRouter.get('/messages', requireAuth, async (req, res) => {
+communityRouter.get('/messages', requireActiveSubscription, async (req, res) => {
   const userId = req.user!.id;
   const isPodLeader = req.user!.roles.includes('pod_leader');
 
@@ -37,7 +37,7 @@ communityRouter.get('/messages', requireAuth, async (req, res) => {
 });
 
 // Community Hub (Challenges & Discussions preserved; Academy & Events removed from primary side nav)
-communityRouter.get('/community/hub', requireAuth, async (req, res) => {
+communityRouter.get('/community/hub', requireActiveSubscription, async (req, res) => {
   const userId = req.user!.id;
 
   const [programsRes, eventsRes, challengesRes, threadsRes, townHallsRes] = await Promise.all([
@@ -127,7 +127,7 @@ communityRouter.get('/community/hub', requireAuth, async (req, res) => {
 });
 
 // Submit Creative Challenge Entry & Vote
-communityRouter.post('/community/challenges/:id/enter', requireAuth, async (req, res) => {
+communityRouter.post('/community/challenges/:id/enter', requireActiveSubscription, async (req, res) => {
   const userId = req.user!.id;
   const challengeId = req.params.id;
   const { videoOrAssetUrl, submissionNote } = req.body || {};
@@ -158,7 +158,7 @@ communityRouter.post('/community/challenges/:id/enter', requireAuth, async (req,
   res.status(201).json({ message: 'Challenge entry submitted!' });
 });
 
-communityRouter.post('/community/challenges/entries/:entryId/vote', requireAuth, async (req, res) => {
+communityRouter.post('/community/challenges/entries/:entryId/vote', requireActiveSubscription, async (req, res) => {
   await query(`UPDATE challenge_entries SET votes_count = votes_count + 1 WHERE id = $1`, [
     req.params.entryId,
   ]);
@@ -166,7 +166,7 @@ communityRouter.post('/community/challenges/entries/:entryId/vote', requireAuth,
 });
 
 // Community Discussions: New Thread, Reply & Like
-communityRouter.post('/community/threads', requireAuth, async (req, res) => {
+communityRouter.post('/community/threads', requireActiveSubscription, async (req, res) => {
   const userId = req.user!.id;
   const { category = 'General', title, body } = req.body || {};
 
@@ -184,7 +184,7 @@ communityRouter.post('/community/threads', requireAuth, async (req, res) => {
   res.status(201).json({ message: 'Discussion thread posted!' });
 });
 
-communityRouter.post('/community/threads/:id/reply', requireAuth, async (req, res) => {
+communityRouter.post('/community/threads/:id/reply', requireActiveSubscription, async (req, res) => {
   const userId = req.user!.id;
   const threadId = req.params.id;
   const { body } = req.body || {};
@@ -203,7 +203,7 @@ communityRouter.post('/community/threads/:id/reply', requireAuth, async (req, re
   res.status(201).json({ message: 'Reply added!' });
 });
 
-communityRouter.post('/community/threads/:id/like', requireAuth, async (req, res) => {
+communityRouter.post('/community/threads/:id/like', requireActiveSubscription, async (req, res) => {
   await query(`UPDATE community_threads SET likes_count = likes_count + 1 WHERE id = $1`, [
     req.params.id,
   ]);

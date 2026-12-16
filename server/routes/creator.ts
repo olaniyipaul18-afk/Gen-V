@@ -2,7 +2,7 @@ import { Router } from 'express';
 import { query, withRlsContext } from '../db/client.js';
 import { decryptAtRest } from '../lib/crypto.js';
 import { buildWhatsAppOutreachUrl } from '../lib/validation.js';
-import { getHighestRoleForRls, requireAuth } from '../middleware/auth.js';
+import { getHighestRoleForRls, requireActiveSubscription, requireAuth } from '../middleware/auth.js';
 import {
   assignCreatorToOptimalPod,
   ensureAutonomousEngineTick,
@@ -20,7 +20,7 @@ import { verifyCentralYouTubeSubscription } from '../services/youtube.js';
 export const creatorRouter = Router();
 
 // 1. Complete Creator Dashboard
-creatorRouter.get('/dashboard', requireAuth, async (req, res) => {
+creatorRouter.get('/dashboard', requireActiveSubscription, async (req, res) => {
   const userId = req.user!.id;
   const rlsRole = getHighestRoleForRls(req.user!.roles);
 
@@ -205,7 +205,7 @@ creatorRouter.get('/dashboard', requireAuth, async (req, res) => {
 });
 
 // 2. Voluntary Channel Exploration & Watch Telemetry (NO Comment feature, NO coerced subscriptions)
-creatorRouter.post('/assignments/:id/engage', requireAuth, async (req, res) => {
+creatorRouter.post('/assignments/:id/engage', requireActiveSubscription, async (req, res) => {
   const userId = req.user!.id;
   const assignmentId = String(req.params.id);
   const { step, actionType, metadata } = req.body || {};
@@ -243,7 +243,7 @@ creatorRouter.post('/assignments/:id/engage', requireAuth, async (req, res) => {
 });
 
 // 3. Complete Voluntary Creator Discovery Check-In (Policy-Compliant — Part 6.3)
-creatorRouter.post('/assignments/:id/complete', requireAuth, async (req, res) => {
+creatorRouter.post('/assignments/:id/complete', requireActiveSubscription, async (req, res) => {
   const userId = req.user!.id;
   const assignmentId = String(req.params.id);
   const { discoveryNote = '', watchedVideoTitle = '' } = req.body || {};
@@ -324,7 +324,7 @@ creatorRouter.post('/assignments/:id/complete', requireAuth, async (req, res) =>
 });
 
 // 4. Complete Assigned Weekly Video Review in Watch Tab (Day 1 = #1, Day 4 = #2 — NO YouTube Comment!)
-creatorRouter.post('/watch-reviews/:id/complete', requireAuth, async (req, res) => {
+creatorRouter.post('/watch-reviews/:id/complete', requireActiveSubscription, async (req, res) => {
   const userId = req.user!.id;
   const reviewId = String(req.params.id);
   const { watchedVideoTitle = '', constructiveFeedback = '', keyTakeaway = '' } = req.body || {};
@@ -375,7 +375,7 @@ creatorRouter.post('/watch-reviews/:id/complete', requireAuth, async (req, res) 
 });
 
 // 5. Daily Action Submission Validation (Part 6.4 — Rejects if ANY mandatory section is incomplete; NEVER rejects optional items!)
-creatorRouter.post('/daily-actions/submit', requireAuth, async (req, res) => {
+creatorRouter.post('/daily-actions/submit', requireActiveSubscription, async (req, res) => {
   const userId = req.user!.id;
   await generateDailyAssignmentsForMember(userId);
   const weeklyReviews = await ensureWeeklyVideoReviewsForMember(userId);
@@ -429,7 +429,7 @@ creatorRouter.post('/daily-actions/submit', requireAuth, async (req, res) => {
 });
 
 // 6. Video Log CRUD & Single-Source-of-Truth Video Count Sync (Part 14)
-creatorRouter.get('/videos', requireAuth, async (req, res) => {
+creatorRouter.get('/videos', requireActiveSubscription, async (req, res) => {
   const userId = req.user!.id;
   const sync = await syncCreatorVideoCount(userId);
   const [logsRes, goalRes] = await Promise.all([
@@ -490,7 +490,7 @@ async function handleCreateVideoLog(userId: string, body: any) {
   };
 }
 
-creatorRouter.post('/videos', requireAuth, async (req, res) => {
+creatorRouter.post('/videos', requireActiveSubscription, async (req, res) => {
   const result = await handleCreateVideoLog(req.user!.id, req.body);
   if ('error' in result) {
     res.status(400).json({ error: result.error });
@@ -499,7 +499,7 @@ creatorRouter.post('/videos', requireAuth, async (req, res) => {
   res.status(201).json(result);
 });
 
-creatorRouter.post('/uploads/log', requireAuth, async (req, res) => {
+creatorRouter.post('/uploads/log', requireActiveSubscription, async (req, res) => {
   const result = await handleCreateVideoLog(req.user!.id, req.body);
   if ('error' in result) {
     res.status(400).json({ error: result.error });
@@ -508,7 +508,7 @@ creatorRouter.post('/uploads/log', requireAuth, async (req, res) => {
   res.json(result);
 });
 
-creatorRouter.put('/videos/:id', requireAuth, async (req, res) => {
+creatorRouter.put('/videos/:id', requireActiveSubscription, async (req, res) => {
   const userId = req.user!.id;
   const videoId = String(req.params.id);
   const { videoTitle, videoUrl, publishedAt, notes } = req.body || {};
@@ -559,7 +559,7 @@ creatorRouter.put('/videos/:id', requireAuth, async (req, res) => {
   });
 });
 
-creatorRouter.delete('/videos/:id', requireAuth, async (req, res) => {
+creatorRouter.delete('/videos/:id', requireActiveSubscription, async (req, res) => {
   const userId = req.user!.id;
   const videoId = String(req.params.id);
 
@@ -584,7 +584,7 @@ creatorRouter.delete('/videos/:id', requireAuth, async (req, res) => {
 });
 
 // 7. My Growth, Leaderboard & Referral Setup (Part 7 & Part 8)
-creatorRouter.get('/growth', requireAuth, async (req, res) => {
+creatorRouter.get('/growth', requireActiveSubscription, async (req, res) => {
   const userId = req.user!.id;
   await syncCreatorVideoCount(userId);
 
@@ -725,7 +725,7 @@ creatorRouter.get('/growth', requireAuth, async (req, res) => {
 });
 
 // 8. My Pod View (40 capacity across 30 Pods; no phone numbers exposed under names; WhatsApp button for Paused accounts)
-creatorRouter.get('/pod/my', requireAuth, async (req, res) => {
+creatorRouter.get('/pod/my', requireActiveSubscription, async (req, res) => {
   const userId = req.user!.id;
   await assignCreatorToOptimalPod(userId);
 
@@ -821,7 +821,7 @@ creatorRouter.get('/pod/my', requireAuth, async (req, res) => {
 });
 
 // 9. Creator Discovery Directory (Part 9 — All Creators | Pod Leaders | Admins + Pod: Pod XX on every card!)
-creatorRouter.get('/discovery', requireAuth, async (req, res) => {
+creatorRouter.get('/discovery', requireActiveSubscription, async (req, res) => {
   const { niche, rank, search, filter = 'all' } = req.query;
   const isViewerPodLeader =
     req.user!.roles.includes('pod_leader') ||
@@ -926,7 +926,7 @@ creatorRouter.get('/discovery', requireAuth, async (req, res) => {
 });
 
 // 10. Leave of Absence Request
-creatorRouter.post('/status/leave-request', requireAuth, async (req, res) => {
+creatorRouter.post('/status/leave-request', requireActiveSubscription, async (req, res) => {
   const userId = req.user!.id;
   const { reasonCategory = 'OTHER', reasonDetail = '', daysRequested = 2, startDate } = req.body || {};
 
@@ -977,7 +977,7 @@ creatorRouter.post('/status/leave-request', requireAuth, async (req, res) => {
 });
 
 // 11. Submit Status Appeal
-creatorRouter.post('/status/appeal', requireAuth, async (req, res) => {
+creatorRouter.post('/status/appeal', requireActiveSubscription, async (req, res) => {
   const userId = req.user!.id;
   const { appealReason, supportingEvidence = '' } = req.body || {};
   if (!appealReason || String(appealReason).trim().length < 10) {
@@ -995,7 +995,7 @@ creatorRouter.post('/status/appeal', requireAuth, async (req, res) => {
 });
 
 // 12. Report Another Creator (Confidential — Admin Review)
-creatorRouter.post('/reports', requireAuth, async (req, res) => {
+creatorRouter.post('/reports', requireActiveSubscription, async (req, res) => {
   const reporterId = req.user!.id;
   const { targetUserId, category, description, evidenceUrl = '' } = req.body || {};
   if (!targetUserId || !category || !description || String(description).trim().length < 8) {
@@ -1034,7 +1034,7 @@ creatorRouter.post('/reports', requireAuth, async (req, res) => {
 });
 
 // 13. Notifications & Rulebook
-creatorRouter.get('/notifications', requireAuth, async (req, res) => {
+creatorRouter.get('/notifications', requireActiveSubscription, async (req, res) => {
   const notifs = await query<any>(
     `SELECT id, notif_type, title, body, action_tab, is_read, created_at
      FROM notifications
@@ -1046,12 +1046,12 @@ creatorRouter.get('/notifications', requireAuth, async (req, res) => {
   res.json({ notifications: notifs.rows });
 });
 
-creatorRouter.post('/notifications/read-all', requireAuth, async (req, res) => {
+creatorRouter.post('/notifications/read-all', requireActiveSubscription, async (req, res) => {
   await query(`UPDATE notifications SET is_read = TRUE WHERE user_id = $1`, [req.user!.id]);
   res.json({ ok: true });
 });
 
-creatorRouter.post('/notifications/:id/read', requireAuth, async (req, res) => {
+creatorRouter.post('/notifications/:id/read', requireActiveSubscription, async (req, res) => {
   await query(`UPDATE notifications SET is_read = TRUE WHERE id = $1 AND user_id = $2`, [
     req.params.id,
     req.user!.id,

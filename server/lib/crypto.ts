@@ -109,10 +109,22 @@ export interface UserSessionSnapshot {
 
 export interface OAuthStatePayload {
   nonce: string;
-  intent: 'register' | 'login' | 'verify_step3' | 'add_account';
+  csrf: string;
+  codeVerifier: string;
+  intent: 'register' | 'login' | 'verify_youtube' | 'add_account';
   referrerPhone?: string;
   primaryAccountUserId?: string;
   currentUserId?: string;
+  redirectOrigin?: string;
+}
+
+export function generatePkcePair(): { codeVerifier: string; codeChallenge: string } {
+  const codeVerifier = crypto.randomBytes(32).toString('base64url');
+  const codeChallenge = crypto
+    .createHash('sha256')
+    .update(codeVerifier)
+    .digest('base64url');
+  return { codeVerifier, codeChallenge };
 }
 
 export interface AuthTokenPayload {

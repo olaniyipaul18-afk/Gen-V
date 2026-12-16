@@ -2,12 +2,12 @@ import { Router } from 'express';
 import { query } from '../db/client.js';
 import { decryptAtRest } from '../lib/crypto.js';
 import { buildWhatsAppOutreachUrl } from '../lib/validation.js';
-import { requireAuth, requireRole } from '../middleware/auth.js';
+import { requireActiveSubscription, requireRole } from '../middleware/auth.js';
 import { logActivity } from '../services/engine.js';
 
 export const podLeaderRouter = Router();
 
-podLeaderRouter.use(requireAuth, requireRole('pod_leader', 'admin_moderator', 'community_admin', 'founder'));
+podLeaderRouter.use('/pod-leader', requireActiveSubscription, requireRole('pod_leader', 'admin_moderator', 'community_admin', 'founder'));
 
 async function resolveManagedPodId(userId: string, roles: string[], requestedPodId?: string) {
   const isAdminOrFounder =

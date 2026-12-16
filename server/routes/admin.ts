@@ -15,7 +15,7 @@ import { getYouTubeIntegrationStatus } from '../services/youtube.js';
 
 export const adminRouter = Router();
 
-adminRouter.use(requireAuth, requireRole('admin_moderator', 'community_admin', 'founder'));
+adminRouter.use('/admin', requireAuth, requireRole('admin_moderator', 'community_admin', 'founder'));
 
 function slugify(str: string): string {
   return str

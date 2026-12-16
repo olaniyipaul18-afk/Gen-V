@@ -20,12 +20,13 @@ import {
 } from 'lucide-react';
 import { BrandLogo, RankBadge, StatusBadge } from './components/BrandLogo';
 import {
-  GoogleOAuthConsentModal,
+  GoogleAuthButton,
   PrimaryAccountBadge,
 } from './components/GoogleOAuthAndPassword';
 import { apiFetch, getStoredToken, setStoredToken } from './lib/api';
 import { LandingPage } from './views/LandingPage';
 import { OnboardingWizard } from './views/OnboardingWizard';
+import { PaymentVerificationHoldView } from './views/PaymentVerificationHoldView';
 import { CreatorDashboard } from './views/CreatorDashboard';
 import { DailyActionsView } from './views/DailyActionsView';
 import { MyGrowthView } from './views/MyGrowthView';
@@ -38,6 +39,24 @@ import { FoundersPortalView } from './views/FoundersPortalView';
 function isFoundersRoutePath(): boolean {
   const path = window.location.pathname.replace(/\/+$/, '');
   return path === '/founders';
+}
+
+function isUserSubscriptionActive(u: any): boolean {
+  if (!u) return false;
+  const roles: string[] = Array.isArray(u.roles) ? u.roles : [];
+  if (
+    roles.includes('founder') ||
+    roles.includes('community_admin') ||
+    roles.includes('admin_moderator')
+  ) {
+    return true;
+  }
+  if (u.membership_status === 'WAIVED') return true;
+  if (u.membership_status === 'ACTIVE') {
+    if (!u.subscription_expires_at) return true;
+    return Date.parse(u.subscription_expires_at) > Date.now();
+  }
+  return false;
 }
 
 export function App() {
@@ -58,9 +77,9 @@ export function App() {
   const [activeTab, setActiveTab] = useState<string>('dashboard');
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
 
-  // Add Account Google OAuth state
-  const [addAccountOAuthState, setAddAccountOAuthState] = useState<string>('');
+  // Add Account Google OAuth modal state
   const [addAccountModalOpen, setAddAccountModalOpen] = useState(false);
+  const [addAccountError, setAddAccountError] = useState<string>('');
 
   // Global Header Modals/Drawers: Rules & Notifications
   const [rulesDrawerOpen, setRulesDrawerOpen] = useState(false);
@@ -104,9 +123,14 @@ export function App() {
 
   const refreshDashboard = useCallback(async () => {
     try {
-      const [meRes, dashRes] = await Promise.all([apiFetch('/auth/me'), apiFetch('/dashboard')]);
+      const meRes = await apiFetch('/auth/me');
       setUser(meRes.user);
-      setDashboard(dashRes);
+      if (meRes.user?.onboarding_completed && isUserSubscriptionActive(meRes.user)) {
+        const dashRes = await apiFetch('/dashboard');
+        setDashboard(dashRes);
+      } else {
+        setDashboard(null);
+      }
     } catch {
       // ignore
     }
@@ -132,7 +156,7 @@ export function App() {
         try {
           const meRes = await apiFetch('/auth/me');
           setUser(meRes.user);
-          if (meRes.user?.onboarding_completed) {
+          if (meRes.user?.onboarding_completed && isUserSubscriptionActive(meRes.user)) {
             const dashRes = await apiFetch('/dashboard');
             setDashboard(dashRes);
           }
@@ -147,10 +171,12 @@ export function App() {
 
   async function handleAuthenticated(loggedInUser: any) {
     setUser(loggedInUser);
-    if (loggedInUser?.onboarding_completed) {
+    if (loggedInUser?.onboarding_completed && isUserSubscriptionActive(loggedInUser)) {
       const dashRes = await apiFetch('/dashboard');
       setDashboard(dashRes);
       setActiveTab('dashboard');
+    } else {
+      setDashboard(null);
     }
   }
 
@@ -163,7 +189,7 @@ export function App() {
       });
       if (res.token) setStoredToken(res.token);
       setUser(res.user);
-      if (res.user?.onboarding_completed) {
+      if (res.user?.onboarding_completed && isUserSubscriptionActive(res.user)) {
         const dashRes = await apiFetch('/dashboard');
         setDashboard(dashRes);
         setActiveTab('dashboard');
@@ -175,26 +201,10 @@ export function App() {
     }
   }
 
-  async function handleStartAddAccount() {
+  function handleStartAddAccount() {
     if (!user) return;
-    try {
-      const rootPrimaryId = user.root_primary_account_id || user.id;
-      const res = await apiFetch('/auth/google/init', {
-        method: 'POST',
-        body: JSON.stringify({
-          intent: 'add_account',
-          primaryAccountUserId: rootPrimaryId,
-        }),
-      });
-      if (res.configured && res.authUrl) {
-        window.location.assign(res.authUrl);
-        return;
-      }
-      setAddAccountOAuthState(res.state || '');
-      setAddAccountModalOpen(true);
-    } catch {
-      // ignore
-    }
+    setAddAccountError('');
+    setAddAccountModalOpen(true);
   }
 
   async function handleLogout() {
@@ -286,12 +296,26 @@ export function App() {
         subscriptionPlans={publicOverview?.subscriptionPlans || []}
         onUpdatedUser={async (updatedUser) => {
           setUser(updatedUser);
-          if (updatedUser?.onboarding_completed) {
+          if (updatedUser?.onboarding_completed && isUserSubscriptionActive(updatedUser)) {
             const dash = await apiFetch('/dashboard');
             setDashboard(dash);
             setActiveTab('dashboard');
+          } else {
+            setDashboard(null);
           }
         }}
+        onSwitchLinkedAccount={handleSwitchLinkedAccount}
+        onLogout={handleLogout}
+      />
+    );
+  }
+
+  // Strictly block dashboard, assignments, pods, and community features until Founder confirms payment
+  if (!isUserSubscriptionActive(user)) {
+    return (
+      <PaymentVerificationHoldView
+        user={user}
+        onRefreshUser={refreshDashboard}
         onSwitchLinkedAccount={handleSwitchLinkedAccount}
         onLogout={handleLogout}
       />
@@ -571,24 +595,34 @@ export function App() {
         </main>
       </div>
 
-      {/* Add Secondary Account via Google OAuth Modal */}
-      <GoogleOAuthConsentModal
-        open={addAccountModalOpen}
-        stateToken={addAccountOAuthState}
-        intent="add_account"
-        multiAccountDiscountInfo={discountNote}
-        onClose={() => setAddAccountModalOpen(false)}
-        onSuccess={async (newUser) => {
-          setAddAccountModalOpen(false);
-          setUser(newUser);
-          if (newUser?.onboarding_completed) {
-            const dash = await apiFetch('/dashboard');
-            setDashboard(dash);
-          } else {
-            setDashboard(null);
-          }
-        }}
-      />
+      {/* Add Secondary Account via Genuine Google OAuth Modal */}
+      {addAccountModalOpen && (
+        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="w-full max-w-md rounded-2xl bg-[#11131C] border border-slate-800 p-6 shadow-2xl space-y-4 studio-surface">
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-bold text-white">Add Secondary YouTube Account</h3>
+              <button
+                type="button"
+                onClick={() => setAddAccountModalOpen(false)}
+                className="p-1.5 rounded-lg text-slate-400 hover:text-white"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <p className="text-xs text-slate-300 leading-relaxed">{discountNote}</p>
+            {addAccountError && (
+              <div className="p-3 rounded-xl bg-rose-500/15 border border-rose-500/40 text-xs text-rose-300">
+                {addAccountError}
+              </div>
+            )}
+            <GoogleAuthButton
+              intent="add_account"
+              variant="brand"
+              onError={(msg) => setAddAccountError(msg)}
+            />
+          </div>
+        </div>
+      )}
 
       {/* Global Rules Slide-Over Drawer */}
       {rulesDrawerOpen && (

@@ -30,7 +30,7 @@ export async function ensureBackendReady(): Promise<void> {
 export function createApiExpressApp(): Express {
   const app = express();
   app.set('trust proxy', 1);
-  app.use(express.json({ limit: '6mb' }));
+  app.use(express.json({ limit: '10mb' }));
   app.use(cookieParser());
   app.use(attachUserIfPresent);
 

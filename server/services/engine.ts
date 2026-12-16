@@ -47,6 +47,21 @@ export interface PodRotationConfig {
   nextRotationDueAt: string;
 }
 
+export interface BankTransferConfig {
+  accountName: string;
+  bankName: string;
+  accountNumber: string;
+  instructions: string;
+}
+
+export const DEFAULT_BANK_TRANSFER_CONFIG: BankTransferConfig = {
+  accountName: 'GEN V TECHNOLOGIES',
+  bankName: 'Example Bank',
+  accountNumber: '0123456789',
+  instructions:
+    'Make payment to the bank account displayed above. After completing your transfer, upload a screenshot of your successful payment for verification.',
+};
+
 export const DEFAULT_SUBSCRIPTION_PLANS: SubscriptionPlanOption[] = [
   {
     code: 'MONTHLY',
@@ -135,6 +150,52 @@ export async function getSubscriptionPlansConfig(): Promise<SubscriptionPlanOpti
     return stored as SubscriptionPlanOption[];
   }
   return DEFAULT_SUBSCRIPTION_PLANS;
+}
+
+export async function getBankTransferConfig(): Promise<BankTransferConfig> {
+  const res = await query<{ value_json: any }>(
+    `SELECT value_json FROM system_settings WHERE key = 'bank_transfer_config'`
+  );
+  const stored = res.rows[0]?.value_json || {};
+  return {
+    accountName:
+      process.env.BANK_ACCOUNT_NAME?.trim() ||
+      String(stored.accountName || '').trim() ||
+      DEFAULT_BANK_TRANSFER_CONFIG.accountName,
+    bankName:
+      process.env.BANK_NAME?.trim() ||
+      String(stored.bankName || '').trim() ||
+      DEFAULT_BANK_TRANSFER_CONFIG.bankName,
+    accountNumber:
+      process.env.BANK_ACCOUNT_NUMBER?.trim() ||
+      String(stored.accountNumber || '').trim() ||
+      DEFAULT_BANK_TRANSFER_CONFIG.accountNumber,
+    instructions:
+      String(stored.instructions || '').trim() || DEFAULT_BANK_TRANSFER_CONFIG.instructions,
+  };
+}
+
+export async function updateBankTransferConfig(
+  patch: Partial<BankTransferConfig>,
+  updatedByUserId?: string | null
+): Promise<BankTransferConfig> {
+  const current = await getBankTransferConfig();
+  const next: BankTransferConfig = {
+    accountName: String(patch.accountName ?? current.accountName).trim() || DEFAULT_BANK_TRANSFER_CONFIG.accountName,
+    bankName: String(patch.bankName ?? current.bankName).trim() || DEFAULT_BANK_TRANSFER_CONFIG.bankName,
+    accountNumber: String(patch.accountNumber ?? current.accountNumber).trim() || DEFAULT_BANK_TRANSFER_CONFIG.accountNumber,
+    instructions: String(patch.instructions ?? current.instructions).trim() || DEFAULT_BANK_TRANSFER_CONFIG.instructions,
+  };
+  await query(
+    `INSERT INTO system_settings (key, value_json, description, updated_by, updated_at)
+     VALUES ('bank_transfer_config', $1::jsonb, 'Configurable manual bank transfer destination account details', $2, NOW())
+     ON CONFLICT (key) DO UPDATE SET
+       value_json = EXCLUDED.value_json,
+       updated_by = $2,
+       updated_at = NOW()`,
+    [JSON.stringify(next), updatedByUserId || null]
+  );
+  return next;
 }
 
 export async function getMultiAccountDiscountConfig(): Promise<MultiAccountDiscountConfig> {
@@ -741,13 +802,14 @@ export async function rebalanceAllPodsAndAssignUnassigned(): Promise<void> {
     }
   }
 
-  // Assign any unassigned onboarded creators (excluding Founders and Evicted users)
+  // Assign any unassigned onboarded creators with APPROVED/ACTIVE membership (excluding Founders, Pending Verification, Rejected, and Evicted users)
   const unassigned = await query<{ user_id: string }>(
     `SELECT cp.user_id
      FROM creator_profiles cp
      JOIN profiles p ON p.user_id = cp.user_id
      LEFT JOIN pod_members pm ON pm.user_id = cp.user_id
      WHERE p.onboarding_completed = TRUE
+       AND cp.membership_status IN ('ACTIVE', 'WAIVED')
        AND cp.member_status <> 'EVICTED'
        AND pm.id IS NULL
        AND NOT EXISTS (
@@ -975,11 +1037,12 @@ export async function generateDailyAssignmentsForMember(
   const memberRes = await query<{
     user_id: string;
     member_status: string;
+    membership_status: string;
     primary_niche_id: number | null;
     timezone: string;
     onboarding_completed: boolean;
   }>(
-    `SELECT cp.user_id, cp.member_status, cp.primary_niche_id, p.timezone, p.onboarding_completed
+    `SELECT cp.user_id, cp.member_status, cp.membership_status, cp.primary_niche_id, p.timezone, p.onboarding_completed
      FROM creator_profiles cp
      JOIN profiles p ON p.user_id = cp.user_id
      WHERE cp.user_id = $1`,
@@ -989,6 +1052,7 @@ export async function generateDailyAssignmentsForMember(
   if (memberRes.rows.length === 0) return 0;
   const member = memberRes.rows[0];
   if (!member.onboarding_completed) return 0;
+  if (!['ACTIVE', 'WAIVED'].includes(member.membership_status)) return 0;
   if (member.member_status === 'SUSPENDED' || member.member_status === 'EVICTED') return 0;
 
   const existingRes = await query<{ cnt: number }>(
@@ -1016,6 +1080,8 @@ export async function generateDailyAssignmentsForMember(
      JOIN youtube_channels yc ON yc.user_id = cp.user_id
      WHERE cp.user_id <> $1
        AND cp.member_status = 'ACTIVE'
+       AND cp.membership_status IN ('ACTIVE', 'WAIVED')
+       AND yc.google_oauth_verified = TRUE
        AND NOT EXISTS (
          SELECT 1 FROM assignments prev
          WHERE prev.subscriber_user_id = $1

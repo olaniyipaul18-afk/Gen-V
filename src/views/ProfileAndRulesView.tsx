@@ -1,6 +1,9 @@
 import React, { useEffect, useState } from 'react';
 import {
+  Building2,
+  Check,
   CheckCircle2,
+  Copy,
   CreditCard,
   Download,
   Lock,
@@ -8,6 +11,7 @@ import {
   Settings,
   Sparkles,
   Trash2,
+  Upload,
   Users,
 } from 'lucide-react';
 import { PrimaryAccountBadge } from '../components/GoogleOAuthAndPassword';
@@ -35,7 +39,9 @@ export function ProfileAndRulesView({
   const [selectedPlanCode, setSelectedPlanCode] = useState<string>(
     user?.subscription_plan || 'MONTHLY'
   );
-  const [pendingRef, setPendingRef] = useState<string>('');
+  const [receiptFile, setReceiptFile] = useState<File | null>(null);
+  const [receiptPreview, setReceiptPreview] = useState<string>('');
+  const [copiedAcct, setCopiedAcct] = useState(false);
   const [payBusy, setPayBusy] = useState(false);
 
   const [feedback, setFeedback] = useState<string | null>(null);
@@ -63,10 +69,6 @@ export function ProfileAndRulesView({
       setAltPhone(acc.altPhone || '');
       if (plans?.currentPlanCode) {
         setSelectedPlanCode(plans.currentPlanCode);
-      }
-      const latestPending = (plans?.payments || []).find((p: any) => p.status === 'PENDING');
-      if (latestPending?.reference) {
-        setPendingRef(latestPending.reference);
       }
     } catch {
       // ignore
@@ -115,48 +117,54 @@ export function ProfileAndRulesView({
     }
   }
 
-  async function handleInitializePlan() {
-    setPayBusy(true);
+  function handlePickRenewalReceipt(e: React.ChangeEvent<HTMLInputElement>) {
     setErr(null);
     setFeedback(null);
-    try {
-      const res = await apiFetch('/subscriptions/initialize', {
-        method: 'POST',
-        body: JSON.stringify({ planCode: selectedPlanCode }),
-      });
-      setPendingRef(res.reference);
-      if (res.authorizationUrl) {
-        window.open(res.authorizationUrl, '_blank', 'noopener,noreferrer');
-      }
-      setFeedback(
-        `Payment reference ${res.reference} created (Pending). Click "Verify & Activate Plan" once paid.`
-      );
-      await loadAll();
-    } catch (e: any) {
-      setErr(e.message);
-    } finally {
-      setPayBusy(false);
+    const f = e.target.files?.[0];
+    if (!f) return;
+    if (!['image/jpeg', 'image/jpg', 'image/png', 'image/webp'].includes(f.type.toLowerCase())) {
+      setErr('Please select a JPG, JPEG, PNG, or WebP payment screenshot.');
+      return;
     }
+    if (f.size > 5 * 1024 * 1024) {
+      setErr('Payment screenshot must be 5 MB or smaller.');
+      return;
+    }
+    setReceiptFile(f);
+    const reader = new FileReader();
+    reader.onload = () => {
+      setReceiptPreview(typeof reader.result === 'string' ? reader.result : '');
+    };
+    reader.readAsDataURL(f);
   }
 
-  async function handleVerifyPlan() {
-    if (!pendingRef) return;
+  async function handleSubmitRenewalReceipt() {
+    if (!receiptFile || !receiptPreview) {
+      setErr('Please choose a screenshot of your bank transfer first.');
+      return;
+    }
     setPayBusy(true);
     setErr(null);
     setFeedback(null);
     try {
-      const res = await apiFetch('/subscriptions/verify', {
+      const res = await apiFetch('/payments/submit-receipt', {
         method: 'POST',
-        body: JSON.stringify({ reference: pendingRef }),
+        body: JSON.stringify({
+          planCode: selectedPlanCode,
+          fileName: receiptFile.name,
+          mimeType: receiptFile.type,
+          imageDataUrl: receiptPreview,
+        }),
       });
       if (res.token) setStoredToken(res.token);
-      if (res.user) onUpdatedUser(res.user);
-      setPendingRef('');
-      setFeedback(res.message);
+      setReceiptFile(null);
+      setReceiptPreview('');
+      setFeedback(res.message || 'Renewal receipt uploaded and queued for Founder verification.');
+      const me = await apiFetch('/auth/me');
+      if (me?.user) onUpdatedUser(me.user);
       await loadAll();
     } catch (e: any) {
       setErr(e.message);
-      await loadAll();
     } finally {
       setPayBusy(false);
     }
@@ -476,72 +484,152 @@ export function ProfileAndRulesView({
           )}
 
           {activeQuote && (
-            <div className="p-4 rounded-xl bg-slate-950/80 border border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-4 text-xs">
-              <div className="space-y-1">
-                <div className="font-semibold text-white text-sm">
-                  {activeQuote.plan.label} ({activeQuote.plan.durationDays} days) — ₦
-                  {Number(activeQuote.payableAmountNgn).toLocaleString()}
-                </div>
-                <div className="text-slate-400">
-                  {activeQuote.planSavingsNgn > 0
-                    ? `Saves ₦${Number(activeQuote.planSavingsNgn).toLocaleString()} vs monthly rate`
-                    : 'Standard 30-day billing cycle'}
-                  {activeQuote.multiAccountDiscountPct > 0
-                    ? ` · Includes ${activeQuote.multiAccountDiscountPct}% multi-account discount`
-                    : ''}
+            <div className="p-4 rounded-xl bg-slate-950/80 border border-slate-800 space-y-4 text-xs">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <div className="space-y-1">
+                  <div className="font-semibold text-white text-sm">
+                    {activeQuote.plan.label} ({activeQuote.plan.durationDays} days) — ₦
+                    {Number(activeQuote.payableAmountNgn).toLocaleString()}
+                  </div>
+                  <div className="text-slate-400">
+                    {activeQuote.planSavingsNgn > 0
+                      ? `Saves ₦${Number(activeQuote.planSavingsNgn).toLocaleString()} vs monthly rate`
+                      : 'Standard 30-day billing cycle'}
+                    {activeQuote.multiAccountDiscountPct > 0
+                      ? ` · Includes ${activeQuote.multiAccountDiscountPct}% multi-account discount`
+                      : ''}
+                  </div>
                 </div>
               </div>
 
-              <div className="flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  disabled={payBusy}
-                  onClick={handleInitializePlan}
-                  className="px-3.5 py-2 rounded-xl border border-slate-700 hover:border-slate-500 text-white font-semibold"
-                >
-                  {payBusy ? 'Processing…' : 'Initialize Renewal'}
-                </button>
-                {pendingRef && (
-                  <button
-                    type="button"
-                    disabled={payBusy}
-                    onClick={handleVerifyPlan}
-                    className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white keep-white font-semibold"
-                  >
-                    Verify &amp; Activate Plan
-                  </button>
-                )}
-              </div>
+              {/* Bank Transfer Instructions */}
+              {(() => {
+                const bank = plansPayload?.bankTransferConfig || {
+                  accountName: 'GEN V TECHNOLOGIES',
+                  bankName: 'Example Bank',
+                  accountNumber: '0123456789',
+                  instructions:
+                    'Make payment to the bank account displayed above. After completing your transfer, upload a screenshot of your successful payment for verification.',
+                };
+                return (
+                  <div className="p-3.5 rounded-xl bg-slate-900/70 border border-slate-800 space-y-3">
+                    <div className="flex items-center gap-1.5 font-bold text-amber-400 uppercase tracking-wider text-[11px]">
+                      <Building2 className="w-3.5 h-3.5" />
+                      <span>Manual Bank Transfer Account</span>
+                    </div>
+                    <div className="grid sm:grid-cols-3 gap-2.5">
+                      <div className="p-2.5 rounded-lg bg-slate-950 border border-slate-800">
+                        <div className="text-[10px] text-slate-400">Bank Name</div>
+                        <div className="font-bold text-white mt-0.5">{bank.bankName}</div>
+                      </div>
+                      <div className="p-2.5 rounded-lg bg-slate-950 border border-slate-800">
+                        <div className="text-[10px] text-slate-400">Account Name</div>
+                        <div className="font-bold text-white mt-0.5">{bank.accountName}</div>
+                      </div>
+                      <div className="p-2.5 rounded-lg bg-slate-950 border border-slate-800 flex items-center justify-between gap-2">
+                        <div>
+                          <div className="text-[10px] text-slate-400">Account Number</div>
+                          <div className="font-black font-mono text-emerald-300 mt-0.5">
+                            {bank.accountNumber}
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            try {
+                              await navigator.clipboard.writeText(bank.accountNumber);
+                              setCopiedAcct(true);
+                              setTimeout(() => setCopiedAcct(false), 2000);
+                            } catch {
+                              // ignore
+                            }
+                          }}
+                          className="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-[11px] font-semibold text-white inline-flex items-center gap-1"
+                        >
+                          {copiedAcct ? (
+                            <>
+                              <Check className="w-3 h-3 text-emerald-400" /> Copied
+                            </>
+                          ) : (
+                            <>
+                              <Copy className="w-3 h-3" /> Copy
+                            </>
+                          )}
+                        </button>
+                      </div>
+                    </div>
+                    <p className="text-[11px] text-slate-300 leading-relaxed">{bank.instructions}</p>
+
+                    <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 pt-1">
+                      <label className="flex-1 px-3 py-2 rounded-xl border border-dashed border-slate-700 hover:border-rose-500/60 cursor-pointer flex items-center gap-2 text-slate-200">
+                        <Upload className="w-4 h-4 text-rose-400 shrink-0" />
+                        <span className="truncate">
+                          {receiptFile
+                            ? receiptFile.name
+                            : 'Choose renewal transfer screenshot (JPG/PNG/WebP)'}
+                        </span>
+                        <input
+                          type="file"
+                          accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp"
+                          onChange={handlePickRenewalReceipt}
+                          className="hidden"
+                        />
+                      </label>
+                      <button
+                        type="button"
+                        disabled={payBusy || !receiptFile}
+                        onClick={handleSubmitRenewalReceipt}
+                        className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white keep-white font-semibold whitespace-nowrap"
+                      >
+                        {payBusy ? 'Uploading…' : 'Upload Renewal Proof'}
+                      </button>
+                    </div>
+
+                    {receiptPreview && (
+                      <div className="rounded-lg border border-slate-800 bg-black/50 p-2 max-h-48 flex justify-center">
+                        <img
+                          src={receiptPreview}
+                          alt="Renewal screenshot preview"
+                          className="max-h-44 object-contain rounded"
+                        />
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
             </div>
           )}
 
           <div className="space-y-2 pt-2">
-            <div className="text-xs font-semibold text-slate-300">Payment History</div>
-            {(plansPayload?.payments || accountDetails?.payments || []).map((pay: any) => (
+            <div className="text-xs font-semibold text-slate-300">Payment Submissions &amp; History</div>
+            {(plansPayload?.submissions || []).map((sub: any) => (
               <div
-                key={pay.id}
+                key={sub.id}
                 className="p-3 rounded-xl bg-slate-950/70 border border-slate-800 flex items-center justify-between text-xs studio-surface-muted"
               >
                 <div>
                   <div className="font-medium text-slate-200">
-                    ₦{Number(pay.amount_ngn || 1000).toLocaleString()} ·{' '}
-                    {pay.plan_code || 'MONTHLY'} ({pay.provider})
+                    ₦{Number(sub.amount_ngn || 1000).toLocaleString()} · {sub.plan_label} (Bank Transfer)
                   </div>
-                  <div className="text-[11px] text-slate-500 font-mono">
-                    {pay.reference}
-                    {pay.billing_period_end ? ` · Until ${String(pay.billing_period_end).slice(0, 10)}` : ''}
+                  <div className="text-[11px] text-slate-500">
+                    Submitted {new Date(sub.submitted_at).toLocaleString()}
+                    {sub.rejection_reason ? ` · Reason: ${sub.rejection_reason}` : ''}
                   </div>
                 </div>
                 <span
                   className={`px-2 py-0.5 rounded font-medium ${
-                    pay.status === 'SUCCESSFUL' || pay.status === 'PAID'
+                    sub.verification_status === 'APPROVED'
                       ? 'bg-emerald-500/12 text-emerald-400'
-                      : pay.status === 'FAILED' || pay.status === 'EXPIRED'
+                      : sub.verification_status === 'REJECTED'
                       ? 'bg-rose-500/12 text-rose-400'
                       : 'bg-amber-500/12 text-amber-400'
                   }`}
                 >
-                  {pay.status === 'PAID' ? 'SUCCESSFUL' : pay.status}
+                  {sub.verification_status === 'PENDING_VERIFICATION'
+                    ? 'Pending Verification'
+                    : sub.verification_status === 'APPROVED'
+                    ? 'Approved'
+                    : 'Rejected'}
                 </span>
               </div>
             ))}

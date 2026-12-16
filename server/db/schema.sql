@@ -8,6 +8,7 @@ CREATE TABLE IF NOT EXISTS users (
   email TEXT NOT NULL UNIQUE,
   password_hash TEXT NOT NULL,
   google_id TEXT UNIQUE,
+  supabase_auth_id UUID UNIQUE,
   primary_account_id UUID REFERENCES users(id) ON DELETE SET NULL,
   account_sequence INTEGER NOT NULL DEFAULT 1,
   email_verified BOOLEAN NOT NULL DEFAULT FALSE,
@@ -18,6 +19,19 @@ CREATE TABLE IF NOT EXISTS users (
   last_login_at TIMESTAMPTZ,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS google_identities (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id UUID NOT NULL UNIQUE REFERENCES users(id) ON DELETE CASCADE,
+  google_sub TEXT NOT NULL UNIQUE,
+  email TEXT NOT NULL,
+  email_verified BOOLEAN NOT NULL DEFAULT TRUE,
+  full_name TEXT NOT NULL DEFAULT '',
+  avatar_url TEXT,
+  scopes_granted TEXT NOT NULL DEFAULT 'openid email profile',
+  last_authenticated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
 CREATE TABLE IF NOT EXISTS roles (
@@ -108,10 +122,10 @@ CREATE TABLE IF NOT EXISTS creator_profiles (
   reciprocity_balance INTEGER NOT NULL DEFAULT 0,
   referral_value_earned INTEGER NOT NULL DEFAULT 0,
   current_rank TEXT NOT NULL DEFAULT 'Seed' CHECK (current_rank IN ('Seed', 'Spark', 'Riser', 'Builder', 'Trailblazer', 'Icon')),
-  membership_status TEXT NOT NULL DEFAULT 'PENDING' CHECK (membership_status IN ('PENDING', 'ACTIVE', 'PAST_DUE', 'EXPIRED', 'WAIVED')),
+  membership_status TEXT NOT NULL DEFAULT 'PENDING_VERIFICATION' CHECK (membership_status IN ('PENDING', 'PENDING_VERIFICATION', 'REJECTED', 'ACTIVE', 'PAST_DUE', 'EXPIRED', 'WAIVED')),
   subscription_plan TEXT NOT NULL DEFAULT 'MONTHLY',
   subscription_expires_at TIMESTAMPTZ,
-  membership_approved_at TIMESTAMPTZ DEFAULT NOW(),
+  membership_approved_at TIMESTAMPTZ,
   target_completion_date DATE DEFAULT (CURRENT_DATE + INTERVAL '360 days'),
   open_to_collab BOOLEAN NOT NULL DEFAULT TRUE,
   open_to_mentor BOOLEAN NOT NULL DEFAULT FALSE,
@@ -161,9 +175,10 @@ CREATE TABLE IF NOT EXISTS youtube_channels (
   category TEXT DEFAULT 'Entertainment',
   thumbnail_url TEXT,
   verification_mode TEXT NOT NULL DEFAULT 'OAUTH_API' CHECK (verification_mode IN ('OAUTH_API', 'PUBLIC_API', 'MANUAL_ADMIN')),
-  verification_status TEXT NOT NULL DEFAULT 'VERIFIED' CHECK (verification_status IN ('PENDING', 'VERIFIED', 'REJECTED')),
+  verification_status TEXT NOT NULL DEFAULT 'PENDING' CHECK (verification_status IN ('PENDING', 'VERIFIED', 'REJECTED')),
   google_oauth_verified BOOLEAN NOT NULL DEFAULT FALSE,
   oauth_token_encrypted TEXT,
+  verified_at TIMESTAMPTZ,
   subscribers_count INTEGER NOT NULL DEFAULT 0,
   watch_hours INTEGER NOT NULL DEFAULT 0,
   shorts_views INTEGER NOT NULL DEFAULT 0,
@@ -364,7 +379,7 @@ CREATE TABLE IF NOT EXISTS ranking (
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
--- 9. Membership Subscriptions (4 Plans + Multi-Account Discount Support)
+-- 9. Membership Subscriptions & Manual Bank Transfer Payment Submissions (4 Plans + Multi-Account Discount Support)
 CREATE TABLE IF NOT EXISTS subscription_payments (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -376,12 +391,61 @@ CREATE TABLE IF NOT EXISTS subscription_payments (
   discount_amount_ngn INTEGER NOT NULL DEFAULT 0,
   amount_ngn INTEGER NOT NULL DEFAULT 1000,
   currency TEXT NOT NULL DEFAULT 'NGN',
-  provider TEXT NOT NULL DEFAULT 'PAYSTACK' CHECK (provider IN ('PAYSTACK', 'MANUAL_ADMIN', 'DEMO_GRANT', 'VERIFIED_GATEWAY')),
+  provider TEXT NOT NULL DEFAULT 'MANUAL_BANK_TRANSFER' CHECK (provider IN ('MANUAL_BANK_TRANSFER', 'MANUAL_ADMIN')),
   reference TEXT NOT NULL UNIQUE,
   billing_period_start DATE NOT NULL DEFAULT CURRENT_DATE,
   billing_period_end DATE NOT NULL DEFAULT (CURRENT_DATE + INTERVAL '30 days'),
   status TEXT NOT NULL DEFAULT 'PENDING' CHECK (status IN ('PENDING', 'SUCCESSFUL', 'PAID', 'FAILED', 'EXPIRED')),
   verified_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS payment_submissions (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  user_email TEXT NOT NULL,
+  plan_code TEXT NOT NULL CHECK (plan_code IN ('MONTHLY', 'QUARTERLY', 'SIX_MONTHS', 'ANNUAL')),
+  plan_label TEXT NOT NULL,
+  duration_days INTEGER NOT NULL DEFAULT 30 CHECK (duration_days > 0),
+  base_amount_ngn INTEGER NOT NULL DEFAULT 1000,
+  savings_ngn INTEGER NOT NULL DEFAULT 0,
+  discount_pct NUMERIC(5,2) NOT NULL DEFAULT 0,
+  discount_amount_ngn INTEGER NOT NULL DEFAULT 0,
+  amount_ngn INTEGER NOT NULL CHECK (amount_ngn >= 0),
+  currency TEXT NOT NULL DEFAULT 'NGN',
+  bank_name_snapshot TEXT NOT NULL,
+  bank_account_name_snapshot TEXT NOT NULL,
+  bank_account_number_snapshot TEXT NOT NULL,
+  receipt_storage_bucket TEXT NOT NULL DEFAULT 'payment-receipts',
+  receipt_storage_path TEXT NOT NULL,
+  receipt_file_name TEXT NOT NULL,
+  receipt_mime_type TEXT NOT NULL CHECK (receipt_mime_type IN ('image/jpeg', 'image/png', 'image/webp')),
+  receipt_size_bytes INTEGER NOT NULL CHECK (receipt_size_bytes > 0 AND receipt_size_bytes <= 5242880),
+  verification_status TEXT NOT NULL DEFAULT 'PENDING_VERIFICATION' CHECK (verification_status IN ('PENDING_VERIFICATION', 'APPROVED', 'REJECTED')),
+  rejection_reason TEXT,
+  reviewed_by_founder_id UUID REFERENCES users(id) ON DELETE SET NULL,
+  reviewed_at TIMESTAMPTZ,
+  submitted_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  CHECK ((verification_status <> 'REJECTED') OR (rejection_reason IS NOT NULL AND length(btrim(rejection_reason)) > 0)),
+  CHECK ((verification_status = 'PENDING_VERIFICATION') OR (reviewed_by_founder_id IS NOT NULL AND reviewed_at IS NOT NULL))
+);
+
+CREATE TABLE IF NOT EXISTS payment_verification_history (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  payment_submission_id UUID NOT NULL REFERENCES payment_submissions(id) ON DELETE CASCADE,
+  user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  actor_user_id UUID REFERENCES users(id) ON DELETE SET NULL,
+  action TEXT NOT NULL CHECK (action IN ('SUBMITTED', 'RESUBMITTED', 'APPROVED', 'REJECTED')),
+  previous_status TEXT,
+  new_status TEXT NOT NULL CHECK (new_status IN ('PENDING_VERIFICATION', 'APPROVED', 'REJECTED')),
+  note TEXT NOT NULL DEFAULT '',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS payment_receipt_blobs (
+  payment_submission_id UUID PRIMARY KEY REFERENCES payment_submissions(id) ON DELETE CASCADE,
+  encrypted_base64 TEXT NOT NULL,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
@@ -707,4 +771,9 @@ CREATE INDEX IF NOT EXISTS idx_video_logs_user ON video_logs(user_id, published_
 CREATE INDEX IF NOT EXISTS idx_weekly_reviews_reviewer ON weekly_video_reviews(reviewer_user_id, week_start);
 CREATE INDEX IF NOT EXISTS idx_referrals_referrer ON referrals(referrer_user_id, status);
 CREATE INDEX IF NOT EXISTS idx_profiles_phone_hash ON profiles(phone_hash);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_youtube_channels_channel_id ON youtube_channels(channel_id) WHERE channel_id IS NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_one_pending_payment_submission_per_user ON payment_submissions(user_id) WHERE verification_status = 'PENDING_VERIFICATION';
+CREATE INDEX IF NOT EXISTS idx_payment_submissions_status_submitted ON payment_submissions(verification_status, submitted_at DESC);
+CREATE INDEX IF NOT EXISTS idx_payment_submissions_user ON payment_submissions(user_id, submitted_at DESC);
+CREATE INDEX IF NOT EXISTS idx_payment_verification_history_submission ON payment_verification_history(payment_submission_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_users_primary_account ON users(primary_account_id);

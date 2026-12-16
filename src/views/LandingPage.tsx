@@ -19,43 +19,27 @@ import {
   ShieldCheck,
 } from 'lucide-react';
 import { BrandLogo } from '../components/BrandLogo';
-import {
-  GoogleOAuthConsentModal,
-  PasswordInput,
-} from '../components/GoogleOAuthAndPassword';
+import { GoogleAuthButton } from '../components/GoogleOAuthAndPassword';
 import { HeroLiveReactions } from '../components/HeroLiveReactions';
-import { apiFetch, setStoredToken } from '../lib/api';
 
 interface LandingProps {
   overview: any;
-  onAuthenticated: (user: any) => void;
+  onAuthenticated?: (user: any) => void;
   theme: 'dark' | 'light';
   onToggleTheme: () => void;
   initialAuthError?: string;
 }
 
 export function LandingPage({
-  overview,
-  onAuthenticated,
+  overview: _overview,
   theme,
   onToggleTheme,
   initialAuthError = '',
 }: LandingProps) {
   const [authModalOpen, setAuthModalOpen] = useState(Boolean(initialAuthError));
-  const [authMode, setAuthMode] = useState<'login' | 'register' | 'reset'>('register');
-  const [email, setEmail] = useState('');
-  const [password, setPassword] = useState('');
+  const [authMode, setAuthMode] = useState<'login' | 'register'>('register');
   const [referrerPhone, setReferrerPhone] = useState('');
-  const [resetCode, setResetCode] = useState('');
-  const [sandboxResetHint, setSandboxResetHint] = useState<string | null>(null);
-  const [authLoading, setAuthLoading] = useState(false);
   const [authError, setAuthError] = useState<string | null>(initialAuthError || null);
-  const [authNotice, setAuthNotice] = useState<string | null>(null);
-
-  // Google OAuth state
-  const [oauthStateToken, setOauthStateToken] = useState('');
-  const [oauthIntent, setOauthIntent] = useState<'register' | 'login'>('register');
-  const [oauthConsentOpen, setOauthConsentOpen] = useState(false);
 
   // Interactive growth calculator state
   // Toggle 1: Subscribers (0-1000) -> Days (3 subs/day) & Monetization % (1000 = 100%)
@@ -66,76 +50,6 @@ export function LandingPage({
   const calcDays = Math.ceil(calcSubs / 3);
   const calcWeeks = Math.round(calcViewers / 2);
   const monetizationPct = Number(((calcSubs / 1000) * 100).toFixed(1));
-
-  async function handleAuthSubmit(e: React.FormEvent) {
-    e.preventDefault();
-    setAuthLoading(true);
-    setAuthError(null);
-    setAuthNotice(null);
-    try {
-      if (authMode === 'register') {
-        await handleGoogleAuth('register');
-      } else if (authMode === 'login') {
-        const res = await apiFetch('/auth/login', {
-          method: 'POST',
-          body: JSON.stringify({ email: email.trim(), password }),
-        });
-        setStoredToken(res.token);
-        onAuthenticated(res.user);
-      } else {
-        if (!resetCode) {
-          const res = await apiFetch('/auth/forgot-password', {
-            method: 'POST',
-            body: JSON.stringify({ email: email.trim() }),
-          });
-          setAuthNotice(res.message);
-          if (res.sandboxResetCode) {
-            setSandboxResetHint(res.sandboxResetCode);
-            setResetCode(res.sandboxResetCode);
-          }
-        } else {
-          const res = await apiFetch('/auth/reset-password', {
-            method: 'POST',
-            body: JSON.stringify({ token: resetCode, newPassword: password }),
-          });
-          setAuthNotice(res.message);
-          setAuthMode('login');
-          setResetCode('');
-          setSandboxResetHint(null);
-        }
-      }
-    } catch (err: any) {
-      setAuthError(err.message);
-    } finally {
-      setAuthLoading(false);
-    }
-  }
-
-  async function handleGoogleAuth(intent: 'register' | 'login') {
-    setAuthError(null);
-    setAuthNotice(null);
-    setAuthLoading(true);
-    try {
-      const res = await apiFetch('/auth/google/init', {
-        method: 'POST',
-        body: JSON.stringify({
-          intent,
-          referrerPhone: intent === 'register' ? referrerPhone.trim() : undefined,
-        }),
-      });
-      if (res.configured && res.authUrl) {
-        window.location.assign(res.authUrl);
-        return;
-      }
-      setOauthIntent(intent);
-      setOauthStateToken(res.state || '');
-      setOauthConsentOpen(true);
-    } catch (err: any) {
-      setAuthError(err.message);
-    } finally {
-      setAuthLoading(false);
-    }
-  }
 
   return (
     <div className="min-h-screen studio-bg bg-[#090A0F] text-slate-100">
@@ -549,7 +463,7 @@ export function LandingPage({
         </div>
       </footer>
 
-      {/* Auth Modal (Mandatory Google OAuth Registration / Sign In / Reset Password) */}
+      {/* Auth Modal (Real Google OAuth 2.0 + OpenID Connect Sign In / Create Account) */}
       {authModalOpen && (
         <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
           <div className="w-full max-w-md rounded-2xl border border-slate-800 bg-[#11131C] p-6 shadow-2xl studio-surface">
@@ -563,15 +477,14 @@ export function LandingPage({
               </button>
             </div>
 
-            <div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-slate-950 border border-slate-800 mb-5 text-[11px] sm:text-xs font-bold studio-surface-muted">
+            <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-slate-950 border border-slate-800 mb-5 text-xs font-bold studio-surface-muted">
               <button
                 type="button"
                 onClick={() => {
                   setAuthMode('register');
                   setAuthError(null);
-                  setAuthNotice(null);
                 }}
-                className={`py-2 px-1.5 rounded-lg transition leading-tight ${
+                className={`py-2.5 px-2 rounded-lg transition leading-tight ${
                   authMode === 'register' ? 'bg-rose-600 text-white keep-white' : 'text-slate-400'
                 }`}
               >
@@ -582,52 +495,30 @@ export function LandingPage({
                 onClick={() => {
                   setAuthMode('login');
                   setAuthError(null);
-                  setAuthNotice(null);
                 }}
-                className={`py-2 px-1.5 rounded-lg transition leading-tight ${
+                className={`py-2.5 px-2 rounded-lg transition leading-tight ${
                   authMode === 'login' ? 'bg-rose-600 text-white keep-white' : 'text-slate-400'
                 }`}
               >
                 Sign in
               </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setAuthMode('reset');
-                  setAuthError(null);
-                  setAuthNotice(null);
-                }}
-                className={`py-2 px-1.5 rounded-lg transition leading-tight ${
-                  authMode === 'reset' ? 'bg-rose-600 text-white keep-white' : 'text-slate-400'
-                }`}
-              >
-                Reset Password
-              </button>
             </div>
 
             {authError && (
-              <div className="mb-4 p-3 rounded-xl bg-rose-500/15 border border-rose-500/40 text-xs text-rose-300">
+              <div className="mb-4 p-3 rounded-xl bg-rose-500/15 border border-rose-500/40 text-xs text-rose-300 leading-relaxed">
                 {authError}
-              </div>
-            )}
-            {authNotice && (
-              <div className="mb-4 p-3 rounded-xl bg-emerald-500/15 border border-emerald-500/40 text-xs text-emerald-300">
-                {authNotice}
-                {sandboxResetHint && (
-                  <div className="mt-1 font-mono text-[11px]">Reset Code pre-filled: {sandboxResetHint}</div>
-                )}
               </div>
             )}
 
             {authMode === 'register' ? (
-              <form onSubmit={handleAuthSubmit} className="space-y-4">
+              <div className="space-y-4">
                 <div className="p-3.5 rounded-xl bg-slate-950/80 border border-slate-800 text-xs text-slate-300 space-y-1.5">
                   <div className="font-semibold text-white flex items-center gap-1.5">
                     <ShieldCheck className="w-4 h-4 text-emerald-400" />
-                    Google OAuth Account Creation
+                    Authentic Google Account Verification
                   </div>
                   <p className="text-slate-400 leading-relaxed">
-                    New GEN V creator accounts authenticate securely through Google OAuth 2.0 to verify identity and YouTube channel ownership. Your Google password is never requested or stored.
+                    Create your GEN V creator account using Google OAuth 2.0. You will be redirected directly to Google&apos;s official authorization screen — GEN V never asks for your Google password.
                   </p>
                 </div>
 
@@ -646,114 +537,39 @@ export function LandingPage({
                     />
                   </div>
                   <p className="text-[11px] text-slate-500 mt-1">
-                    Were you invited by an existing GEN V creator? Enter their registered phone number so they earn +1 referral value when you complete onboarding.
+                    Were you invited by an existing GEN V creator? Enter their registered phone number so they earn +1 referral credit once your subscription is verified.
                   </p>
                 </div>
 
-                <button
-                  type="submit"
-                  disabled={authLoading}
-                  className="w-full py-3 rounded-xl font-bold text-sm bg-gradient-to-r from-rose-600 to-red-500 text-white keep-white shadow-lg shadow-rose-600/25 hover:brightness-110 transition flex items-center justify-center gap-2"
-                >
-                  <span className="w-5 h-5 rounded bg-white text-slate-900 font-black text-xs inline-flex items-center justify-center">
-                    G
-                  </span>
-                  {authLoading ? 'Connecting Google OAuth…' : 'Continue with Google (OAuth 2.0)'}
-                </button>
-              </form>
+                <GoogleAuthButton
+                  intent="register"
+                  referrerPhone={referrerPhone.trim()}
+                  variant="brand"
+                  onError={(msg) => setAuthError(msg)}
+                />
+              </div>
             ) : (
-              <form onSubmit={handleAuthSubmit} className="space-y-3.5">
-                {authMode === 'login' && (
-                  <div className="pb-3 border-b border-slate-800">
-                    <button
-                      type="button"
-                      disabled={authLoading}
-                      onClick={() => handleGoogleAuth('login')}
-                      className="w-full py-2.5 rounded-xl bg-white text-slate-900 hover:bg-slate-100 text-xs font-bold flex items-center justify-center gap-2 transition"
-                    >
-                      <span className="font-black text-rose-600">G</span>
-                      Sign in with Google (OAuth 2.0)
-                    </button>
+              <div className="space-y-4">
+                <div className="p-3.5 rounded-xl bg-slate-950/80 border border-slate-800 text-xs text-slate-300 space-y-1.5">
+                  <div className="font-semibold text-white flex items-center gap-1.5">
+                    <ShieldCheck className="w-4 h-4 text-emerald-400" />
+                    Sign in to Your GEN V Account
                   </div>
-                )}
-
-                <div>
-                  <label className="block text-xs font-semibold text-slate-300 mb-1">Email Address *</label>
-                  <div className="relative">
-                    <Mail className="w-4 h-4 text-slate-500 absolute left-3 top-2.5" />
-                    <input
-                      type="email"
-                      required
-                      value={email}
-                      onChange={(e) => setEmail(e.target.value)}
-                      placeholder="you@creator.com"
-                      className="w-full pl-9 pr-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-sm focus:outline-none focus:border-rose-500"
-                    />
-                  </div>
+                  <p className="text-slate-400 leading-relaxed">
+                    Sign in securely with the Google account linked to your GEN V membership, Pod Leader, or Admin workspace.
+                  </p>
                 </div>
 
-                {authMode === 'reset' && sandboxResetHint && (
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-300 mb-1">Reset Code</label>
-                    <input
-                      type="text"
-                      required
-                      value={resetCode}
-                      onChange={(e) => setResetCode(e.target.value)}
-                      className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-sm font-mono"
-                    />
-                  </div>
-                )}
-
-                {(authMode !== 'reset' || Boolean(resetCode)) && (
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-300 mb-1">
-                      {authMode === 'reset' ? 'New Password (min 8 chars) *' : 'Password *'}
-                    </label>
-                    <div className="relative">
-                      <Lock className="w-4 h-4 text-slate-500 absolute left-3 top-2.5 z-10 pointer-events-none" />
-                      <PasswordInput
-                        required
-                        minLength={8}
-                        value={password}
-                        onChange={(e) => setPassword(e.target.value)}
-                        placeholder="••••••••"
-                        className="w-full pl-9 py-2 rounded-xl bg-slate-950 border border-slate-800 text-sm focus:outline-none focus:border-rose-500"
-                      />
-                    </div>
-                  </div>
-                )}
-
-                <button
-                  type="submit"
-                  disabled={authLoading}
-                  className="w-full py-2.5 rounded-xl font-bold text-sm bg-gradient-to-r from-rose-600 to-red-500 text-white keep-white shadow-lg shadow-rose-600/25 hover:brightness-110 transition"
-                >
-                  {authLoading
-                    ? 'Please wait…'
-                    : authMode === 'login'
-                    ? 'Sign in'
-                    : resetCode
-                    ? 'Confirm New Password'
-                    : 'Send Password Reset Code'}
-                </button>
-              </form>
+                <GoogleAuthButton
+                  intent="login"
+                  variant="light"
+                  onError={(msg) => setAuthError(msg)}
+                />
+              </div>
             )}
           </div>
         </div>
       )}
-
-      <GoogleOAuthConsentModal
-        open={oauthConsentOpen}
-        stateToken={oauthStateToken}
-        intent={oauthIntent}
-        onClose={() => setOauthConsentOpen(false)}
-        onSuccess={(loggedInUser) => {
-          setOauthConsentOpen(false);
-          setAuthModalOpen(false);
-          onAuthenticated(loggedInUser);
-        }}
-      />
     </div>
   );
 }
