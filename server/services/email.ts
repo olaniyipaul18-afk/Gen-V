@@ -38,7 +38,7 @@ export interface SanitizedEmailConfigStatus {
 
 export interface EmailDispatchResult {
   sent: boolean;
-  status: 'SENT' | 'CAPTURED_MEMORY' | 'SKIPPED_DISABLED' | 'SKIPPED_UNCONFIGURED' | 'FAILED';
+  status: 'SENT' | 'CAPTURED_MEMORY' | 'SKIPPED_DISABLED' | 'SKIPPED_UNCONFIGURED' | 'SKIPPED_DUPLICATE' | 'FAILED';
   provider?: string;
   messageId?: string;
   error?: string;
@@ -343,7 +343,7 @@ export async function updateEmailNotificationConfig(
   return getEmailNotificationConfigStatus();
 }
 
-async function dispatchRawEmail(params: {
+export async function sendEmail(params: {
   userId?: string | null;
   to: string;
   subject: string;
@@ -485,7 +485,7 @@ async function dispatchRawEmail(params: {
   }
 }
 
-function wrapGenVEmailHtml(params: {
+export function wrapGenVEmailHtml(params: {
   badgeText: string;
   badgeColor: string;
   heading: string;
@@ -549,7 +549,7 @@ export async function sendWelcomeAwaitingApprovalEmail(params: {
       ? `${params.planLabel} (₦${Number(params.amountNgn).toLocaleString()})`
       : params.planLabel || 'GEN V Membership';
 
-  const subject = 'Welcome to GEN V — Your Payment Is Awaiting Approval';
+  const subject = 'Welcome to Gen V — Your Payment Is Awaiting Verification';
   const text = [
     `Welcome to GEN V, ${name}!`,
     '',
@@ -557,8 +557,8 @@ export async function sendWelcomeAwaitingApprovalEmail(params: {
     '',
     'Your account setup steps and payment receipt have been received.',
     '',
-    `Payment Status (${planSummary}): Awaiting Approval`,
-    'Your payment is currently awaiting approval. Access to sign in and enter your GEN V dashboard will be granted as soon as your payment is approved, and you will be notified via this email address.',
+    `Payment Status (${planSummary}): Awaiting Verification`,
+    'Your payment is currently awaiting verification by our team. You will be able to sign in and enter your GEN V dashboard as soon as this verification is completed, and you will be notified via this email address.',
     '',
     `Platform URL: ${origin}`,
     '',
@@ -575,26 +575,26 @@ export async function sendWelcomeAwaitingApprovalEmail(params: {
     </p>
     <div style="padding:16px 18px;border-radius:14px;background-color:#1c1917;border:1px solid #f59e0b55;margin:18px 0;">
       <div style="font-size:12px;font-weight:800;text-transform:uppercase;letter-spacing:0.5px;color:#fbbf24;margin-bottom:6px;">
-        Payment Awaiting Approval
+        Payment Awaiting Verification
       </div>
       <div style="color:#fde68a;font-size:13.5px;line-height:1.6;">
-        Your payment is currently awaiting approval. Access to sign in and enter your GEN V dashboard will be granted as soon as your payment is approved, and you will be notified via this email address (<strong>${escapeHtml(params.toEmail)}</strong>).
+        Your payment is currently awaiting verification by our team. You will be able to sign in and enter your GEN V dashboard as soon as verification is completed, and you will be notified at this email address (<strong>${escapeHtml(params.toEmail)}</strong>).
       </div>
     </div>
     <p style="margin:14px 0 0;">
-      Keep an eye on your inbox — as soon as a Founder confirms your transfer, we will email you right away so you can sign in and start growing!
+      Keep an eye on your inbox — as soon as a Founder completes verification of your payment, we will email you right away so you can sign in and start growing!
     </p>
   `;
 
-  return dispatchRawEmail({
+  return sendEmail({
     userId: params.userId,
     to: params.toEmail,
     subject,
     text,
     html: wrapGenVEmailHtml({
-      badgeText: 'Awaiting Approval',
+      badgeText: 'Awaiting Verification',
       badgeColor: '#d97706',
-      heading: `Welcome to GEN V, ${name}!`,
+      heading: `Welcome to Gen V, ${name}!`,
       bodyHtml,
     }),
     template: 'WELCOME_PAYMENT_AWAITING_APPROVAL',
@@ -617,7 +617,7 @@ export async function sendPaymentApprovedEmail(params: {
   const origin = resolveProductionOrigin(params.appOrigin || 'https://gen-v-nine.vercel.app');
   const formattedAmount = `₦${Number(params.amountNgn || 0).toLocaleString()}`;
 
-  const subject = 'Payment Approved — Sign In to Your GEN V Dashboard!';
+  const subject = 'Your Gen V Payment Has Been Verified — You\'re In!';
   const text = [
     `Hello ${name},`,
     '',
@@ -645,7 +645,7 @@ export async function sendPaymentApprovedEmail(params: {
     </p>
   `;
 
-  return dispatchRawEmail({
+  return sendEmail({
     userId: params.userId,
     to: params.toEmail,
     subject,
@@ -680,7 +680,7 @@ export async function sendFounderTestEmail(params: {
       <br />• <strong>Payment Approved — Sign In to Dashboard</strong> emails as soon as a Founder approves their payment
     </p>
   `;
-  return dispatchRawEmail({
+  return sendEmail({
     userId: params.founderUserId,
     to: params.toEmail,
     subject,
@@ -695,4 +695,127 @@ export async function sendFounderTestEmail(params: {
     }),
     template: 'FOUNDER_TEST_EMAIL',
   });
+}
+
+// ---------------------------------------------------------------------------
+// Idempotency & Delivery Logging
+// ---------------------------------------------------------------------------
+
+/** Build a stable idempotency key so the same event never produces a duplicate email. */
+export function buildIdempotencyKey(prefix: string, parts: Array<string | number | null | undefined>): string {
+  const cleaned = parts
+    .map((p) => (p === null || p === undefined ? '' : String(p).trim().toLowerCase()))
+    .filter(Boolean);
+  return `${prefix}:${cleaned.join('|')}`;
+}
+
+interface TrackedEmailParams {
+  userId?: string | null;
+  to: string;
+  subject: string;
+  text: string;
+  html: string;
+  template: string;
+  idempotencyKey: string;
+  relatedEntityType?: string | null;
+  relatedEntityId?: string | null;
+}
+
+/** Returns true if this idempotency key was already successfully sent/captured (duplicate). */
+export async function isDuplicateEmail(idempotencyKey: string): Promise<boolean> {
+  try {
+    const res = await query<{ status: string }>(
+      `SELECT status FROM email_logs WHERE idempotency_key = $1`,
+      [idempotencyKey]
+    );
+    const row = res.rows[0];
+    if (!row) return false;
+    return ['SENT', 'CAPTURED_MEMORY'].includes(row.status);
+  } catch {
+    return false;
+  }
+}
+
+async function recordEmailOutcome(params: {
+  idempotencyKey: string;
+  recipientEmail: string;
+  recipientUserId?: string | null;
+  emailType: string;
+  relatedEntityType?: string | null;
+  relatedEntityId?: string | null;
+  status: string;
+  provider?: string | null;
+  messageId?: string | null;
+  failureReason?: string | null;
+  attempts?: number;
+}): Promise<void> {
+  await query(
+    `INSERT INTO email_logs (
+       idempotency_key, recipient_email, recipient_user_id, email_type,
+       related_entity_type, related_entity_id, status, provider, message_id,
+       failure_reason, attempts, retry_count, updated_at
+     ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, 0, NOW())
+     ON CONFLICT (idempotency_key) DO UPDATE SET
+       status = EXCLUDED.status,
+       provider = EXCLUDED.provider,
+       message_id = EXCLUDED.message_id,
+       failure_reason = EXCLUDED.failure_reason,
+       attempts = email_logs.attempts + 1,
+       updated_at = NOW()`,
+    [
+      params.idempotencyKey,
+      params.recipientEmail,
+      params.recipientUserId || null,
+      params.emailType,
+      params.relatedEntityType || null,
+      params.relatedEntityId || null,
+      params.status,
+      params.provider || null,
+      params.messageId || null,
+      params.failureReason || null,
+      params.attempts ?? 1,
+    ]
+  ).catch(() => {});
+}
+
+/**
+ * Send an email with idempotency + delivery logging.
+ * If the same idempotency key was already sent successfully, the email is skipped
+ * (preventing duplicate confirmation emails on resubmit / refresh / reprocess).
+ */
+export async function sendTrackedEmail(
+  params: TrackedEmailParams
+): Promise<EmailDispatchResult> {
+  if (await isDuplicateEmail(params.idempotencyKey)) {
+    return {
+      sent: false,
+      status: 'SKIPPED_DUPLICATE',
+      error: 'An email for this event was already sent.',
+    };
+  }
+
+  const result = await sendEmail({
+    userId: params.userId,
+    to: params.to,
+    subject: params.subject,
+    text: params.text,
+    html: params.html,
+    template: params.template,
+  });
+
+  await recordEmailOutcome({
+    idempotencyKey: params.idempotencyKey,
+    recipientEmail: params.to,
+    recipientUserId: params.userId,
+    emailType: params.template,
+    relatedEntityType: params.relatedEntityType,
+    relatedEntityId: params.relatedEntityId,
+    status: result.status,
+    provider: result.provider,
+    messageId: result.messageId,
+    failureReason: result.error,
+    attempts: 1,
+  });
+
+  return result;
 }

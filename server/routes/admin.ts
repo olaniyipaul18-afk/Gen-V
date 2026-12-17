@@ -1030,7 +1030,13 @@ adminRouter.post('/admin/broadcast', async (req, res) => {
     messageType = 'BROADCAST',
     subject,
     body,
+    emailDelivery = 'in_app',
   } = req.body || {};
+
+  const validEmailDelivery = ['in_app', 'email', 'both'];
+  const cleanEmailDelivery = validEmailDelivery.includes(String(emailDelivery))
+    ? String(emailDelivery)
+    : 'in_app';
 
   const validScopes = [
     'ALL_CREATORS',
@@ -1076,8 +1082,8 @@ adminRouter.post('/admin/broadcast', async (req, res) => {
   const ins = await query<{ id: string }>(
     `INSERT INTO messages (
        sender_user_id, recipient_scope, recipient_user_id, subject, body,
-       message_type, approval_status, recipient_count
-     ) VALUES ($1, $2, $3, $4, $5, $6, 'PENDING_APPROVAL', 0)
+       message_type, approval_status, recipient_count, email_delivery
+     ) VALUES ($1, $2, $3, $4, $5, $6, 'PENDING_APPROVAL', 0, $7)
      RETURNING id`,
     [
       req.user!.id,
@@ -1086,6 +1092,7 @@ adminRouter.post('/admin/broadcast', async (req, res) => {
       cleanTitle,
       cleanBody,
       messageType === 'WARNING' || messageType === 'DIRECT' ? messageType : 'BROADCAST',
+      cleanEmailDelivery,
     ]
   );
 
@@ -1094,13 +1101,14 @@ adminRouter.post('/admin/broadcast', async (req, res) => {
     'SUBMIT_BROADCAST_FOR_APPROVAL',
     recipientUserId || null,
     'messages',
-    `${recipientScope}: "${cleanTitle}" submitted for Founder approval`,
-    { messageId: ins.rows[0].id, recipientScope }
+    `${recipientScope}: "${cleanTitle}" submitted for Founder approval (email delivery: ${cleanEmailDelivery})`,
+    { messageId: ins.rows[0].id, recipientScope, emailDelivery: cleanEmailDelivery }
   );
 
   res.status(201).json({
     id: ins.rows[0].id,
     approvalStatus: 'PENDING_APPROVAL',
+    emailDelivery: cleanEmailDelivery,
     message:
       'Broadcast submitted for Founder approval. It will ONLY be delivered to recipients once approved by a Founder.',
   });

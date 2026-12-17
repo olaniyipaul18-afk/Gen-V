@@ -42,6 +42,29 @@ export function LandingPage({
   const [authMode, setAuthMode] = useState<'login' | 'register'>('register');
   const [referrerPhone, setReferrerPhone] = useState('');
   const [authError, setAuthError] = useState<string | null>(initialAuthError || null);
+  const [forgotMode, setForgotMode] = useState(false);
+  const [forgotEmail, setForgotEmail] = useState('');
+  const [forgotStatus, setForgotStatus] = useState<string | null>(null);
+  const [forgotLoading, setForgotLoading] = useState(false);
+
+  async function handleForgotPassword(e: React.FormEvent) {
+    e.preventDefault();
+    setForgotStatus(null);
+    setForgotLoading(true);
+    try {
+      const res = await fetch('/api/auth/password/forgot', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: forgotEmail.trim() }),
+      });
+      const data = await res.json().catch(() => ({}));
+      setForgotStatus(data.message || 'If an account exists, a reset link has been sent.');
+    } catch {
+      setForgotStatus('Could not process the request. Please try again.');
+    } finally {
+      setForgotLoading(false);
+    }
+  }
 
   // Interactive growth calculator state
   // Toggle 1: Subscribers (0-1000) -> Days (3 subs/day) & Monetization % (1000 = 100%)
@@ -570,11 +593,67 @@ export function LandingPage({
                   </p>
                 </div>
 
-                <GoogleAuthButton
-                  intent="login"
-                  variant="light"
-                  onError={(msg) => setAuthError(msg)}
-                />
+                {forgotMode ? (
+                  <div className="space-y-4">
+                    <div className="p-3.5 rounded-xl bg-slate-950/80 border border-slate-800 text-xs text-slate-300 space-y-1.5">
+                      <div className="font-semibold text-white flex items-center gap-1.5">
+                        <Mail className="w-4 h-4 text-amber-400" />
+                        Reset Your Password
+                      </div>
+                      <p className="text-slate-400 leading-relaxed">
+                        Enter the email address linked to your GEN V account. We'll send a secure, time-limited reset link.
+                      </p>
+                    </div>
+                    <form onSubmit={handleForgotPassword} className="space-y-3">
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-300 mb-1">Email</label>
+                        <input
+                          type="email"
+                          required
+                          value={forgotEmail}
+                          onChange={(e) => setForgotEmail(e.target.value)}
+                          placeholder="you@example.com"
+                          className="w-full px-3 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-sm focus:outline-none focus:border-rose-500"
+                        />
+                      </div>
+                      {forgotStatus && (
+                        <div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-xs text-emerald-300">
+                          {forgotStatus}
+                        </div>
+                      )}
+                      <button
+                        type="submit"
+                        disabled={forgotLoading}
+                        className="w-full py-2.5 rounded-xl bg-rose-600 hover:bg-rose-500 disabled:opacity-60 text-white keep-white text-sm font-bold transition"
+                      >
+                        {forgotLoading ? 'Sending…' : 'Send reset link'}
+                      </button>
+                    </form>
+                    <button
+                      onClick={() => {
+                        setForgotMode(false);
+                        setForgotStatus(null);
+                      }}
+                      className="text-xs font-semibold text-slate-400 hover:text-white transition"
+                    >
+                      ← Back to sign in
+                    </button>
+                  </div>
+                ) : (
+                  <>
+                    <GoogleAuthButton
+                      intent="login"
+                      variant="light"
+                      onError={(msg) => setAuthError(msg)}
+                    />
+                    <button
+                      onClick={() => setForgotMode(true)}
+                      className="text-xs font-semibold text-slate-400 hover:text-rose-400 transition"
+                    >
+                      Forgot password?
+                    </button>
+                  </>
+                )}
               </div>
             )}
           </div>

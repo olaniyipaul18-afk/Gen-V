@@ -190,7 +190,7 @@ export function requireActiveSubscription(req: Request, res: Response, next: Nex
     res.status(403).json({
       code: 'PAYMENT_PENDING_VERIFICATION',
       error:
-        'Your payment is still under verification. Your account will become accessible once the Founder team confirms your payment.',
+        'Your payment is currently awaiting verification. You will receive an email once your payment has been confirmed.',
     });
     return;
   }

@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import {
   Activity,
   ArrowLeft,
+  Bell,
   Building2,
   CheckCircle2,
   CreditCard,
@@ -104,6 +105,17 @@ export function FoundersPortalView({ onExitPortal }: FoundersPortalProps) {
   const [emailTestBusy, setEmailTestBusy] = useState(false);
   const [emailTestResult, setEmailTestResult] = useState<string>('');
 
+  // Founder/Admin leader-notification recipient config
+  const [leaderEventTypes, setLeaderEventTypes] = useState<string[]>([
+    'waitlist_registration',
+    'payment_awaiting_verification',
+    'payment_verified',
+    'payment_rejected',
+  ]);
+  const [leaderRecipientIds, setLeaderRecipientIds] = useState<string[]>([]);
+  const [leaderNotifyBusy, setLeaderNotifyBusy] = useState(false);
+  const [leaderNotifyMsg, setLeaderNotifyMsg] = useState<string>('');
+
   // Create / Appoint New Admin state
   const [newAdminName, setNewAdminName] = useState('');
   const [newAdminEmail, setNewAdminEmail] = useState('');
@@ -194,6 +206,13 @@ export function FoundersPortalView({ onExitPortal }: FoundersPortalProps) {
       setEmailResendApiKey(ecfg.resendApiKey || '');
       setEmailTestTarget('');
       setEmailTestResult(ecfg.configured ? 'Configured — outbound emails are active.' : '');
+
+      // Populate leader-notification recipient config
+      const lcfg = res.leaderNotificationConfig || {};
+      if (Array.isArray(lcfg.eventTypes) && lcfg.eventTypes.length > 0) {
+        setLeaderEventTypes(lcfg.eventTypes as string[]);
+      }
+      setLeaderRecipientIds(Array.isArray(lcfg.recipientUserIds) ? (lcfg.recipientUserIds as string[]) : []);
     } catch (e: any) {
       setErrorMsg(e.message);
     } finally {
@@ -691,6 +710,31 @@ export function FoundersPortalView({ onExitPortal }: FoundersPortalProps) {
       await loadOverview();
     } catch (e: any) {
       setErrorMsg(e.message);
+    }
+  }
+
+  async function handleSaveLeaderNotifications(e: React.FormEvent) {
+    e.preventDefault();
+    setFeedback(null);
+    setErrorMsg(null);
+    setLeaderNotifyMsg('');
+    setLeaderNotifyBusy(true);
+    try {
+      const res = await foundersApiFetch('/founders/config/leader-notifications', {
+        method: 'PUT',
+        body: JSON.stringify({
+          eventTypes: leaderEventTypes,
+          recipientUserIds: leaderRecipientIds,
+        }),
+      });
+      setFeedback(res.message);
+      setLeaderNotifyMsg(res.message);
+      await loadOverview();
+    } catch (e: any) {
+      setErrorMsg(e.message);
+      setLeaderNotifyMsg(e.message);
+    } finally {
+      setLeaderNotifyBusy(false);
     }
   }
 
@@ -2133,6 +2177,85 @@ export function FoundersPortalView({ onExitPortal }: FoundersPortalProps) {
                   </div>
                 )}
               </div>
+            </form>
+
+            {/* Founder/Admin Leader Notifications — internal alerts on platform activity */}
+            <form
+              onSubmit={handleSaveLeaderNotifications}
+              className="p-6 rounded-2xl border border-amber-500/35 bg-[#11131C] space-y-4 studio-surface"
+            >
+              <div>
+                <h2 className="text-base font-semibold inline-flex items-center gap-2">
+                  <Bell className="w-4 h-4 text-amber-400" /> Leader Notification Recipients
+                </h2>
+                <p className="text-xs text-slate-400 mt-0.5">
+                  Choose which platform events notify Founders and Admins by email, and which specific leaders receive them.
+                  By default, Founders and Admin-tier accounts receive notifications for the events below.
+                </p>
+              </div>
+
+              <div>
+                <label className="block text-slate-300 font-semibold text-xs mb-2">Notify on these events</label>
+                <div className="flex flex-wrap gap-2">
+                  {[
+                    { id: 'waitlist_registration', label: 'New waitlist registration' },
+                    { id: 'payment_awaiting_verification', label: 'Payment awaiting verification' },
+                    { id: 'payment_verified', label: 'Payment verified' },
+                    { id: 'payment_rejected', label: 'Payment rejected' },
+                  ].map((ev) => (
+                    <label key={ev.id} className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl border border-slate-800 bg-slate-950 text-xs cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={leaderEventTypes.includes(ev.id)}
+                        onChange={(e) =>
+                          setLeaderEventTypes((prev) =>
+                            e.target.checked ? [...prev, ev.id] : prev.filter((x) => x !== ev.id)
+                          )
+                        }
+                        className="rounded border-slate-700"
+                      />
+                      <span className="text-slate-200">{ev.label}</span>
+                    </label>
+                  ))}
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-slate-300 font-semibold text-xs mb-1">
+                  Custom recipients <span className="text-slate-500 font-normal">(optional — leave empty for default)</span>
+                </label>
+                <p className="text-[11px] text-slate-500 mb-2">
+                  Enter specific user IDs to override the default (all Founders + Admins). Leave empty to notify every Founder and Admin-tier account.
+                </p>
+                <input
+                  type="text"
+                  value={leaderRecipientIds.join(', ')}
+                  onChange={(e) =>
+                    setLeaderRecipientIds(
+                      e.target.value
+                        .split(',')
+                        .map((s) => s.trim())
+                        .filter(Boolean)
+                    )
+                  }
+                  placeholder="e.g. user-uuid-1, user-uuid-2 (comma-separated)"
+                  className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 font-mono text-xs"
+                />
+              </div>
+
+              {leaderNotifyMsg && (
+                <div className="p-3 rounded-xl text-xs border bg-slate-950/80">
+                  {leaderNotifyMsg}
+                </div>
+              )}
+
+              <button
+                type="submit"
+                disabled={leaderNotifyBusy}
+                className="px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 disabled:opacity-60 text-slate-950 font-bold text-xs"
+              >
+                {leaderNotifyBusy ? 'Saving…' : 'Save Leader Notification Settings'}
+              </button>
             </form>
 
             <div className="grid lg:grid-cols-12 gap-6">

@@ -23,6 +23,7 @@ import {
 } from '../services/storage.js';
 import { lookupYouTubeChannel, resolveProductionOrigin } from '../services/youtube.js';
 import { sendWelcomeAwaitingApprovalEmail } from '../services/email.js';
+import { notifyLeaders } from '../services/leaderNotifications.js';
 import { isValidTimezone, validatePhoneNumber } from '../lib/validation.js';
 import { buildSessionPayload, resolveAndValidateReferrerPhone } from './auth.js';
 
@@ -869,6 +870,18 @@ onboardingRouter.post('/onboarding/step', requireAuth, async (req, res) => {
         membershipStatus: cur.membership_status,
         welcomeEmailStatus: emailDispatch.status,
       });
+
+      // Leadership alert: new account created + payment proof submitted, awaiting verification
+      try {
+        await notifyLeaders({
+          eventType: 'payment_awaiting_verification',
+          eventLabel: 'Payment Awaiting Verification',
+          details: `${cur.full_name || cur.display_name || cur.email} (${cur.email}) submitted payment proof for ${activeOrPendingSubmission?.plan_label || 'GEN V'} and is awaiting verification.`,
+          appOrigin,
+        });
+      } catch (leaderErr: any) {
+        console.error('[onboarding] leader notification failed:', leaderErr?.message || leaderErr);
+      }
 
       // Hold login access until Founder approves payment!
       res.clearCookie('genv_session', { path: '/' });

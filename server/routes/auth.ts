@@ -25,6 +25,8 @@ import {
   logActivity,
 } from '../services/engine.js';
 import { issueFreshSessionToken } from '../services/sessionSnapshot.js';
+import { sendPasswordResetEmail } from '../services/emailTemplates.js';
+import { validateEmail } from '../lib/validation.js';
 import {
   buildGoogleOAuthUrl,
   exchangeGoogleOAuthCode,
@@ -1037,6 +1039,132 @@ authRouter.post('/auth/supabase/exchange', async (req, res) => {
     res.json({ token, user: sessionUser });
   } catch (err: any) {
     res.status(400).json({ error: err.message || 'YouTube verification failed.' });
+  }
+});
+
+// ---------------------------------------------------------------------------
+// Password Reset (Resend-delivered, single-use, time-limited tokens)
+// ---------------------------------------------------------------------------
+const RESET_TOKEN_TTL_MS = 60 * 60 * 1000; // 1 hour
+
+function hashResetToken(token: string): string {
+  return crypto.createHash('sha256').update(token).digest('hex');
+}
+
+function resolveAppOrigin(req: any): string {
+  const proto = String(req.headers['x-forwarded-proto'] || req.protocol || 'https')
+    .split(',')[0]
+    .trim();
+  const host = String(req.headers['x-forwarded-host'] || req.headers.host || 'gen-v-nine.vercel.app')
+    .split(',')[0]
+    .trim();
+  return `${proto}://${host}`;
+}
+
+authRouter.post('/auth/password/forgot', async (req, res) => {
+  const emailCheck = validateEmail(req.body?.email);
+  if (!emailCheck.valid) {
+    res.status(400).json({ error: emailCheck.error });
+    return;
+  }
+  const cleanEmail = emailCheck.normalized;
+
+  try {
+    const userRes = await query<{ id: string; email: string; display_name: string | null }>(
+      `SELECT u.id, u.email, p.display_name
+       FROM users u LEFT JOIN profiles p ON p.user_id = u.id
+       WHERE lower(u.email) = lower($1)`,
+      [cleanEmail]
+    );
+
+    // Always respond success to avoid leaking which emails are registered.
+    const genericOk = {
+      success: true,
+      message:
+        'If an account exists for that email address, a password reset link has been sent.',
+    };
+
+    if (userRes.rows.length === 0) {
+      res.json(genericOk);
+      return;
+    }
+
+    const user = userRes.rows[0];
+    const rawToken = crypto.randomBytes(32).toString('hex');
+    const tokenHash = hashResetToken(rawToken);
+    const expiresAt = new Date(Date.now() + RESET_TOKEN_TTL_MS);
+
+    await query(
+      `UPDATE users SET reset_token = $2, reset_token_expires = $3, updated_at = NOW() WHERE id = $1`,
+      [user.id, tokenHash, expiresAt]
+    );
+
+    const origin = resolveAppOrigin(req);
+    const resetUrl = `${origin}/#reset-password=${rawToken}`;
+
+    try {
+      await sendPasswordResetEmail({
+        userId: user.id,
+        toEmail: user.email,
+        resetUrl,
+        appOrigin: origin,
+      });
+    } catch (emailErr: any) {
+      console.error('[auth] password reset email failed:', emailErr?.message || emailErr);
+    }
+
+    res.json(genericOk);
+  } catch (err: any) {
+    console.error('[auth] forgot password failed:', err?.message || err);
+    res.status(500).json({ error: 'Could not process the password reset request.' });
+  }
+});
+
+authRouter.post('/auth/password/reset', async (req, res) => {
+  const rawToken = typeof req.body?.token === 'string' ? req.body.token.trim() : '';
+  const newPassword = typeof req.body?.password === 'string' ? req.body.password : '';
+
+  if (!rawToken) {
+    res.status(400).json({ error: 'Reset token is required.' });
+    return;
+  }
+  if (newPassword.length < 8) {
+    res.status(400).json({ error: 'Password must be at least 8 characters.' });
+    return;
+  }
+
+  try {
+    const tokenHash = hashResetToken(rawToken);
+    const userRes = await query<{ id: string; email: string; reset_token: string | null; reset_token_expires: string | null }>(
+      `SELECT id, email, reset_token, reset_token_expires FROM users
+       WHERE reset_token = $1`,
+      [tokenHash]
+    );
+
+    if (userRes.rows.length === 0) {
+      res.status(400).json({ error: 'Invalid or expired reset token.' });
+      return;
+    }
+
+    const user = userRes.rows[0];
+    const expiresMs = user.reset_token_expires ? Date.parse(user.reset_token_expires) : 0;
+    if (expiresMs <= Date.now()) {
+      // Clear expired token
+      await query(`UPDATE users SET reset_token = NULL, reset_token_expires = NULL WHERE id = $1`, [user.id]);
+      res.status(400).json({ error: 'This reset link has expired. Please request a new one.' });
+      return;
+    }
+
+    const passwordHash = await bcrypt.hash(newPassword, 10);
+    await query(
+      `UPDATE users SET password_hash = $2, reset_token = NULL, reset_token_expires = NULL, updated_at = NOW() WHERE id = $1`,
+      [user.id, passwordHash]
+    );
+
+    res.json({ success: true, message: 'Your password has been reset. You can now sign in.' });
+  } catch (err: any) {
+    console.error('[auth] password reset failed:', err?.message || err);
+    res.status(500).json({ error: 'Could not reset the password. Please try again.' });
   }
 });
 

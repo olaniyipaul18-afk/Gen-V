@@ -1,6 +1,8 @@
 import { Router } from 'express';
 import { query } from '../db/client.js';
 import { validateEmail, validatePhoneNumber } from '../lib/validation.js';
+import { sendWaitlistConfirmationEmail } from '../services/emailTemplates.js';
+import { notifyLeaders } from '../services/leaderNotifications.js';
 
 export const waitlistRouter = Router();
 
@@ -75,6 +77,29 @@ waitlistRouter.post('/waitlist/join', async (req, res) => {
       [cleanFullName, cleanEmail, phoneCheck.formatted, cleanSource]
     );
 
+    // Email confirmation (fire-and-forget: never block the successful registration on email failure)
+    let emailDispatch: any = { status: 'SKIPPED' };
+    try {
+      emailDispatch = await sendWaitlistConfirmationEmail({
+        toEmail: cleanEmail,
+        fullName: cleanFullName,
+      });
+    } catch (emailErr: any) {
+      console.error('[waitlist] confirmation email failed:', emailErr?.message || emailErr);
+      emailDispatch = { status: 'FAILED', error: emailErr?.message || 'Email dispatch error' };
+    }
+
+    // Leadership alert for new waitlist registration (non-blocking)
+    try {
+      await notifyLeaders({
+        eventType: 'waitlist_registration',
+        eventLabel: 'New Waitlist Registration',
+        details: `${cleanFullName} (${cleanEmail}) joined the Gen V waitlist via "${cleanSource}".`,
+      });
+    } catch (leaderErr: any) {
+      console.error('[waitlist] leader notification failed:', leaderErr?.message || leaderErr);
+    }
+
     res.status(201).json({
       success: true,
       message:
@@ -84,6 +109,7 @@ waitlistRouter.post('/waitlist/join', async (req, res) => {
         email: cleanEmail,
         created_at: inserted.rows[0].created_at,
       },
+      emailDispatch,
     });
   } catch (err: any) {
     // Unique constraint race condition -> treat as already signed up

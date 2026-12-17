@@ -291,6 +291,9 @@ ALTER TABLE messages ADD COLUMN IF NOT EXISTS approved_at TIMESTAMPTZ;
 ALTER TABLE messages ADD COLUMN IF NOT EXISTS rejection_reason TEXT;
 ALTER TABLE messages ADD COLUMN IF NOT EXISTS dispatched_at TIMESTAMPTZ;
 ALTER TABLE messages ADD COLUMN IF NOT EXISTS recipient_count INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE messages ADD COLUMN IF NOT EXISTS email_delivery TEXT NOT NULL DEFAULT 'in_app' CHECK (email_delivery IN ('in_app', 'email', 'both'));
+ALTER TABLE messages ADD COLUMN IF NOT EXISTS email_dispatched_at TIMESTAMPTZ;
+ALTER TABLE messages ADD COLUMN IF NOT EXISTS email_dispatch_status TEXT;
 ALTER TABLE messages DROP CONSTRAINT IF EXISTS messages_recipient_scope_check;
 ALTER TABLE messages ADD CONSTRAINT messages_recipient_scope_check
   CHECK (recipient_scope IN ('INDIVIDUAL', 'INDIVIDUAL_CREATOR', 'INDIVIDUAL_POD_LEADER', 'POD', 'ALL_CREATORS', 'POD_LEADERS', 'ALL_POD_LEADERS', 'ADMINS'));
@@ -2301,7 +2304,7 @@ function requireActiveSubscription(req, res, next) {
   if (memStatus === "PENDING_VERIFICATION" || memStatus === "PENDING") {
     res.status(403).json({
       code: "PAYMENT_PENDING_VERIFICATION",
-      error: "Your payment is still under verification. Your account will become accessible once the Founder team confirms your payment."
+      error: "Your payment is currently awaiting verification. You will receive an email once your payment has been confirmed."
     });
     return;
   }
@@ -2454,6 +2457,9 @@ function getSupabaseInfrastructureStatus() {
     receiptBucket: "payment-receipts"
   };
 }
+
+// server/services/email.ts
+import nodemailer from "nodemailer";
 
 // server/services/youtube.ts
 function isGoogleOAuthConfigured() {
@@ -2734,6 +2740,813 @@ async function verifyCentralYouTubeSubscription(params) {
     method: "CENTRAL_SYSTEM_VERIFIED",
     auditNote: "Verified centrally via GEN V Discovery Engine."
   };
+}
+
+// server/services/email.ts
+var capturedEmails = [];
+function escapeHtml(raw) {
+  return String(raw || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+}
+async function readStoredEmailConfig() {
+  try {
+    const res = await query(
+      `SELECT value_json FROM system_settings WHERE key = 'email_notification_config'`
+    );
+    return res.rows[0]?.value_json || {};
+  } catch {
+    return {};
+  }
+}
+async function resolveEmailTransport() {
+  const stored = await readStoredEmailConfig();
+  const enabled = stored.enabled !== false;
+  const dbSmtpPass = stored.smtpPassEncrypted ? decryptAtRest(stored.smtpPassEncrypted) : "";
+  const dbResendKey = stored.resendApiKeyEncrypted ? decryptAtRest(stored.resendApiKeyEncrypted) : "";
+  if (stored.provider === "RESEND_API" && dbResendKey && stored.fromEmail) {
+    return {
+      enabled,
+      configured: true,
+      source: "database",
+      provider: "RESEND_API",
+      fromName: (stored.fromName || "GEN V").trim(),
+      fromEmail: stored.fromEmail.trim(),
+      smtpHost: "smtp.gmail.com",
+      smtpPort: 465,
+      smtpSecure: true,
+      smtpUser: "",
+      secret: dbResendKey.trim(),
+      updatedAt: stored.updatedAt || null
+    };
+  }
+  if ((stored.provider === "GMAIL_SMTP" || !stored.provider) && stored.smtpUser && dbSmtpPass) {
+    const cleanUser = stored.smtpUser.trim();
+    const cleanAppPassword = dbSmtpPass.replace(/\s+/g, "");
+    return {
+      enabled,
+      configured: true,
+      source: "database",
+      provider: "GMAIL_SMTP",
+      fromName: (stored.fromName || "GEN V").trim(),
+      fromEmail: (stored.fromEmail || cleanUser).trim(),
+      smtpHost: "smtp.gmail.com",
+      smtpPort: 465,
+      smtpSecure: true,
+      smtpUser: cleanUser,
+      secret: cleanAppPassword,
+      updatedAt: stored.updatedAt || null
+    };
+  }
+  if (stored.provider === "CUSTOM_SMTP" && stored.smtpHost && stored.smtpUser && dbSmtpPass) {
+    const port = Number(stored.smtpPort || 465);
+    return {
+      enabled,
+      configured: true,
+      source: "database",
+      provider: "CUSTOM_SMTP",
+      fromName: (stored.fromName || "GEN V").trim(),
+      fromEmail: (stored.fromEmail || stored.smtpUser).trim(),
+      smtpHost: stored.smtpHost.trim(),
+      smtpPort: port,
+      smtpSecure: stored.smtpSecure ?? port === 465,
+      smtpUser: stored.smtpUser.trim(),
+      secret: dbSmtpPass,
+      updatedAt: stored.updatedAt || null
+    };
+  }
+  const envGmailUser = process.env.GMAIL_USER?.trim() || "";
+  const envGmailPass = (process.env.GMAIL_APP_PASSWORD || "").replace(/\s+/g, "");
+  if (envGmailUser && envGmailPass) {
+    return {
+      enabled,
+      configured: true,
+      source: "environment",
+      provider: "GMAIL_SMTP",
+      fromName: (process.env.EMAIL_FROM_NAME || "GEN V").trim(),
+      fromEmail: (process.env.EMAIL_FROM || envGmailUser).trim(),
+      smtpHost: "smtp.gmail.com",
+      smtpPort: 465,
+      smtpSecure: true,
+      smtpUser: envGmailUser,
+      secret: envGmailPass,
+      updatedAt: stored.updatedAt || null
+    };
+  }
+  const envSmtpHost = process.env.SMTP_HOST?.trim() || "";
+  const envSmtpUser = process.env.SMTP_USER?.trim() || "";
+  const envSmtpPass = process.env.SMTP_PASS?.trim() || "";
+  if (envSmtpHost && envSmtpUser && envSmtpPass) {
+    const port = Number(process.env.SMTP_PORT || 465);
+    return {
+      enabled,
+      configured: true,
+      source: "environment",
+      provider: "CUSTOM_SMTP",
+      fromName: (process.env.EMAIL_FROM_NAME || "GEN V").trim(),
+      fromEmail: (process.env.EMAIL_FROM || envSmtpUser).trim(),
+      smtpHost: envSmtpHost,
+      smtpPort: port,
+      smtpSecure: process.env.SMTP_SECURE ? process.env.SMTP_SECURE === "true" : port === 465,
+      smtpUser: envSmtpUser,
+      secret: envSmtpPass,
+      updatedAt: stored.updatedAt || null
+    };
+  }
+  const envResendKey = process.env.RESEND_API_KEY?.trim() || "";
+  const envFromEmail = process.env.EMAIL_FROM?.trim() || "";
+  if (envResendKey && envFromEmail) {
+    return {
+      enabled,
+      configured: true,
+      source: "environment",
+      provider: "RESEND_API",
+      fromName: (process.env.EMAIL_FROM_NAME || "GEN V").trim(),
+      fromEmail: envFromEmail,
+      smtpHost: "smtp.gmail.com",
+      smtpPort: 465,
+      smtpSecure: true,
+      smtpUser: "",
+      secret: envResendKey,
+      updatedAt: stored.updatedAt || null
+    };
+  }
+  return {
+    enabled,
+    configured: false,
+    source: "unconfigured",
+    provider: stored.provider || "GMAIL_SMTP",
+    fromName: (stored.fromName || "GEN V").trim(),
+    fromEmail: (stored.fromEmail || stored.smtpUser || "").trim(),
+    smtpHost: (stored.smtpHost || "smtp.gmail.com").trim(),
+    smtpPort: Number(stored.smtpPort || 465),
+    smtpSecure: stored.smtpSecure ?? true,
+    smtpUser: (stored.smtpUser || "").trim(),
+    secret: "",
+    updatedAt: stored.updatedAt || null
+  };
+}
+async function getEmailNotificationConfigStatus() {
+  const resolved = await resolveEmailTransport();
+  return {
+    enabled: resolved.enabled,
+    configured: resolved.configured,
+    source: resolved.source,
+    provider: resolved.provider,
+    fromName: resolved.fromName,
+    fromEmail: resolved.fromEmail,
+    smtpHost: resolved.smtpHost,
+    smtpPort: resolved.smtpPort,
+    smtpSecure: resolved.smtpSecure,
+    smtpUser: resolved.smtpUser,
+    hasSecretConfigured: Boolean(resolved.secret),
+    updatedAt: resolved.updatedAt
+  };
+}
+async function updateEmailNotificationConfig(patch, founderUserId) {
+  const existing = await readStoredEmailConfig();
+  const provider = patch.provider && ["GMAIL_SMTP", "CUSTOM_SMTP", "RESEND_API"].includes(patch.provider) ? patch.provider : existing.provider || "GMAIL_SMTP";
+  const cleanUser = patch.smtpUser !== void 0 ? String(patch.smtpUser).trim() : existing.smtpUser || "";
+  const cleanFromEmail = patch.fromEmail !== void 0 ? String(patch.fromEmail).trim() : existing.fromEmail || cleanUser;
+  let smtpPassEncrypted = existing.smtpPassEncrypted || null;
+  if (typeof patch.smtpPassword === "string" && patch.smtpPassword.trim().length > 0) {
+    const rawPass = provider === "GMAIL_SMTP" ? patch.smtpPassword.replace(/\s+/g, "") : patch.smtpPassword.trim();
+    smtpPassEncrypted = encryptAtRest(rawPass);
+  }
+  let resendApiKeyEncrypted = existing.resendApiKeyEncrypted || null;
+  if (typeof patch.resendApiKey === "string" && patch.resendApiKey.trim().length > 0) {
+    resendApiKeyEncrypted = encryptAtRest(patch.resendApiKey.trim());
+  }
+  const next = {
+    enabled: patch.enabled !== void 0 ? Boolean(patch.enabled) : existing.enabled !== false,
+    provider,
+    fromName: String(patch.fromName ?? existing.fromName ?? "GEN V").trim() || "GEN V",
+    fromEmail: cleanFromEmail || cleanUser,
+    smtpHost: provider === "GMAIL_SMTP" ? "smtp.gmail.com" : String(patch.smtpHost ?? existing.smtpHost ?? "smtp.gmail.com").trim(),
+    smtpPort: provider === "GMAIL_SMTP" ? 465 : Number(patch.smtpPort ?? existing.smtpPort ?? 465),
+    smtpSecure: provider === "GMAIL_SMTP" ? true : patch.smtpSecure !== void 0 ? Boolean(patch.smtpSecure) : existing.smtpSecure ?? true,
+    smtpUser: cleanUser,
+    smtpPassEncrypted,
+    resendApiKeyEncrypted,
+    updatedAt: (/* @__PURE__ */ new Date()).toISOString(),
+    updatedByFounderId: founderUserId
+  };
+  await query(
+    `INSERT INTO system_settings (key, value_json, description, updated_by, updated_at)
+     VALUES ('email_notification_config', $1::jsonb, 'Outbound transactional email sender configuration (encrypted credentials)', $2, NOW())
+     ON CONFLICT (key) DO UPDATE SET
+       value_json = EXCLUDED.value_json,
+       updated_by = $2,
+       updated_at = NOW()`,
+    [JSON.stringify(next), founderUserId]
+  );
+  return getEmailNotificationConfigStatus();
+}
+async function sendEmail(params) {
+  const toClean = String(params.to || "").trim();
+  if (!toClean) {
+    return { sent: false, status: "FAILED", error: "Recipient email address is empty." };
+  }
+  if (process.env.EMAIL_CAPTURE_MODE === "memory") {
+    capturedEmails.push({
+      to: toClean,
+      subject: params.subject,
+      text: params.text,
+      html: params.html,
+      template: params.template,
+      sentAt: (/* @__PURE__ */ new Date()).toISOString()
+    });
+    return {
+      sent: true,
+      status: "CAPTURED_MEMORY",
+      provider: "MEMORY_TEST",
+      messageId: `mem-${capturedEmails.length}`
+    };
+  }
+  const transportCfg = await resolveEmailTransport();
+  if (!transportCfg.enabled) {
+    return { sent: false, status: "SKIPPED_DISABLED" };
+  }
+  if (!transportCfg.configured) {
+    if (params.userId) {
+      await logActivity(params.userId, "EMAIL_DISPATCH_SKIPPED_UNCONFIGURED", {
+        to: toClean,
+        template: params.template
+      }).catch(() => {
+      });
+    }
+    return {
+      sent: false,
+      status: "SKIPPED_UNCONFIGURED",
+      error: "Email sender is not configured yet. Configure Gmail App Password or SMTP in the Founders Portal (/founders)."
+    };
+  }
+  const formattedFrom = transportCfg.fromName ? `"${transportCfg.fromName.replace(/"/g, "")}" <${transportCfg.fromEmail}>` : transportCfg.fromEmail;
+  try {
+    if (transportCfg.provider === "RESEND_API") {
+      const resp = await fetch("https://api.resend.com/emails", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${transportCfg.secret}`,
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify({
+          from: formattedFrom,
+          to: [toClean],
+          subject: params.subject,
+          html: params.html,
+          text: params.text
+        })
+      });
+      const payload = await resp.json().catch(() => ({}));
+      if (!resp.ok) {
+        throw new Error(payload?.message || `Resend API HTTP ${resp.status}`);
+      }
+      if (params.userId) {
+        await logActivity(params.userId, "EMAIL_DISPATCH_SENT", {
+          to: toClean,
+          template: params.template,
+          provider: "RESEND_API",
+          messageId: payload?.id
+        }).catch(() => {
+        });
+      }
+      return {
+        sent: true,
+        status: "SENT",
+        provider: "RESEND_API",
+        messageId: payload?.id
+      };
+    }
+    const transporter = nodemailer.createTransport({
+      host: transportCfg.smtpHost,
+      port: transportCfg.smtpPort,
+      secure: transportCfg.smtpSecure,
+      auth: {
+        user: transportCfg.smtpUser,
+        pass: transportCfg.secret
+      }
+    });
+    const info = await transporter.sendMail({
+      from: formattedFrom,
+      to: toClean,
+      subject: params.subject,
+      text: params.text,
+      html: params.html
+    });
+    if (params.userId) {
+      await logActivity(params.userId, "EMAIL_DISPATCH_SENT", {
+        to: toClean,
+        template: params.template,
+        provider: transportCfg.provider,
+        messageId: info.messageId
+      }).catch(() => {
+      });
+    }
+    return {
+      sent: true,
+      status: "SENT",
+      provider: transportCfg.provider,
+      messageId: info.messageId
+    };
+  } catch (err) {
+    const errMsg = err?.message || "Failed to send email.";
+    if (params.userId) {
+      await logActivity(params.userId, "EMAIL_DISPATCH_FAILED", {
+        to: toClean,
+        template: params.template,
+        provider: transportCfg.provider,
+        error: errMsg
+      }).catch(() => {
+      });
+    }
+    return {
+      sent: false,
+      status: "FAILED",
+      provider: transportCfg.provider,
+      error: errMsg
+    };
+  }
+}
+function wrapGenVEmailHtml(params) {
+  const ctaBlock = params.ctaLabel && params.ctaUrl ? `<div style="margin:28px 0 8px;">
+           <a href="${escapeHtml(params.ctaUrl)}" style="display:inline-block;padding:13px 26px;border-radius:12px;background:linear-gradient(90deg,#e11d48,#ef4444);color:#ffffff;font-weight:700;font-size:14px;text-decoration:none;">
+             ${escapeHtml(params.ctaLabel)}
+           </a>
+         </div>` : "";
+  return `<!DOCTYPE html>
+<html lang="en">
+<head><meta charset="utf-8" /><meta name="viewport" content="width=device-width,initial-scale=1" /></head>
+<body style="margin:0;padding:24px 12px;background-color:#090A0F;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#f1f5f9;">
+  <div style="max-width:560px;margin:0 auto;background-color:#11131C;border:1px solid #1e293b;border-radius:20px;padding:32px 28px;">
+    <div style="margin-bottom:20px;">
+      <span style="font-size:22px;font-weight:900;letter-spacing:-0.5px;color:#ffffff;">GEN <span style="color:#f43f5e;">V</span></span>
+      <span style="display:inline-block;margin-left:10px;padding:3px 10px;border-radius:999px;font-size:11px;font-weight:700;background:${params.badgeColor};color:#ffffff;vertical-align:middle;">
+        ${escapeHtml(params.badgeText)}
+      </span>
+    </div>
+    <h1 style="margin:0 0 16px;font-size:21px;line-height:1.35;font-weight:800;color:#ffffff;">
+      ${escapeHtml(params.heading)}
+    </h1>
+    <div style="font-size:14px;line-height:1.68;color:#cbd5e1;">
+      ${params.bodyHtml}
+    </div>
+    ${ctaBlock}
+    <hr style="border:none;border-top:1px solid #1e293b;margin:28px 0 16px;" />
+    <div style="font-size:12px;color:#64748b;line-height:1.5;">
+      GEN V (Generation Value) \xB7 3 New YouTube Subscribers Every Day \xB7 1,000 in 360 Days
+    </div>
+  </div>
+</body>
+</html>`;
+}
+async function sendWelcomeAwaitingApprovalEmail(params) {
+  const name = params.creatorName?.trim() || "Creator";
+  const origin = resolveProductionOrigin(params.appOrigin || "https://gen-v-nine.vercel.app");
+  const planSummary = params.planLabel && params.amountNgn ? `${params.planLabel} (\u20A6${Number(params.amountNgn).toLocaleString()})` : params.planLabel || "GEN V Membership";
+  const subject = "Welcome to Gen V \u2014 Your Payment Is Awaiting Verification";
+  const text = [
+    `Welcome to GEN V, ${name}!`,
+    "",
+    "We are thrilled to welcome you to GEN V (Generation Value) \u2014 our collaborative creator community built to help you stay consistent and grow by 3 new YouTube subscribers every day toward 1,000 subscribers in 360 days.",
+    "",
+    "Your account setup steps and payment receipt have been received.",
+    "",
+    `Payment Status (${planSummary}): Awaiting Verification`,
+    "Your payment is currently awaiting verification by our team. You will be able to sign in and enter your GEN V dashboard as soon as this verification is completed, and you will be notified via this email address.",
+    "",
+    `Platform URL: ${origin}`,
+    "",
+    "\u2014 The GEN V Team"
+  ].join("\n");
+  const bodyHtml = `
+    <p style="margin:0 0 14px;">Hello <strong style="color:#ffffff;">${escapeHtml(name)}</strong>,</p>
+    <p style="margin:0 0 14px;">
+      <strong>Welcome to GEN V (Generation Value)!</strong> We are excited to have you join a disciplined community of YouTube creators committed to consistent publishing, authentic reciprocity, and landing <strong>3 new subscribers every day \u2014 1,000 in 360 days</strong>.
+    </p>
+    <p style="margin:0 0 16px;">
+      You have completed your account creation setup, and your payment receipt for <strong style="color:#ffffff;">${escapeHtml(planSummary)}</strong> has been received.
+    </p>
+    <div style="padding:16px 18px;border-radius:14px;background-color:#1c1917;border:1px solid #f59e0b55;margin:18px 0;">
+      <div style="font-size:12px;font-weight:800;text-transform:uppercase;letter-spacing:0.5px;color:#fbbf24;margin-bottom:6px;">
+        Payment Awaiting Verification
+      </div>
+      <div style="color:#fde68a;font-size:13.5px;line-height:1.6;">
+        Your payment is currently awaiting verification by our team. You will be able to sign in and enter your GEN V dashboard as soon as verification is completed, and you will be notified at this email address (<strong>${escapeHtml(params.toEmail)}</strong>).
+      </div>
+    </div>
+    <p style="margin:14px 0 0;">
+      Keep an eye on your inbox \u2014 as soon as a Founder completes verification of your payment, we will email you right away so you can sign in and start growing!
+    </p>
+  `;
+  return sendEmail({
+    userId: params.userId,
+    to: params.toEmail,
+    subject,
+    text,
+    html: wrapGenVEmailHtml({
+      badgeText: "Awaiting Verification",
+      badgeColor: "#d97706",
+      heading: `Welcome to Gen V, ${name}!`,
+      bodyHtml
+    }),
+    template: "WELCOME_PAYMENT_AWAITING_APPROVAL"
+  });
+}
+async function sendPaymentApprovedEmail(params) {
+  const name = params.creatorName?.trim() || "Creator";
+  const origin = resolveProductionOrigin(params.appOrigin || "https://gen-v-nine.vercel.app");
+  const formattedAmount = `\u20A6${Number(params.amountNgn || 0).toLocaleString()}`;
+  const subject = "Your Gen V Payment Has Been Verified \u2014 You're In!";
+  const text = [
+    `Hello ${name},`,
+    "",
+    `Great news! Your GEN V payment for ${params.planLabel} (${formattedAmount}) is now approved.`,
+    "",
+    "Your login access has been activated \u2014 you can now proceed to sign in and access your GEN V creator dashboard, Pod placement, and Daily Actions:",
+    origin,
+    "",
+    "Welcome aboard, and let\u2019s grow together!",
+    "\u2014 The GEN V Team"
+  ].join("\n");
+  const bodyHtml = `
+    <p style="margin:0 0 14px;">Hello <strong style="color:#ffffff;">${escapeHtml(name)}</strong>,</p>
+    <div style="padding:16px 18px;border-radius:14px;background-color:#052e16;border:1px solid #10b98166;margin:14px 0 18px;">
+      <div style="font-size:12px;font-weight:800;text-transform:uppercase;letter-spacing:0.5px;color:#34d399;margin-bottom:6px;">
+        Payment Approved \u2014 Access Granted
+      </div>
+      <div style="color:#d1fae5;font-size:13.5px;line-height:1.6;">
+        Your payment for <strong>${escapeHtml(params.planLabel)} (${escapeHtml(formattedAmount)})</strong> is now approved! You can now proceed to sign in and access your GEN V creator dashboard.
+      </div>
+    </div>
+    <p style="margin:0 0 8px;">
+      Click the button below to sign in with your Google account and access your Pod, Daily Actions, and 360-day growth tracker.
+    </p>
+  `;
+  return sendEmail({
+    userId: params.userId,
+    to: params.toEmail,
+    subject,
+    text,
+    html: wrapGenVEmailHtml({
+      badgeText: "Payment Approved",
+      badgeColor: "#059669",
+      heading: "Your Payment Is Approved \u2014 Welcome In!",
+      bodyHtml,
+      ctaLabel: "Sign In & Access Your Dashboard",
+      ctaUrl: origin
+    }),
+    template: "PAYMENT_APPROVED_ACCESS_GRANTED"
+  });
+}
+async function sendFounderTestEmail(params) {
+  const origin = resolveProductionOrigin(params.appOrigin || "https://gen-v-nine.vercel.app");
+  const subject = "GEN V Email Notification Test \u2014 Connected Successfully";
+  const text = `Your GEN V outbound email notifications are live and working properly on ${origin}. Creators will now automatically receive Welcome + Awaiting Approval and Payment Approved emails.`;
+  const bodyHtml = `
+    <p style="margin:0 0 12px;">
+      Your <strong>GEN V</strong> outbound email sender is properly configured and delivering emails to creator inboxes.
+    </p>
+    <p style="margin:0;">
+      Creators will automatically receive:
+      <br />\u2022 <strong>Welcome + Payment Awaiting Approval</strong> emails when completing account setup
+      <br />\u2022 <strong>Payment Approved \u2014 Sign In to Dashboard</strong> emails as soon as a Founder approves their payment
+    </p>
+  `;
+  return sendEmail({
+    userId: params.founderUserId,
+    to: params.toEmail,
+    subject,
+    text,
+    html: wrapGenVEmailHtml({
+      badgeText: "Test Passed",
+      badgeColor: "#059669",
+      heading: "GEN V Email Notifications Connected!",
+      bodyHtml,
+      ctaLabel: "Open GEN V",
+      ctaUrl: origin
+    }),
+    template: "FOUNDER_TEST_EMAIL"
+  });
+}
+function buildIdempotencyKey(prefix, parts) {
+  const cleaned = parts.map((p) => p === null || p === void 0 ? "" : String(p).trim().toLowerCase()).filter(Boolean);
+  return `${prefix}:${cleaned.join("|")}`;
+}
+async function isDuplicateEmail(idempotencyKey) {
+  try {
+    const res = await query(
+      `SELECT status FROM email_logs WHERE idempotency_key = $1`,
+      [idempotencyKey]
+    );
+    const row = res.rows[0];
+    if (!row) return false;
+    return ["SENT", "CAPTURED_MEMORY"].includes(row.status);
+  } catch {
+    return false;
+  }
+}
+async function recordEmailOutcome(params) {
+  await query(
+    `INSERT INTO email_logs (
+       idempotency_key, recipient_email, recipient_user_id, email_type,
+       related_entity_type, related_entity_id, status, provider, message_id,
+       failure_reason, attempts, retry_count, updated_at
+     ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, 0, NOW())
+     ON CONFLICT (idempotency_key) DO UPDATE SET
+       status = EXCLUDED.status,
+       provider = EXCLUDED.provider,
+       message_id = EXCLUDED.message_id,
+       failure_reason = EXCLUDED.failure_reason,
+       attempts = email_logs.attempts + 1,
+       updated_at = NOW()`,
+    [
+      params.idempotencyKey,
+      params.recipientEmail,
+      params.recipientUserId || null,
+      params.emailType,
+      params.relatedEntityType || null,
+      params.relatedEntityId || null,
+      params.status,
+      params.provider || null,
+      params.messageId || null,
+      params.failureReason || null,
+      params.attempts ?? 1
+    ]
+  ).catch(() => {
+  });
+}
+async function sendTrackedEmail(params) {
+  if (await isDuplicateEmail(params.idempotencyKey)) {
+    return {
+      sent: false,
+      status: "SKIPPED_DUPLICATE",
+      error: "An email for this event was already sent."
+    };
+  }
+  const result = await sendEmail({
+    userId: params.userId,
+    to: params.to,
+    subject: params.subject,
+    text: params.text,
+    html: params.html,
+    template: params.template
+  });
+  await recordEmailOutcome({
+    idempotencyKey: params.idempotencyKey,
+    recipientEmail: params.to,
+    recipientUserId: params.userId,
+    emailType: params.template,
+    relatedEntityType: params.relatedEntityType,
+    relatedEntityId: params.relatedEntityId,
+    status: result.status,
+    provider: result.provider,
+    messageId: result.messageId,
+    failureReason: result.error,
+    attempts: 1
+  });
+  return result;
+}
+
+// server/services/emailTemplates.ts
+function escapeHtml2(raw) {
+  return String(raw || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+}
+var DEFAULT_ORIGIN = "https://gen-v-nine.vercel.app";
+async function sendWaitlistConfirmationEmail(params) {
+  const name = params.fullName?.trim() || "there";
+  const origin = resolveProductionOrigin(params.appOrigin || DEFAULT_ORIGIN);
+  const subject = "Welcome to Gen V \u2014 We've Received Your Registration!";
+  const text = [
+    `Hi ${name},`,
+    "",
+    "Thank you for your interest in Gen V! We have received your waitlist registration.",
+    "",
+    "Gen V is a collaborative creator community built to help you stay consistent, grow against all odds, and land 3 new YouTube subscribers every day toward 1,000 in 360 days.",
+    "",
+    "Gen V operations officially start in January. We will notify you the moment you can create your account, so keep an eye on your inbox for further updates.",
+    "",
+    "Welcome to the Gen V community \u2014 we look forward to having you with us.",
+    "",
+    "\u2014 The Gen V Team"
+  ].join("\n");
+  const bodyHtml = `
+    <p style="margin:0 0 14px;">Hi <strong style="color:#ffffff;">${escapeHtml2(name)}</strong>,</p>
+    <p style="margin:0 0 14px;">
+      <strong>Thank you for your interest in Gen V!</strong> We have received your waitlist registration and added you to the list.
+    </p>
+    <p style="margin:0 0 14px;">
+      Gen V is a collaborative creator community built to help you stay consistent, grow against all odds, and land
+      <strong>3 new YouTube subscribers every day</strong> toward 1,000 in 360 days.
+    </p>
+    <div style="padding:16px 18px;border-radius:14px;background-color:#1c1917;border:1px solid #f59e0b55;margin:18px 0;">
+      <div style="font-size:12px;font-weight:800;text-transform:uppercase;letter-spacing:0.5px;color:#fbbf24;margin-bottom:6px;">
+        Gen V Launches in January
+      </div>
+      <div style="color:#fde68a;font-size:13.5px;line-height:1.6;">
+        Gen V operations officially start in January. We will notify you the moment you can create your account, so keep an eye on your inbox for further updates.
+      </div>
+    </div>
+    <p style="margin:14px 0 0;">
+      Welcome to the Gen V community \u2014 we look forward to having you with us.
+    </p>
+  `;
+  return sendTrackedEmail({
+    to: params.toEmail,
+    subject,
+    text,
+    html: wrapGenVEmailHtml({
+      badgeText: "Waitlist Confirmed",
+      badgeColor: "#059669",
+      heading: `Welcome to Gen V, ${name}!`,
+      bodyHtml,
+      ctaLabel: "Join the Waitlist Page",
+      ctaUrl: origin
+    }),
+    template: "WAITLIST_CONFIRMATION",
+    idempotencyKey: buildIdempotencyKey("waitlist_confirmation", [params.toEmail]),
+    relatedEntityType: "waitlist_submissions",
+    relatedEntityId: params.toEmail
+  });
+}
+async function sendPaymentRejectedEmail(params) {
+  const name = params.creatorName?.trim() || "Creator";
+  const origin = resolveProductionOrigin(params.appOrigin || DEFAULT_ORIGIN);
+  const subject = "Action Required: Your Gen V Payment Verification";
+  const text = [
+    `Hi ${name},`,
+    "",
+    `Your submitted payment proof for the ${params.planLabel} plan could not be verified.`,
+    "",
+    `Reason provided: ${params.rejectionReason}`,
+    "",
+    "Please sign in to your Gen V account and upload a corrected payment screenshot so our leadership team can complete the verification.",
+    "",
+    `Platform URL: ${origin}`,
+    "",
+    "\u2014 The Gen V Team"
+  ].join("\n");
+  const bodyHtml = `
+    <p style="margin:0 0 14px;">Hi <strong style="color:#ffffff;">${escapeHtml2(name)}</strong>,</p>
+    <div style="padding:16px 18px;border-radius:14px;background-color:#2a1414;border:1px solid #ef444466;margin:14px 0 18px;">
+      <div style="font-size:12px;font-weight:800;text-transform:uppercase;letter-spacing:0.5px;color:#f87171;margin-bottom:6px;">
+        Payment Verification \u2014 Action Required
+      </div>
+      <div style="color:#fecaca;font-size:13.5px;line-height:1.6;">
+        Your submitted payment proof for the <strong>${escapeHtml2(params.planLabel)}</strong> plan could not be verified.
+      </div>
+    </div>
+    <p style="margin:0 0 8px;">
+      <strong>Reason provided:</strong> ${escapeHtml2(params.rejectionReason)}
+    </p>
+    <p style="margin:0 0 14px;">
+      Please sign in to your Gen V account and upload a corrected payment screenshot so our leadership team can complete the verification. Your account remains restricted until verification is complete.
+    </p>
+  `;
+  return sendTrackedEmail({
+    userId: params.userId,
+    to: params.toEmail,
+    subject,
+    text,
+    html: wrapGenVEmailHtml({
+      badgeText: "Action Required",
+      badgeColor: "#b91c1c",
+      heading: "Your Gen V Payment Needs Correction",
+      bodyHtml,
+      ctaLabel: "Sign In & Resubmit Payment",
+      ctaUrl: origin
+    }),
+    template: "PAYMENT_REJECTED",
+    idempotencyKey: buildIdempotencyKey("payment_rejected", [params.userId, params.planLabel, params.rejectionReason]),
+    relatedEntityType: "payment_submissions",
+    relatedEntityId: params.userId
+  });
+}
+async function sendPasswordResetEmail(params) {
+  const origin = resolveProductionOrigin(params.appOrigin || DEFAULT_ORIGIN);
+  const subject = "Reset Your Gen V Password";
+  const text = [
+    "We received a request to reset the password for your Gen V account.",
+    "",
+    "Click the button below to choose a new password. This link is secure and time-limited, and can be used only once.",
+    params.resetUrl,
+    "",
+    "If you did not request a password reset, you can safely ignore this email \u2014 your account will remain unchanged.",
+    "",
+    "\u2014 The Gen V Team"
+  ].join("\n");
+  const bodyHtml = `
+    <p style="margin:0 0 14px;">
+      We received a request to reset the password for your Gen V account.
+    </p>
+    <p style="margin:0 0 18px;">
+      Click the button below to choose a new password. This link is secure, time-limited, and can be used only once.
+    </p>
+  `;
+  return sendTrackedEmail({
+    userId: params.userId,
+    to: params.toEmail,
+    subject,
+    text,
+    html: wrapGenVEmailHtml({
+      badgeText: "Password Reset",
+      badgeColor: "#d97706",
+      heading: "Reset Your Gen V Password",
+      bodyHtml,
+      ctaLabel: "Reset My Password",
+      ctaUrl: params.resetUrl
+    }),
+    template: "PASSWORD_RESET",
+    idempotencyKey: buildIdempotencyKey("password_reset", [params.userId, params.resetUrl]),
+    relatedEntityType: "users",
+    relatedEntityId: params.userId
+  });
+}
+async function sendLeaderNotificationEmail(params) {
+  const name = params.leaderName?.trim() || "Leader";
+  const origin = resolveProductionOrigin(params.appOrigin || DEFAULT_ORIGIN);
+  const subject = `GEN V Leadership Alert: ${params.eventLabel}`;
+  const text = [
+    `Hi ${name},`,
+    "",
+    `A new GEN V leadership notification: ${params.eventLabel}.`,
+    "",
+    params.details,
+    "",
+    `Open the dashboard to review: ${origin}`,
+    "",
+    "\u2014 The Gen V Team"
+  ].join("\n");
+  const bodyHtml = `
+    <p style="margin:0 0 14px;">Hi <strong style="color:#ffffff;">${escapeHtml2(name)}</strong>,</p>
+    <div style="padding:16px 18px;border-radius:14px;background-color:#1c1917;border:1px solid #f59e0b55;margin:14px 0 18px;">
+      <div style="font-size:12px;font-weight:800;text-transform:uppercase;letter-spacing:0.5px;color:#fbbf24;margin-bottom:6px;">
+        Leadership Notification
+      </div>
+      <div style="color:#fde68a;font-size:13.5px;line-height:1.6;">
+        <strong>${escapeHtml2(params.eventLabel)}</strong>
+      </div>
+    </div>
+    <p style="margin:0 0 14px;">${escapeHtml2(params.details)}</p>
+  `;
+  return sendTrackedEmail({
+    to: params.toEmail,
+    subject,
+    text,
+    html: wrapGenVEmailHtml({
+      badgeText: "Leadership",
+      badgeColor: "#d97706",
+      heading: `GEN V Leadership Alert: ${params.eventLabel}`,
+      bodyHtml,
+      ctaLabel: "Open Dashboard",
+      ctaUrl: origin
+    }),
+    template: "LEADER_NOTIFICATION",
+    idempotencyKey: buildIdempotencyKey("leader_notification", [params.toEmail, params.eventLabel, params.details])
+  });
+}
+async function sendBroadcastEmail(params) {
+  const name = params.recipientName?.trim() || "Creator";
+  const subject = `[GEN V Broadcast] ${params.subject}`;
+  const text = [
+    `Hi ${name},`,
+    "",
+    `A new GEN V broadcast has been delivered to you:`,
+    "",
+    `${params.subject}`,
+    "",
+    params.body,
+    "",
+    "\u2014 The Gen V Team"
+  ].join("\n");
+  const bodyHtml = `
+    <p style="margin:0 0 14px;">Hi <strong style="color:#ffffff;">${escapeHtml2(name)}</strong>,</p>
+    <div style="padding:16px 18px;border-radius:14px;background-color:#11131C;border:1px solid #1e293b;margin:14px 0 18px;">
+      <div style="font-size:12px;font-weight:800;text-transform:uppercase;letter-spacing:0.5px;color:#f43f5e;margin-bottom:8px;">
+        GEN V Broadcast
+      </div>
+      <div style="color:#e2e8f0;font-size:14px;font-weight:700;margin-bottom:10px;">
+        ${escapeHtml2(params.subject)}
+      </div>
+      <div style="color:#cbd5e1;font-size:14px;line-height:1.7;white-space:pre-wrap;">
+        ${escapeHtml2(params.body)}
+      </div>
+    </div>
+  `;
+  return sendTrackedEmail({
+    userId: params.userId,
+    to: params.toEmail,
+    subject,
+    text,
+    html: wrapGenVEmailHtml({
+      badgeText: "Broadcast",
+      badgeColor: "#e11d48",
+      heading: `GEN V Broadcast: ${params.subject}`,
+      bodyHtml
+    }),
+    template: "BROADCAST_EMAIL",
+    idempotencyKey: buildIdempotencyKey("broadcast_email", [params.userId, params.subject, params.body]),
+    relatedEntityType: "messages",
+    relatedEntityId: params.relatedEntityId || null
+  });
 }
 
 // server/lib/validation.ts
@@ -3669,6 +4482,103 @@ authRouter.post("/auth/supabase/exchange", async (req, res) => {
     res.status(400).json({ error: err.message || "YouTube verification failed." });
   }
 });
+var RESET_TOKEN_TTL_MS = 60 * 60 * 1e3;
+function hashResetToken(token) {
+  return crypto2.createHash("sha256").update(token).digest("hex");
+}
+function resolveAppOrigin(req) {
+  const proto = String(req.headers["x-forwarded-proto"] || req.protocol || "https").split(",")[0].trim();
+  const host = String(req.headers["x-forwarded-host"] || req.headers.host || "gen-v-nine.vercel.app").split(",")[0].trim();
+  return `${proto}://${host}`;
+}
+authRouter.post("/auth/password/forgot", async (req, res) => {
+  const emailCheck = validateEmail(req.body?.email);
+  if (!emailCheck.valid) {
+    res.status(400).json({ error: emailCheck.error });
+    return;
+  }
+  const cleanEmail = emailCheck.normalized;
+  try {
+    const userRes = await query(
+      `SELECT u.id, u.email, p.display_name
+       FROM users u LEFT JOIN profiles p ON p.user_id = u.id
+       WHERE lower(u.email) = lower($1)`,
+      [cleanEmail]
+    );
+    const genericOk = {
+      success: true,
+      message: "If an account exists for that email address, a password reset link has been sent."
+    };
+    if (userRes.rows.length === 0) {
+      res.json(genericOk);
+      return;
+    }
+    const user = userRes.rows[0];
+    const rawToken = crypto2.randomBytes(32).toString("hex");
+    const tokenHash = hashResetToken(rawToken);
+    const expiresAt = new Date(Date.now() + RESET_TOKEN_TTL_MS);
+    await query(
+      `UPDATE users SET reset_token = $2, reset_token_expires = $3, updated_at = NOW() WHERE id = $1`,
+      [user.id, tokenHash, expiresAt]
+    );
+    const origin = resolveAppOrigin(req);
+    const resetUrl = `${origin}/#reset-password=${rawToken}`;
+    try {
+      await sendPasswordResetEmail({
+        userId: user.id,
+        toEmail: user.email,
+        resetUrl,
+        appOrigin: origin
+      });
+    } catch (emailErr) {
+      console.error("[auth] password reset email failed:", emailErr?.message || emailErr);
+    }
+    res.json(genericOk);
+  } catch (err) {
+    console.error("[auth] forgot password failed:", err?.message || err);
+    res.status(500).json({ error: "Could not process the password reset request." });
+  }
+});
+authRouter.post("/auth/password/reset", async (req, res) => {
+  const rawToken = typeof req.body?.token === "string" ? req.body.token.trim() : "";
+  const newPassword = typeof req.body?.password === "string" ? req.body.password : "";
+  if (!rawToken) {
+    res.status(400).json({ error: "Reset token is required." });
+    return;
+  }
+  if (newPassword.length < 8) {
+    res.status(400).json({ error: "Password must be at least 8 characters." });
+    return;
+  }
+  try {
+    const tokenHash = hashResetToken(rawToken);
+    const userRes = await query(
+      `SELECT id, email, reset_token, reset_token_expires FROM users
+       WHERE reset_token = $1`,
+      [tokenHash]
+    );
+    if (userRes.rows.length === 0) {
+      res.status(400).json({ error: "Invalid or expired reset token." });
+      return;
+    }
+    const user = userRes.rows[0];
+    const expiresMs = user.reset_token_expires ? Date.parse(user.reset_token_expires) : 0;
+    if (expiresMs <= Date.now()) {
+      await query(`UPDATE users SET reset_token = NULL, reset_token_expires = NULL WHERE id = $1`, [user.id]);
+      res.status(400).json({ error: "This reset link has expired. Please request a new one." });
+      return;
+    }
+    const passwordHash = await bcrypt.hash(newPassword, 10);
+    await query(
+      `UPDATE users SET password_hash = $2, reset_token = NULL, reset_token_expires = NULL, updated_at = NOW() WHERE id = $1`,
+      [user.id, passwordHash]
+    );
+    res.json({ success: true, message: "Your password has been reset. You can now sign in." });
+  } catch (err) {
+    console.error("[auth] password reset failed:", err?.message || err);
+    res.status(500).json({ error: "Could not reset the password. Please try again." });
+  }
+});
 authRouter.get("/accounts", requireAuth, async (req, res) => {
   const group = await getLinkedAccountGroup(req.user.id);
   const discountCfg = await getMultiAccountDiscountConfig();
@@ -3853,491 +4763,88 @@ async function readPrivatePaymentReceipt(params) {
   };
 }
 
-// server/services/email.ts
-import nodemailer from "nodemailer";
-var capturedEmails = [];
-function escapeHtml(raw) {
-  return String(raw || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
-}
-async function readStoredEmailConfig() {
+// server/services/leaderNotifications.ts
+var DEFAULT_CONFIG = { eventTypes: [], recipientUserIds: [] };
+var CONFIG_KEY = "leader_notification_config";
+async function readConfig() {
   try {
     const res = await query(
-      `SELECT value_json FROM system_settings WHERE key = 'email_notification_config'`
+      `SELECT value_json FROM system_settings WHERE key = $1`,
+      [CONFIG_KEY]
     );
-    return res.rows[0]?.value_json || {};
+    const v = res.rows[0]?.value_json;
+    if (!v) return { ...DEFAULT_CONFIG };
+    return {
+      eventTypes: Array.isArray(v.eventTypes) ? v.eventTypes : [],
+      recipientUserIds: Array.isArray(v.recipientUserIds) ? v.recipientUserIds : []
+    };
   } catch {
-    return {};
+    return { ...DEFAULT_CONFIG };
   }
 }
-async function resolveEmailTransport() {
-  const stored = await readStoredEmailConfig();
-  const enabled = stored.enabled !== false;
-  const dbSmtpPass = stored.smtpPassEncrypted ? decryptAtRest(stored.smtpPassEncrypted) : "";
-  const dbResendKey = stored.resendApiKeyEncrypted ? decryptAtRest(stored.resendApiKeyEncrypted) : "";
-  if (stored.provider === "RESEND_API" && dbResendKey && stored.fromEmail) {
-    return {
-      enabled,
-      configured: true,
-      source: "database",
-      provider: "RESEND_API",
-      fromName: (stored.fromName || "GEN V").trim(),
-      fromEmail: stored.fromEmail.trim(),
-      smtpHost: "smtp.gmail.com",
-      smtpPort: 465,
-      smtpSecure: true,
-      smtpUser: "",
-      secret: dbResendKey.trim(),
-      updatedAt: stored.updatedAt || null
-    };
-  }
-  if ((stored.provider === "GMAIL_SMTP" || !stored.provider) && stored.smtpUser && dbSmtpPass) {
-    const cleanUser = stored.smtpUser.trim();
-    const cleanAppPassword = dbSmtpPass.replace(/\s+/g, "");
-    return {
-      enabled,
-      configured: true,
-      source: "database",
-      provider: "GMAIL_SMTP",
-      fromName: (stored.fromName || "GEN V").trim(),
-      fromEmail: (stored.fromEmail || cleanUser).trim(),
-      smtpHost: "smtp.gmail.com",
-      smtpPort: 465,
-      smtpSecure: true,
-      smtpUser: cleanUser,
-      secret: cleanAppPassword,
-      updatedAt: stored.updatedAt || null
-    };
-  }
-  if (stored.provider === "CUSTOM_SMTP" && stored.smtpHost && stored.smtpUser && dbSmtpPass) {
-    const port = Number(stored.smtpPort || 465);
-    return {
-      enabled,
-      configured: true,
-      source: "database",
-      provider: "CUSTOM_SMTP",
-      fromName: (stored.fromName || "GEN V").trim(),
-      fromEmail: (stored.fromEmail || stored.smtpUser).trim(),
-      smtpHost: stored.smtpHost.trim(),
-      smtpPort: port,
-      smtpSecure: stored.smtpSecure ?? port === 465,
-      smtpUser: stored.smtpUser.trim(),
-      secret: dbSmtpPass,
-      updatedAt: stored.updatedAt || null
-    };
-  }
-  const envGmailUser = process.env.GMAIL_USER?.trim() || "";
-  const envGmailPass = (process.env.GMAIL_APP_PASSWORD || "").replace(/\s+/g, "");
-  if (envGmailUser && envGmailPass) {
-    return {
-      enabled,
-      configured: true,
-      source: "environment",
-      provider: "GMAIL_SMTP",
-      fromName: (process.env.EMAIL_FROM_NAME || "GEN V").trim(),
-      fromEmail: (process.env.EMAIL_FROM || envGmailUser).trim(),
-      smtpHost: "smtp.gmail.com",
-      smtpPort: 465,
-      smtpSecure: true,
-      smtpUser: envGmailUser,
-      secret: envGmailPass,
-      updatedAt: stored.updatedAt || null
-    };
-  }
-  const envSmtpHost = process.env.SMTP_HOST?.trim() || "";
-  const envSmtpUser = process.env.SMTP_USER?.trim() || "";
-  const envSmtpPass = process.env.SMTP_PASS?.trim() || "";
-  if (envSmtpHost && envSmtpUser && envSmtpPass) {
-    const port = Number(process.env.SMTP_PORT || 465);
-    return {
-      enabled,
-      configured: true,
-      source: "environment",
-      provider: "CUSTOM_SMTP",
-      fromName: (process.env.EMAIL_FROM_NAME || "GEN V").trim(),
-      fromEmail: (process.env.EMAIL_FROM || envSmtpUser).trim(),
-      smtpHost: envSmtpHost,
-      smtpPort: port,
-      smtpSecure: process.env.SMTP_SECURE ? process.env.SMTP_SECURE === "true" : port === 465,
-      smtpUser: envSmtpUser,
-      secret: envSmtpPass,
-      updatedAt: stored.updatedAt || null
-    };
-  }
-  const envResendKey = process.env.RESEND_API_KEY?.trim() || "";
-  const envFromEmail = process.env.EMAIL_FROM?.trim() || "";
-  if (envResendKey && envFromEmail) {
-    return {
-      enabled,
-      configured: true,
-      source: "environment",
-      provider: "RESEND_API",
-      fromName: (process.env.EMAIL_FROM_NAME || "GEN V").trim(),
-      fromEmail: envFromEmail,
-      smtpHost: "smtp.gmail.com",
-      smtpPort: 465,
-      smtpSecure: true,
-      smtpUser: "",
-      secret: envResendKey,
-      updatedAt: stored.updatedAt || null
-    };
-  }
-  return {
-    enabled,
-    configured: false,
-    source: "unconfigured",
-    provider: stored.provider || "GMAIL_SMTP",
-    fromName: (stored.fromName || "GEN V").trim(),
-    fromEmail: (stored.fromEmail || stored.smtpUser || "").trim(),
-    smtpHost: (stored.smtpHost || "smtp.gmail.com").trim(),
-    smtpPort: Number(stored.smtpPort || 465),
-    smtpSecure: stored.smtpSecure ?? true,
-    smtpUser: (stored.smtpUser || "").trim(),
-    secret: "",
-    updatedAt: stored.updatedAt || null
-  };
-}
-async function getEmailNotificationConfigStatus() {
-  const resolved = await resolveEmailTransport();
-  return {
-    enabled: resolved.enabled,
-    configured: resolved.configured,
-    source: resolved.source,
-    provider: resolved.provider,
-    fromName: resolved.fromName,
-    fromEmail: resolved.fromEmail,
-    smtpHost: resolved.smtpHost,
-    smtpPort: resolved.smtpPort,
-    smtpSecure: resolved.smtpSecure,
-    smtpUser: resolved.smtpUser,
-    hasSecretConfigured: Boolean(resolved.secret),
-    updatedAt: resolved.updatedAt
-  };
-}
-async function updateEmailNotificationConfig(patch, founderUserId) {
-  const existing = await readStoredEmailConfig();
-  const provider = patch.provider && ["GMAIL_SMTP", "CUSTOM_SMTP", "RESEND_API"].includes(patch.provider) ? patch.provider : existing.provider || "GMAIL_SMTP";
-  const cleanUser = patch.smtpUser !== void 0 ? String(patch.smtpUser).trim() : existing.smtpUser || "";
-  const cleanFromEmail = patch.fromEmail !== void 0 ? String(patch.fromEmail).trim() : existing.fromEmail || cleanUser;
-  let smtpPassEncrypted = existing.smtpPassEncrypted || null;
-  if (typeof patch.smtpPassword === "string" && patch.smtpPassword.trim().length > 0) {
-    const rawPass = provider === "GMAIL_SMTP" ? patch.smtpPassword.replace(/\s+/g, "") : patch.smtpPassword.trim();
-    smtpPassEncrypted = encryptAtRest(rawPass);
-  }
-  let resendApiKeyEncrypted = existing.resendApiKeyEncrypted || null;
-  if (typeof patch.resendApiKey === "string" && patch.resendApiKey.trim().length > 0) {
-    resendApiKeyEncrypted = encryptAtRest(patch.resendApiKey.trim());
-  }
+async function updateLeaderNotificationConfig(patch, founderUserId) {
+  const existing = await readConfig();
   const next = {
-    enabled: patch.enabled !== void 0 ? Boolean(patch.enabled) : existing.enabled !== false,
-    provider,
-    fromName: String(patch.fromName ?? existing.fromName ?? "GEN V").trim() || "GEN V",
-    fromEmail: cleanFromEmail || cleanUser,
-    smtpHost: provider === "GMAIL_SMTP" ? "smtp.gmail.com" : String(patch.smtpHost ?? existing.smtpHost ?? "smtp.gmail.com").trim(),
-    smtpPort: provider === "GMAIL_SMTP" ? 465 : Number(patch.smtpPort ?? existing.smtpPort ?? 465),
-    smtpSecure: provider === "GMAIL_SMTP" ? true : patch.smtpSecure !== void 0 ? Boolean(patch.smtpSecure) : existing.smtpSecure ?? true,
-    smtpUser: cleanUser,
-    smtpPassEncrypted,
-    resendApiKeyEncrypted,
-    updatedAt: (/* @__PURE__ */ new Date()).toISOString(),
-    updatedByFounderId: founderUserId
+    eventTypes: patch.eventTypes !== void 0 ? patch.eventTypes : existing.eventTypes,
+    recipientUserIds: patch.recipientUserIds !== void 0 ? patch.recipientUserIds : existing.recipientUserIds
   };
   await query(
     `INSERT INTO system_settings (key, value_json, description, updated_by, updated_at)
-     VALUES ('email_notification_config', $1::jsonb, 'Outbound transactional email sender configuration (encrypted credentials)', $2, NOW())
+     VALUES ($1, $2::jsonb, 'Configurable leadership email notification recipients and event types', $3, NOW())
      ON CONFLICT (key) DO UPDATE SET
        value_json = EXCLUDED.value_json,
-       updated_by = $2,
+       updated_by = $3,
        updated_at = NOW()`,
-    [JSON.stringify(next), founderUserId]
+    [CONFIG_KEY, JSON.stringify(next), founderUserId]
   );
-  return getEmailNotificationConfigStatus();
+  return next;
 }
-async function dispatchRawEmail(params) {
-  const toClean = String(params.to || "").trim();
-  if (!toClean) {
-    return { sent: false, status: "FAILED", error: "Recipient email address is empty." };
-  }
-  if (process.env.EMAIL_CAPTURE_MODE === "memory") {
-    capturedEmails.push({
-      to: toClean,
-      subject: params.subject,
-      text: params.text,
-      html: params.html,
-      template: params.template,
-      sentAt: (/* @__PURE__ */ new Date()).toISOString()
-    });
-    return {
-      sent: true,
-      status: "CAPTURED_MEMORY",
-      provider: "MEMORY_TEST",
-      messageId: `mem-${capturedEmails.length}`
-    };
-  }
-  const transportCfg = await resolveEmailTransport();
-  if (!transportCfg.enabled) {
-    return { sent: false, status: "SKIPPED_DISABLED" };
-  }
-  if (!transportCfg.configured) {
-    if (params.userId) {
-      await logActivity(params.userId, "EMAIL_DISPATCH_SKIPPED_UNCONFIGURED", {
-        to: toClean,
-        template: params.template
-      }).catch(() => {
-      });
-    }
-    return {
-      sent: false,
-      status: "SKIPPED_UNCONFIGURED",
-      error: "Email sender is not configured yet. Configure Gmail App Password or SMTP in the Founders Portal (/founders)."
-    };
-  }
-  const formattedFrom = transportCfg.fromName ? `"${transportCfg.fromName.replace(/"/g, "")}" <${transportCfg.fromEmail}>` : transportCfg.fromEmail;
-  try {
-    if (transportCfg.provider === "RESEND_API") {
-      const resp = await fetch("https://api.resend.com/emails", {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${transportCfg.secret}`,
-          "Content-Type": "application/json"
-        },
-        body: JSON.stringify({
-          from: formattedFrom,
-          to: [toClean],
-          subject: params.subject,
-          html: params.html,
-          text: params.text
-        })
-      });
-      const payload = await resp.json().catch(() => ({}));
-      if (!resp.ok) {
-        throw new Error(payload?.message || `Resend API HTTP ${resp.status}`);
-      }
-      if (params.userId) {
-        await logActivity(params.userId, "EMAIL_DISPATCH_SENT", {
-          to: toClean,
-          template: params.template,
-          provider: "RESEND_API",
-          messageId: payload?.id
-        }).catch(() => {
-        });
-      }
-      return {
-        sent: true,
-        status: "SENT",
-        provider: "RESEND_API",
-        messageId: payload?.id
-      };
-    }
-    const transporter = nodemailer.createTransport({
-      host: transportCfg.smtpHost,
-      port: transportCfg.smtpPort,
-      secure: transportCfg.smtpSecure,
-      auth: {
-        user: transportCfg.smtpUser,
-        pass: transportCfg.secret
-      }
-    });
-    const info = await transporter.sendMail({
-      from: formattedFrom,
-      to: toClean,
-      subject: params.subject,
-      text: params.text,
-      html: params.html
-    });
-    if (params.userId) {
-      await logActivity(params.userId, "EMAIL_DISPATCH_SENT", {
-        to: toClean,
-        template: params.template,
-        provider: transportCfg.provider,
-        messageId: info.messageId
-      }).catch(() => {
-      });
-    }
-    return {
-      sent: true,
-      status: "SENT",
-      provider: transportCfg.provider,
-      messageId: info.messageId
-    };
-  } catch (err) {
-    const errMsg = err?.message || "Failed to send email.";
-    if (params.userId) {
-      await logActivity(params.userId, "EMAIL_DISPATCH_FAILED", {
-        to: toClean,
-        template: params.template,
-        provider: transportCfg.provider,
-        error: errMsg
-      }).catch(() => {
-      });
-    }
-    return {
-      sent: false,
-      status: "FAILED",
-      provider: transportCfg.provider,
-      error: errMsg
-    };
-  }
+async function getLeaderNotificationConfig() {
+  return readConfig();
 }
-function wrapGenVEmailHtml(params) {
-  const ctaBlock = params.ctaLabel && params.ctaUrl ? `<div style="margin:28px 0 8px;">
-           <a href="${escapeHtml(params.ctaUrl)}" style="display:inline-block;padding:13px 26px;border-radius:12px;background:linear-gradient(90deg,#e11d48,#ef4444);color:#ffffff;font-weight:700;font-size:14px;text-decoration:none;">
-             ${escapeHtml(params.ctaLabel)}
-           </a>
-         </div>` : "";
-  return `<!DOCTYPE html>
-<html lang="en">
-<head><meta charset="utf-8" /><meta name="viewport" content="width=device-width,initial-scale=1" /></head>
-<body style="margin:0;padding:24px 12px;background-color:#090A0F;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#f1f5f9;">
-  <div style="max-width:560px;margin:0 auto;background-color:#11131C;border:1px solid #1e293b;border-radius:20px;padding:32px 28px;">
-    <div style="margin-bottom:20px;">
-      <span style="font-size:22px;font-weight:900;letter-spacing:-0.5px;color:#ffffff;">GEN <span style="color:#f43f5e;">V</span></span>
-      <span style="display:inline-block;margin-left:10px;padding:3px 10px;border-radius:999px;font-size:11px;font-weight:700;background:${params.badgeColor};color:#ffffff;vertical-align:middle;">
-        ${escapeHtml(params.badgeText)}
-      </span>
-    </div>
-    <h1 style="margin:0 0 16px;font-size:21px;line-height:1.35;font-weight:800;color:#ffffff;">
-      ${escapeHtml(params.heading)}
-    </h1>
-    <div style="font-size:14px;line-height:1.68;color:#cbd5e1;">
-      ${params.bodyHtml}
-    </div>
-    ${ctaBlock}
-    <hr style="border:none;border-top:1px solid #1e293b;margin:28px 0 16px;" />
-    <div style="font-size:12px;color:#64748b;line-height:1.5;">
-      GEN V (Generation Value) \xB7 3 New YouTube Subscribers Every Day \xB7 1,000 in 360 Days
-    </div>
-  </div>
-</body>
-</html>`;
+async function resolveLeaderRecipients(eventType) {
+  const config = await readConfig();
+  if (config.recipientUserIds.length > 0) {
+    const res2 = await query(
+      `SELECT u.id AS user_id, u.email, p.display_name
+       FROM users u
+       LEFT JOIN profiles p ON p.user_id = u.id
+       WHERE u.id = ANY($1::uuid[])`,
+      [config.recipientUserIds]
+    );
+    return res2.rows;
+  }
+  const res = await query(
+    `SELECT DISTINCT u.id AS user_id, u.email, p.display_name
+     FROM user_roles ur
+     JOIN roles r ON r.id = ur.role_id
+     JOIN users u ON u.id = ur.user_id
+     LEFT JOIN profiles p ON p.user_id = u.id
+     WHERE r.slug IN ('founder', 'community_admin', 'admin_moderator')
+       AND u.email IS NOT NULL
+       AND u.email <> ''`
+  );
+  return res.rows;
 }
-async function sendWelcomeAwaitingApprovalEmail(params) {
-  const name = params.creatorName?.trim() || "Creator";
+async function notifyLeaders(params) {
+  const config = await readConfig();
+  if (config.eventTypes.length > 0 && !config.eventTypes.includes(params.eventType)) {
+    return [];
+  }
+  const recipients = await resolveLeaderRecipients(params.eventType);
   const origin = resolveProductionOrigin(params.appOrigin || "https://gen-v-nine.vercel.app");
-  const planSummary = params.planLabel && params.amountNgn ? `${params.planLabel} (\u20A6${Number(params.amountNgn).toLocaleString()})` : params.planLabel || "GEN V Membership";
-  const subject = "Welcome to GEN V \u2014 Your Payment Is Awaiting Approval";
-  const text = [
-    `Welcome to GEN V, ${name}!`,
-    "",
-    "We are thrilled to welcome you to GEN V (Generation Value) \u2014 our collaborative creator community built to help you stay consistent and grow by 3 new YouTube subscribers every day toward 1,000 subscribers in 360 days.",
-    "",
-    "Your account setup steps and payment receipt have been received.",
-    "",
-    `Payment Status (${planSummary}): Awaiting Approval`,
-    "Your payment is currently awaiting approval. Access to sign in and enter your GEN V dashboard will be granted as soon as your payment is approved, and you will be notified via this email address.",
-    "",
-    `Platform URL: ${origin}`,
-    "",
-    "\u2014 The GEN V Team"
-  ].join("\n");
-  const bodyHtml = `
-    <p style="margin:0 0 14px;">Hello <strong style="color:#ffffff;">${escapeHtml(name)}</strong>,</p>
-    <p style="margin:0 0 14px;">
-      <strong>Welcome to GEN V (Generation Value)!</strong> We are excited to have you join a disciplined community of YouTube creators committed to consistent publishing, authentic reciprocity, and landing <strong>3 new subscribers every day \u2014 1,000 in 360 days</strong>.
-    </p>
-    <p style="margin:0 0 16px;">
-      You have completed your account creation setup, and your payment receipt for <strong style="color:#ffffff;">${escapeHtml(planSummary)}</strong> has been received.
-    </p>
-    <div style="padding:16px 18px;border-radius:14px;background-color:#1c1917;border:1px solid #f59e0b55;margin:18px 0;">
-      <div style="font-size:12px;font-weight:800;text-transform:uppercase;letter-spacing:0.5px;color:#fbbf24;margin-bottom:6px;">
-        Payment Awaiting Approval
-      </div>
-      <div style="color:#fde68a;font-size:13.5px;line-height:1.6;">
-        Your payment is currently awaiting approval. Access to sign in and enter your GEN V dashboard will be granted as soon as your payment is approved, and you will be notified via this email address (<strong>${escapeHtml(params.toEmail)}</strong>).
-      </div>
-    </div>
-    <p style="margin:14px 0 0;">
-      Keep an eye on your inbox \u2014 as soon as a Founder confirms your transfer, we will email you right away so you can sign in and start growing!
-    </p>
-  `;
-  return dispatchRawEmail({
-    userId: params.userId,
-    to: params.toEmail,
-    subject,
-    text,
-    html: wrapGenVEmailHtml({
-      badgeText: "Awaiting Approval",
-      badgeColor: "#d97706",
-      heading: `Welcome to GEN V, ${name}!`,
-      bodyHtml
-    }),
-    template: "WELCOME_PAYMENT_AWAITING_APPROVAL"
-  });
-}
-async function sendPaymentApprovedEmail(params) {
-  const name = params.creatorName?.trim() || "Creator";
-  const origin = resolveProductionOrigin(params.appOrigin || "https://gen-v-nine.vercel.app");
-  const formattedAmount = `\u20A6${Number(params.amountNgn || 0).toLocaleString()}`;
-  const subject = "Payment Approved \u2014 Sign In to Your GEN V Dashboard!";
-  const text = [
-    `Hello ${name},`,
-    "",
-    `Great news! Your GEN V payment for ${params.planLabel} (${formattedAmount}) is now approved.`,
-    "",
-    "Your login access has been activated \u2014 you can now proceed to sign in and access your GEN V creator dashboard, Pod placement, and Daily Actions:",
-    origin,
-    "",
-    "Welcome aboard, and let\u2019s grow together!",
-    "\u2014 The GEN V Team"
-  ].join("\n");
-  const bodyHtml = `
-    <p style="margin:0 0 14px;">Hello <strong style="color:#ffffff;">${escapeHtml(name)}</strong>,</p>
-    <div style="padding:16px 18px;border-radius:14px;background-color:#052e16;border:1px solid #10b98166;margin:14px 0 18px;">
-      <div style="font-size:12px;font-weight:800;text-transform:uppercase;letter-spacing:0.5px;color:#34d399;margin-bottom:6px;">
-        Payment Approved \u2014 Access Granted
-      </div>
-      <div style="color:#d1fae5;font-size:13.5px;line-height:1.6;">
-        Your payment for <strong>${escapeHtml(params.planLabel)} (${escapeHtml(formattedAmount)})</strong> is now approved! You can now proceed to sign in and access your GEN V creator dashboard.
-      </div>
-    </div>
-    <p style="margin:0 0 8px;">
-      Click the button below to sign in with your Google account and access your Pod, Daily Actions, and 360-day growth tracker.
-    </p>
-  `;
-  return dispatchRawEmail({
-    userId: params.userId,
-    to: params.toEmail,
-    subject,
-    text,
-    html: wrapGenVEmailHtml({
-      badgeText: "Payment Approved",
-      badgeColor: "#059669",
-      heading: "Your Payment Is Approved \u2014 Welcome In!",
-      bodyHtml,
-      ctaLabel: "Sign In & Access Your Dashboard",
-      ctaUrl: origin
-    }),
-    template: "PAYMENT_APPROVED_ACCESS_GRANTED"
-  });
-}
-async function sendFounderTestEmail(params) {
-  const origin = resolveProductionOrigin(params.appOrigin || "https://gen-v-nine.vercel.app");
-  const subject = "GEN V Email Notification Test \u2014 Connected Successfully";
-  const text = `Your GEN V outbound email notifications are live and working properly on ${origin}. Creators will now automatically receive Welcome + Awaiting Approval and Payment Approved emails.`;
-  const bodyHtml = `
-    <p style="margin:0 0 12px;">
-      Your <strong>GEN V</strong> outbound email sender is properly configured and delivering emails to creator inboxes.
-    </p>
-    <p style="margin:0;">
-      Creators will automatically receive:
-      <br />\u2022 <strong>Welcome + Payment Awaiting Approval</strong> emails when completing account setup
-      <br />\u2022 <strong>Payment Approved \u2014 Sign In to Dashboard</strong> emails as soon as a Founder approves their payment
-    </p>
-  `;
-  return dispatchRawEmail({
-    userId: params.founderUserId,
-    to: params.toEmail,
-    subject,
-    text,
-    html: wrapGenVEmailHtml({
-      badgeText: "Test Passed",
-      badgeColor: "#059669",
-      heading: "GEN V Email Notifications Connected!",
-      bodyHtml,
-      ctaLabel: "Open GEN V",
-      ctaUrl: origin
-    }),
-    template: "FOUNDER_TEST_EMAIL"
-  });
+  const results = [];
+  for (const r of recipients) {
+    const res = await sendLeaderNotificationEmail({
+      toEmail: r.email,
+      leaderName: r.display_name || r.email.split("@")[0],
+      eventLabel: params.eventLabel,
+      details: params.details,
+      appOrigin: origin
+    });
+    results.push({ to: r.email, status: res.status });
+  }
+  return results;
 }
 
 // server/routes/onboarding.ts
@@ -5040,6 +5547,16 @@ onboardingRouter.post("/onboarding/step", requireAuth, async (req, res) => {
         membershipStatus: cur.membership_status,
         welcomeEmailStatus: emailDispatch.status
       });
+      try {
+        await notifyLeaders({
+          eventType: "payment_awaiting_verification",
+          eventLabel: "Payment Awaiting Verification",
+          details: `${cur.full_name || cur.display_name || cur.email} (${cur.email}) submitted payment proof for ${activeOrPendingSubmission?.plan_label || "GEN V"} and is awaiting verification.`,
+          appOrigin
+        });
+      } catch (leaderErr) {
+        console.error("[onboarding] leader notification failed:", leaderErr?.message || leaderErr);
+      }
       res.clearCookie("genv_session", { path: "/" });
       res.json({
         stepCompleted: 5,
@@ -7473,8 +7990,11 @@ adminRouter.post("/admin/broadcast", async (req, res) => {
     recipientUserId = null,
     messageType = "BROADCAST",
     subject,
-    body
+    body,
+    emailDelivery = "in_app"
   } = req.body || {};
+  const validEmailDelivery = ["in_app", "email", "both"];
+  const cleanEmailDelivery = validEmailDelivery.includes(String(emailDelivery)) ? String(emailDelivery) : "in_app";
   const validScopes = [
     "ALL_CREATORS",
     "INDIVIDUAL_CREATOR",
@@ -7511,8 +8031,8 @@ adminRouter.post("/admin/broadcast", async (req, res) => {
   const ins = await query(
     `INSERT INTO messages (
        sender_user_id, recipient_scope, recipient_user_id, subject, body,
-       message_type, approval_status, recipient_count
-     ) VALUES ($1, $2, $3, $4, $5, $6, 'PENDING_APPROVAL', 0)
+       message_type, approval_status, recipient_count, email_delivery
+     ) VALUES ($1, $2, $3, $4, $5, $6, 'PENDING_APPROVAL', 0, $7)
      RETURNING id`,
     [
       req.user.id,
@@ -7520,7 +8040,8 @@ adminRouter.post("/admin/broadcast", async (req, res) => {
       recipientUserId || null,
       cleanTitle,
       cleanBody,
-      messageType === "WARNING" || messageType === "DIRECT" ? messageType : "BROADCAST"
+      messageType === "WARNING" || messageType === "DIRECT" ? messageType : "BROADCAST",
+      cleanEmailDelivery
     ]
   );
   await recordAdminAction(
@@ -7528,12 +8049,13 @@ adminRouter.post("/admin/broadcast", async (req, res) => {
     "SUBMIT_BROADCAST_FOR_APPROVAL",
     recipientUserId || null,
     "messages",
-    `${recipientScope}: "${cleanTitle}" submitted for Founder approval`,
-    { messageId: ins.rows[0].id, recipientScope }
+    `${recipientScope}: "${cleanTitle}" submitted for Founder approval (email delivery: ${cleanEmailDelivery})`,
+    { messageId: ins.rows[0].id, recipientScope, emailDelivery: cleanEmailDelivery }
   );
   res.status(201).json({
     id: ins.rows[0].id,
     approvalStatus: "PENDING_APPROVAL",
+    emailDelivery: cleanEmailDelivery,
     message: "Broadcast submitted for Founder approval. It will ONLY be delivered to recipients once approved by a Founder."
   });
 });
@@ -7868,6 +8390,7 @@ foundersRouter.get("/founders/overview", async (_req, res) => {
     podRotationConfig,
     bankTransferConfig,
     emailNotificationConfig,
+    leaderNotificationConfig,
     paymentSubmissionsRes,
     paymentHistoryRes
   ] = await Promise.all([
@@ -8069,6 +8592,7 @@ foundersRouter.get("/founders/overview", async (_req, res) => {
     getPodRotationConfig(),
     getBankTransferConfig(),
     getEmailNotificationConfigStatus(),
+    getLeaderNotificationConfig(),
     query(
       `SELECT
          ps.*,
@@ -8121,6 +8645,7 @@ foundersRouter.get("/founders/overview", async (_req, res) => {
     referralConfig,
     bankTransferConfig,
     emailNotificationConfig,
+    leaderNotificationConfig,
     paymentSubmissions: paymentSubmissionsRes.rows,
     paymentVerificationHistory: paymentHistoryRes.rows,
     broadcastQueue: broadcastQueueRes.rows,
@@ -8694,6 +9219,47 @@ foundersRouter.post("/founders/broadcasts/:id/decide", async (req, res) => {
       [uid, `[GEN V Broadcast] ${msg.subject}`, msg.body]
     );
   }
+  let broadcastEmailStatus = "SKIPPED_IN_APP";
+  let broadcastEmailsSent = 0;
+  let broadcastEmailsFailed = 0;
+  if (msg.email_delivery === "email" || msg.email_delivery === "both") {
+    const origin = resolveProductionOrigin(
+      `${String(req.headers["x-forwarded-proto"] || req.protocol || "https").split(",")[0].trim()}://${String(req.headers["x-forwarded-host"] || req.headers.host || "gen-v-nine.vercel.app").split(",")[0].trim()}`
+    );
+    const recipEmails = await query(
+      `SELECT u.id AS user_id, u.email, p.display_name
+       FROM users u
+       LEFT JOIN profiles p ON p.user_id = u.id
+       WHERE u.id = ANY($1::uuid[])
+         AND u.email IS NOT NULL
+         AND u.email <> ''`,
+      [recipientIds]
+    );
+    for (const r of recipEmails.rows) {
+      try {
+        const dispatch = await sendBroadcastEmail({
+          userId: r.user_id,
+          toEmail: r.email,
+          recipientName: r.display_name || r.email.split("@")[0],
+          subject: msg.subject,
+          body: msg.body,
+          appOrigin: origin,
+          relatedEntityId: messageId
+        });
+        if (dispatch.sent) broadcastEmailsSent += 1;
+        else if (dispatch.status === "SKIPPED_DUPLICATE") broadcastEmailsSent += 1;
+        else broadcastEmailsFailed += 1;
+      } catch (emailErr) {
+        console.error("[founders] broadcast email failed:", emailErr?.message || emailErr);
+        broadcastEmailsFailed += 1;
+      }
+    }
+    broadcastEmailStatus = `${broadcastEmailsSent} sent, ${broadcastEmailsFailed} failed`;
+    await query(
+      `UPDATE messages SET email_dispatched_at = NOW(), email_dispatch_status = $2 WHERE id = $1`,
+      [messageId, broadcastEmailStatus]
+    );
+  }
   await query(
     `INSERT INTO notifications (user_id, notif_type, title, body, action_tab)
      VALUES ($1, 'ADMIN_MESSAGE', $2, $3, 'admin')`,
@@ -8709,11 +9275,19 @@ foundersRouter.post("/founders/broadcasts/:id/decide", async (req, res) => {
     msg.sender_user_id,
     "messages",
     `Approved & delivered broadcast "${msg.subject}" (${msg.recipient_scope}, ${recipientIds.length} recipients)`,
-    { messageId, recipientScope: msg.recipient_scope, recipientCount: recipientIds.length }
+    {
+      messageId,
+      recipientScope: msg.recipient_scope,
+      recipientCount: recipientIds.length,
+      emailDelivery: msg.email_delivery,
+      emailStatus: broadcastEmailStatus
+    }
   );
   res.json({
     approvalStatus: "APPROVED",
     recipientCount: recipientIds.length,
+    emailDelivery: msg.email_delivery,
+    emailDispatch: broadcastEmailStatus,
     message: `Broadcast approved and delivered to ${recipientIds.length} recipient(s).`
   });
 });
@@ -9030,6 +9604,16 @@ foundersRouter.post("/founders/payments/:submissionId/approve", async (req, res)
       `Approved ${outcome.submission.plan_label} (\u20A6${Number(outcome.submission.amount_ngn).toLocaleString()}) for ${outcome.submission.user_email}`,
       { submissionId, assignedPodId, emailStatus: emailDispatch.status }
     );
+    try {
+      await notifyLeaders({
+        eventType: "payment_verified",
+        eventLabel: "Payment Verified",
+        details: `${outcome.submission.user_email}'s ${outcome.submission.plan_label} payment (\u20A6${Number(outcome.submission.amount_ngn || 0).toLocaleString()}) has been verified and access granted.`,
+        appOrigin
+      });
+    } catch (leaderErr) {
+      console.error("[founders] leader notification failed:", leaderErr?.message || leaderErr);
+    }
     const emailSuffix = emailDispatch.sent ? " An approval email has been sent notifying them to sign in and access their dashboard." : "";
     res.json({
       submission: outcome.submission,
@@ -9129,8 +9713,36 @@ foundersRouter.post("/founders/payments/:submissionId/reject", async (req, res) 
       `Rejected ${rejectedSub.plan_label} for ${rejectedSub.user_email}: ${cleanReason}`,
       { submissionId }
     );
+    const rProto = String(req.headers["x-forwarded-proto"] || req.protocol || "https").split(",")[0].trim();
+    const rHost = String(req.headers["x-forwarded-host"] || req.headers.host || "gen-v-nine.vercel.app").split(",")[0].trim();
+    const rOrigin = resolveProductionOrigin(`${rProto}://${rHost}`);
+    let rejectEmailDispatch = { status: "SKIPPED" };
+    try {
+      rejectEmailDispatch = await sendPaymentRejectedEmail({
+        userId: rejectedSub.user_id,
+        toEmail: rejectedSub.user_email,
+        creatorName: rejectedSub.full_name || rejectedSub.display_name || "Creator",
+        planLabel: rejectedSub.plan_label,
+        rejectionReason: cleanReason,
+        appOrigin: rOrigin
+      });
+    } catch (emailErr) {
+      console.error("[founders] payment rejection email failed:", emailErr?.message || emailErr);
+      rejectEmailDispatch = { status: "FAILED", error: emailErr?.message || "Email dispatch error" };
+    }
+    try {
+      await notifyLeaders({
+        eventType: "payment_rejected",
+        eventLabel: "Payment Rejected",
+        details: `${rejectedSub.user_email}'s ${rejectedSub.plan_label} payment was rejected: ${cleanReason}`,
+        appOrigin: rOrigin
+      });
+    } catch (leaderErr) {
+      console.error("[founders] leader notification failed:", leaderErr?.message || leaderErr);
+    }
     res.json({
       submission: rejectedSub,
+      emailDispatch: rejectEmailDispatch,
       message: `Payment rejected for ${rejectedSub.user_email}. Account remains restricted and the user has been notified to resubmit.`
     });
   } catch (err) {
@@ -9243,6 +9855,41 @@ foundersRouter.post("/founders/config/email-notifications/test", async (req, res
   res.json({
     dispatch,
     message: `Test email sent successfully to ${targetEmail}! Check your inbox.`
+  });
+});
+foundersRouter.get("/founders/config/leader-notifications", async (_req, res) => {
+  const config = await getLeaderNotificationConfig();
+  const defaultRecipients = await query(
+    `SELECT DISTINCT u.id AS user_id, u.email, p.display_name, r.slug AS role
+     FROM user_roles ur
+     JOIN roles r ON r.id = ur.role_id
+     JOIN users u ON u.id = ur.user_id
+     LEFT JOIN profiles p ON p.user_id = u.id
+     WHERE r.slug IN ('founder', 'community_admin', 'admin_moderator')
+     ORDER BY u.email`
+  );
+  res.json({ config, defaultRecipients: defaultRecipients.rows });
+});
+foundersRouter.put("/founders/config/leader-notifications", async (req, res) => {
+  const founderId = req.founderUser.id;
+  const { eventTypes, recipientUserIds } = req.body || {};
+  const next = await updateLeaderNotificationConfig(
+    {
+      eventTypes: Array.isArray(eventTypes) ? eventTypes : void 0,
+      recipientUserIds: Array.isArray(recipientUserIds) ? recipientUserIds : void 0
+    },
+    founderId
+  );
+  await recordFounderAction(
+    founderId,
+    "UPDATE_LEADER_NOTIFICATION_CONFIG",
+    null,
+    "system_settings",
+    `Updated leadership email notification settings (${next.recipientUserIds.length} explicit recipients, ${next.eventTypes.length} event types)`
+  );
+  res.json({
+    config: next,
+    message: "Leadership email notification settings saved."
   });
 });
 foundersRouter.post("/founders/admins/create", async (req, res) => {
@@ -9451,6 +10098,25 @@ waitlistRouter.post("/waitlist/join", async (req, res) => {
        RETURNING id, created_at`,
       [cleanFullName, cleanEmail, phoneCheck.formatted, cleanSource]
     );
+    let emailDispatch = { status: "SKIPPED" };
+    try {
+      emailDispatch = await sendWaitlistConfirmationEmail({
+        toEmail: cleanEmail,
+        fullName: cleanFullName
+      });
+    } catch (emailErr) {
+      console.error("[waitlist] confirmation email failed:", emailErr?.message || emailErr);
+      emailDispatch = { status: "FAILED", error: emailErr?.message || "Email dispatch error" };
+    }
+    try {
+      await notifyLeaders({
+        eventType: "waitlist_registration",
+        eventLabel: "New Waitlist Registration",
+        details: `${cleanFullName} (${cleanEmail}) joined the Gen V waitlist via "${cleanSource}".`
+      });
+    } catch (leaderErr) {
+      console.error("[waitlist] leader notification failed:", leaderErr?.message || leaderErr);
+    }
     res.status(201).json({
       success: true,
       message: "You are on the GEN V waitlist! We appreciate your interest and will reach out to you at the email address provided as soon as spots open up.",
@@ -9458,7 +10124,8 @@ waitlistRouter.post("/waitlist/join", async (req, res) => {
         id: inserted.rows[0].id,
         email: cleanEmail,
         created_at: inserted.rows[0].created_at
-      }
+      },
+      emailDispatch
     });
   } catch (err) {
     if (err?.code === "23505") {

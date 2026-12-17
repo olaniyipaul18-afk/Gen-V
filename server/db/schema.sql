@@ -650,6 +650,9 @@ CREATE TABLE IF NOT EXISTS messages (
   rejection_reason TEXT,
   dispatched_at TIMESTAMPTZ,
   recipient_count INTEGER NOT NULL DEFAULT 0,
+  email_delivery TEXT NOT NULL DEFAULT 'in_app' CHECK (email_delivery IN ('in_app', 'email', 'both')),
+  email_dispatched_at TIMESTAMPTZ,
+  email_dispatch_status TEXT,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
@@ -775,6 +778,29 @@ CREATE TABLE IF NOT EXISTS waitlist_submissions (
   )),
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+-- Email Dispatch Log: tracks every outbound email for idempotency, delivery status, and auditing
+CREATE TABLE IF NOT EXISTS email_logs (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  idempotency_key TEXT NOT NULL UNIQUE,
+  recipient_email TEXT NOT NULL,
+  recipient_user_id UUID REFERENCES users(id) ON DELETE SET NULL,
+  email_type TEXT NOT NULL,
+  related_entity_type TEXT,
+  related_entity_id TEXT,
+  status TEXT NOT NULL DEFAULT 'PENDING' CHECK (status IN ('PENDING', 'SENT', 'CAPTURED_MEMORY', 'SKIPPED_DISABLED', 'SKIPPED_UNCONFIGURED', 'SKIPPED_DUPLICATE', 'FAILED')),
+  provider TEXT,
+  message_id TEXT,
+  failure_reason TEXT,
+  attempts INTEGER NOT NULL DEFAULT 0,
+  retry_count INTEGER NOT NULL DEFAULT 0,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_email_logs_recipient ON email_logs(recipient_email, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_email_logs_type ON email_logs(email_type, status);
+CREATE INDEX IF NOT EXISTS idx_email_logs_user ON email_logs(recipient_user_id);
 
 -- Performance Indexes
 CREATE INDEX IF NOT EXISTS idx_assignments_subscriber_date ON assignments(subscriber_user_id, cycle_date);

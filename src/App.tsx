@@ -26,6 +26,7 @@ import {
 import { apiFetch, getStoredToken, setStoredToken } from './lib/api';
 import { LandingPage } from './views/LandingPage';
 import { WaitlistView } from './views/WaitlistView';
+import { ResetPasswordView } from './views/ResetPasswordView';
 import { OnboardingWizard } from './views/OnboardingWizard';
 import { PaymentVerificationHoldView } from './views/PaymentVerificationHoldView';
 import { PaymentAwaitingApprovalView } from './views/PaymentAwaitingApprovalView';
@@ -76,6 +77,10 @@ export function App() {
   // View shown on the public landing (when not signed in): 'home' | 'waitlist'
   const [landingView, setLandingView] = useState<'home' | 'waitlist'>(() =>
     window.location.hash === '#waitlist' ? 'waitlist' : 'home'
+  );
+  // Standalone password-reset view, activated by the #reset-password=<token> link
+  const [passwordResetActive, setPasswordResetActive] = useState<boolean>(() =>
+    /[#&?]reset-password=/.test(window.location.hash)
   );
   const [dashboard, setDashboard] = useState<any | null>(null);
   const [bootLoading, setBootLoading] = useState(true);
@@ -285,6 +290,19 @@ export function App() {
         <BrandLogo size="lg" />
         <div className="text-xs text-slate-400">Loading GEN V…</div>
       </div>
+    );
+  }
+
+  if (passwordResetActive) {
+    return (
+      <ResetPasswordView
+        theme={theme}
+        onToggleTheme={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
+        onBack={() => {
+          window.history.replaceState({}, '', window.location.pathname + '#reality');
+          setPasswordResetActive(false);
+        }}
+      />
     );
   }
 

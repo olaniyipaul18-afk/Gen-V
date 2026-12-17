@@ -39,6 +39,8 @@ import {
   sendPaymentApprovedEmail,
   updateEmailNotificationConfig,
 } from '../services/email.js';
+import { sendPaymentRejectedEmail, sendBroadcastEmail } from '../services/emailTemplates.js';
+import { notifyLeaders, getLeaderNotificationConfig, updateLeaderNotificationConfig } from '../services/leaderNotifications.js';
 
 const MAX_POD_CAPACITY = 40;
 const MAX_FOUNDERS_COUNT = 2;
@@ -439,6 +441,7 @@ foundersRouter.get('/founders/overview', async (_req, res) => {
     podRotationConfig,
     bankTransferConfig,
     emailNotificationConfig,
+    leaderNotificationConfig,
     paymentSubmissionsRes,
     paymentHistoryRes,
   ] = await Promise.all([
@@ -640,6 +643,7 @@ foundersRouter.get('/founders/overview', async (_req, res) => {
     getPodRotationConfig(),
     getBankTransferConfig(),
     getEmailNotificationConfigStatus(),
+    getLeaderNotificationConfig(),
     query<any>(
       `SELECT
          ps.*,
@@ -694,6 +698,7 @@ foundersRouter.get('/founders/overview', async (_req, res) => {
     referralConfig,
     bankTransferConfig,
     emailNotificationConfig,
+    leaderNotificationConfig,
     paymentSubmissions: paymentSubmissionsRes.rows,
     paymentVerificationHistory: paymentHistoryRes.rows,
     broadcastQueue: broadcastQueueRes.rows,
@@ -1308,6 +1313,7 @@ foundersRouter.post('/founders/broadcasts/:id/decide', async (req, res) => {
     body: string;
     message_type: string;
     approval_status: string;
+    email_delivery: string;
   }>(`SELECT * FROM messages WHERE id = $1`, [messageId]);
 
   if (msgRes.rows.length === 0) {
@@ -1387,6 +1393,49 @@ foundersRouter.post('/founders/broadcasts/:id/decide', async (req, res) => {
     );
   }
 
+  // Email delivery for broadcasts (in_app only -> skip; email/both -> dispatch)
+  let broadcastEmailStatus = 'SKIPPED_IN_APP';
+  let broadcastEmailsSent = 0;
+  let broadcastEmailsFailed = 0;
+  if (msg.email_delivery === 'email' || msg.email_delivery === 'both') {
+    const origin = resolveProductionOrigin(
+      `${String(req.headers['x-forwarded-proto'] || req.protocol || 'https').split(',')[0].trim()}://${String(req.headers['x-forwarded-host'] || req.headers.host || 'gen-v-nine.vercel.app').split(',')[0].trim()}`
+    );
+    const recipEmails = await query<{ user_id: string; email: string; display_name: string }>(
+      `SELECT u.id AS user_id, u.email, p.display_name
+       FROM users u
+       LEFT JOIN profiles p ON p.user_id = u.id
+       WHERE u.id = ANY($1::uuid[])
+         AND u.email IS NOT NULL
+         AND u.email <> ''`,
+      [recipientIds]
+    );
+    for (const r of recipEmails.rows) {
+      try {
+        const dispatch = await sendBroadcastEmail({
+          userId: r.user_id,
+          toEmail: r.email,
+          recipientName: r.display_name || r.email.split('@')[0],
+          subject: msg.subject,
+          body: msg.body,
+          appOrigin: origin,
+          relatedEntityId: messageId,
+        });
+        if (dispatch.sent) broadcastEmailsSent += 1;
+        else if (dispatch.status === 'SKIPPED_DUPLICATE') broadcastEmailsSent += 1;
+        else broadcastEmailsFailed += 1;
+      } catch (emailErr: any) {
+        console.error('[founders] broadcast email failed:', emailErr?.message || emailErr);
+        broadcastEmailsFailed += 1;
+      }
+    }
+    broadcastEmailStatus = `${broadcastEmailsSent} sent, ${broadcastEmailsFailed} failed`;
+    await query(
+      `UPDATE messages SET email_dispatched_at = NOW(), email_dispatch_status = $2 WHERE id = $1`,
+      [messageId, broadcastEmailStatus]
+    );
+  }
+
   await query(
     `INSERT INTO notifications (user_id, notif_type, title, body, action_tab)
      VALUES ($1, 'ADMIN_MESSAGE', $2, $3, 'admin')`,
@@ -1403,12 +1452,20 @@ foundersRouter.post('/founders/broadcasts/:id/decide', async (req, res) => {
     msg.sender_user_id,
     'messages',
     `Approved & delivered broadcast "${msg.subject}" (${msg.recipient_scope}, ${recipientIds.length} recipients)`,
-    { messageId, recipientScope: msg.recipient_scope, recipientCount: recipientIds.length }
+    {
+      messageId,
+      recipientScope: msg.recipient_scope,
+      recipientCount: recipientIds.length,
+      emailDelivery: msg.email_delivery,
+      emailStatus: broadcastEmailStatus,
+    }
   );
 
   res.json({
     approvalStatus: 'APPROVED',
     recipientCount: recipientIds.length,
+    emailDelivery: msg.email_delivery,
+    emailDispatch: broadcastEmailStatus,
     message: `Broadcast approved and delivered to ${recipientIds.length} recipient(s).`,
   });
 });
@@ -1788,6 +1845,18 @@ foundersRouter.post('/founders/payments/:submissionId/approve', async (req, res)
       { submissionId, assignedPodId, emailStatus: emailDispatch.status }
     );
 
+    // Leadership alert: payment verified
+    try {
+      await notifyLeaders({
+        eventType: 'payment_verified',
+        eventLabel: 'Payment Verified',
+        details: `${outcome.submission.user_email}'s ${outcome.submission.plan_label} payment (₦${Number(outcome.submission.amount_ngn || 0).toLocaleString()}) has been verified and access granted.`,
+        appOrigin,
+      });
+    } catch (leaderErr: any) {
+      console.error('[founders] leader notification failed:', leaderErr?.message || leaderErr);
+    }
+
     const emailSuffix = emailDispatch.sent
       ? ' An approval email has been sent notifying them to sign in and access their dashboard.'
       : '';
@@ -1909,8 +1978,44 @@ foundersRouter.post('/founders/payments/:submissionId/reject', async (req, res) 
       { submissionId }
     );
 
+    // Notify the user by email that their payment needs correction (non-blocking)
+    const rProto = String(req.headers['x-forwarded-proto'] || req.protocol || 'https')
+      .split(',')[0]
+      .trim();
+    const rHost = String(req.headers['x-forwarded-host'] || req.headers.host || 'gen-v-nine.vercel.app')
+      .split(',')[0]
+      .trim();
+    const rOrigin = resolveProductionOrigin(`${rProto}://${rHost}`);
+
+    let rejectEmailDispatch: any = { status: 'SKIPPED' };
+    try {
+      rejectEmailDispatch = await sendPaymentRejectedEmail({
+        userId: rejectedSub.user_id,
+        toEmail: rejectedSub.user_email,
+        creatorName: rejectedSub.full_name || rejectedSub.display_name || 'Creator',
+        planLabel: rejectedSub.plan_label,
+        rejectionReason: cleanReason,
+        appOrigin: rOrigin,
+      });
+    } catch (emailErr: any) {
+      console.error('[founders] payment rejection email failed:', emailErr?.message || emailErr);
+      rejectEmailDispatch = { status: 'FAILED', error: emailErr?.message || 'Email dispatch error' };
+    }
+
+    try {
+      await notifyLeaders({
+        eventType: 'payment_rejected',
+        eventLabel: 'Payment Rejected',
+        details: `${rejectedSub.user_email}'s ${rejectedSub.plan_label} payment was rejected: ${cleanReason}`,
+        appOrigin: rOrigin,
+      });
+    } catch (leaderErr: any) {
+      console.error('[founders] leader notification failed:', leaderErr?.message || leaderErr);
+    }
+
     res.json({
       submission: rejectedSub,
+      emailDispatch: rejectEmailDispatch,
       message: `Payment rejected for ${rejectedSub.user_email}. Account remains restricted and the user has been notified to resubmit.`,
     });
   } catch (err: any) {
@@ -2047,6 +2152,47 @@ foundersRouter.post('/founders/config/email-notifications/test', async (req, res
   res.json({
     dispatch,
     message: `Test email sent successfully to ${targetEmail}! Check your inbox.`,
+  });
+});
+
+// Leadership Email Notification Config (who receives leader alert emails + which events)
+foundersRouter.get('/founders/config/leader-notifications', async (_req, res) => {
+  const config = await getLeaderNotificationConfig();
+  const defaultRecipients = await query<{ user_id: string; email: string; display_name: string; role: string }>(
+    `SELECT DISTINCT u.id AS user_id, u.email, p.display_name, r.slug AS role
+     FROM user_roles ur
+     JOIN roles r ON r.id = ur.role_id
+     JOIN users u ON u.id = ur.user_id
+     LEFT JOIN profiles p ON p.user_id = u.id
+     WHERE r.slug IN ('founder', 'community_admin', 'admin_moderator')
+     ORDER BY u.email`
+  );
+  res.json({ config, defaultRecipients: defaultRecipients.rows });
+});
+
+foundersRouter.put('/founders/config/leader-notifications', async (req, res) => {
+  const founderId = req.founderUser!.id;
+  const { eventTypes, recipientUserIds } = req.body || {};
+
+  const next = await updateLeaderNotificationConfig(
+    {
+      eventTypes: Array.isArray(eventTypes) ? eventTypes : undefined,
+      recipientUserIds: Array.isArray(recipientUserIds) ? recipientUserIds : undefined,
+    },
+    founderId
+  );
+
+  await recordFounderAction(
+    founderId,
+    'UPDATE_LEADER_NOTIFICATION_CONFIG',
+    null,
+    'system_settings',
+    `Updated leadership email notification settings (${next.recipientUserIds.length} explicit recipients, ${next.eventTypes.length} event types)`
+  );
+
+  res.json({
+    config: next,
+    message: 'Leadership email notification settings saved.',
   });
 });
 

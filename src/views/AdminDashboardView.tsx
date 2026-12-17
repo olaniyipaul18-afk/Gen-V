@@ -67,6 +67,7 @@ export function AdminDashboardView({ currentUser, niches, onRefreshPublic }: Adm
   const [bRecipientUserId, setBRecipientUserId] = useState('');
   const [bSubject, setBSubject] = useState('');
   const [bBody, setBBody] = useState('');
+  const [bEmailDelivery, setBEmailDelivery] = useState<'in_app' | 'email' | 'both'>('in_app');
   const [bSubmitting, setBSubmitting] = useState(false);
 
   // Niches editor
@@ -213,6 +214,7 @@ export function AdminDashboardView({ currentUser, niches, onRefreshPublic }: Adm
               : null,
           subject: bSubject.trim(),
           body: bBody.trim(),
+          emailDelivery: bEmailDelivery,
         }),
       });
       setFeedback(res.message);
@@ -769,6 +771,24 @@ export function AdminDashboardView({ currentUser, niches, onRefreshPublic }: Adm
                 placeholder="Write clear, constructive guidance for your selected audience…"
                 className="w-full p-3.5 rounded-xl bg-slate-950 border border-slate-800 text-xs"
               />
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-300 mb-1">
+                Delivery Channel
+              </label>
+              <select
+                value={bEmailDelivery}
+                onChange={(e) => setBEmailDelivery(e.target.value as 'in_app' | 'email' | 'both')}
+                className="w-full px-3.5 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs text-slate-100 focus:outline-none focus:ring-2 focus:ring-rose-500/40"
+              >
+                <option value="in_app">In-app notification only</option>
+                <option value="email">Email only</option>
+                <option value="both">Both in-app + email</option>
+              </select>
+              <p className="mt-1 text-[10px] text-slate-500">
+                Email delivery happens when a Founder approves the broadcast. Recipients without a valid email receive the in-app notification only.
+              </p>
             </div>
 
             {/* Live Message Preview (Part 11.1) */}

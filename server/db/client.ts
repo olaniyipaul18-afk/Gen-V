@@ -324,6 +324,9 @@ ALTER TABLE messages ADD COLUMN IF NOT EXISTS approved_at TIMESTAMPTZ;
 ALTER TABLE messages ADD COLUMN IF NOT EXISTS rejection_reason TEXT;
 ALTER TABLE messages ADD COLUMN IF NOT EXISTS dispatched_at TIMESTAMPTZ;
 ALTER TABLE messages ADD COLUMN IF NOT EXISTS recipient_count INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE messages ADD COLUMN IF NOT EXISTS email_delivery TEXT NOT NULL DEFAULT 'in_app' CHECK (email_delivery IN ('in_app', 'email', 'both'));
+ALTER TABLE messages ADD COLUMN IF NOT EXISTS email_dispatched_at TIMESTAMPTZ;
+ALTER TABLE messages ADD COLUMN IF NOT EXISTS email_dispatch_status TEXT;
 ALTER TABLE messages DROP CONSTRAINT IF EXISTS messages_recipient_scope_check;
 ALTER TABLE messages ADD CONSTRAINT messages_recipient_scope_check
   CHECK (recipient_scope IN ('INDIVIDUAL', 'INDIVIDUAL_CREATOR', 'INDIVIDUAL_POD_LEADER', 'POD', 'ALL_CREATORS', 'POD_LEADERS', 'ALL_POD_LEADERS', 'ADMINS'));
