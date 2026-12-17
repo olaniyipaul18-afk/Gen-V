@@ -756,6 +756,26 @@ CREATE TABLE IF NOT EXISTS activity_logs (
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
+-- Waitlist Signups: prospective members who join before being invited to create an account
+CREATE TABLE IF NOT EXISTS waitlist_submissions (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  full_name TEXT NOT NULL,
+  email TEXT NOT NULL UNIQUE,
+  whatsapp_number TEXT NOT NULL,
+  referral_source TEXT NOT NULL CHECK (referral_source IN (
+    'Friends and Family',
+    'Social Media',
+    'WhatsApp Groups',
+    'Google Search',
+    'Online Advertisements',
+    'Blog or Online Articles',
+    'Events or Conferences',
+    'Influencer or Content Creator Referral',
+    'Other'
+  )),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
 -- Performance Indexes
 CREATE INDEX IF NOT EXISTS idx_assignments_subscriber_date ON assignments(subscriber_user_id, cycle_date);
 CREATE INDEX IF NOT EXISTS idx_assignments_target_date ON assignments(target_user_id, cycle_date);

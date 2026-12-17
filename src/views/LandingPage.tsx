@@ -28,6 +28,7 @@ interface LandingProps {
   theme: 'dark' | 'light';
   onToggleTheme: () => void;
   initialAuthError?: string;
+  onJoinWaitlist?: () => void;
 }
 
 export function LandingPage({
@@ -35,6 +36,7 @@ export function LandingPage({
   theme,
   onToggleTheme,
   initialAuthError = '',
+  onJoinWaitlist,
 }: LandingProps) {
   const [authModalOpen, setAuthModalOpen] = useState(Boolean(initialAuthError));
   const [authMode, setAuthMode] = useState<'login' | 'register'>('register');
@@ -71,6 +73,14 @@ export function LandingPage({
               className="p-2 rounded-lg border border-slate-800 hover:border-slate-700 text-slate-300 hover:text-white transition"
             >
               {theme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+            </button>
+            <button
+              onClick={onJoinWaitlist}
+              title="Join the GEN V waitlist"
+              className="px-3 py-2 rounded-lg text-xs sm:text-sm font-semibold text-rose-300 border border-rose-500/30 hover:bg-rose-500/10 hover:border-rose-500/60 transition whitespace-nowrap inline-flex items-center gap-1.5"
+            >
+              <Users className="w-3.5 h-3.5" />
+              Join the Waitlist
             </button>
             <button
               onClick={() => {
