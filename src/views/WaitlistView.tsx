@@ -155,7 +155,7 @@ export function WaitlistView({ theme, onToggleTheme, onBack }: WaitlistViewProps
                 <span className="bg-gradient-to-r from-rose-500 to-amber-400 bg-clip-text text-transparent">
                   GEN V operations officially start in January.
                 </span>{' '}
-                Drop your details below and we'll notify you the moment you can create your account.
+                Drop your details below and we'll notify you the moment we launch!
               </p>
             </div>
 
