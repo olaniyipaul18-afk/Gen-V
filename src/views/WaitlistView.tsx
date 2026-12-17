@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { ArrowLeft, ArrowRight, Users, CheckCircle2, Mail, Phone, User, MessageCircle, Calendar, X } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Users, CheckCircle2, Mail, Phone, User, MessageCircle, X } from 'lucide-react';
 import { BrandLogo } from '../components/BrandLogo';
 
 const REFERRAL_SOURCES = [
@@ -149,9 +149,13 @@ export function WaitlistView({ theme, onToggleTheme, onBack }: WaitlistViewProps
                 Be first to join <span className="bg-gradient-to-r from-rose-500 to-amber-400 bg-clip-text text-transparent">GEN V</span>
               </h1>
               <p className="mt-3 text-sm sm:text-base text-slate-400 leading-relaxed max-w-lg">
-                GEN V is a collaborative creator community built to help you gain 3 new YouTube subscribers every day —
-                toward 1,000 in 360 days. Spots are opening soon. Drop your details below and we'll notify you the moment
-                you can create your account.
+                Gen V gives creators the systems and tools to stay consistent, grow against all odds, and land 3 new
+                YouTube subscribers every day for 360 days.
+                <br />
+                <span className="bg-gradient-to-r from-rose-500 to-amber-400 bg-clip-text text-transparent">
+                  GEN V operations officially start in January.
+                </span>{' '}
+                Drop your details below and we'll notify you the moment you can create your account.
               </p>
             </div>
 
@@ -254,11 +258,6 @@ export function WaitlistView({ theme, onToggleTheme, onBack }: WaitlistViewProps
               <p className="text-[11px] text-slate-500 text-center leading-relaxed">
                 By joining the waitlist, you'll be among the first to be notified when GEN V membership spots open up.
                 We won't share your details with anyone else.
-              </p>
-
-              <p className="flex items-center justify-center gap-1.5 text-xs font-medium text-slate-400">
-                <Calendar className="w-3.5 h-3.5 text-rose-400/80" />
-                GEN V operations officially start in January.
               </p>
             </form>
           </div>
