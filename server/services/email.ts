@@ -524,6 +524,10 @@ export function wrapGenVEmailHtml(params: {
     <div style="font-size:12px;color:#64748b;line-height:1.5;">
       GEN V (Generation Value) · 3 New YouTube Subscribers Every Day · 1,000 in 360 Days
     </div>
+    <div style="font-size:12px;color:#64748b;line-height:1.5;margin-top:8px;">
+      Need assistance? Contact us at
+      <a href="mailto:hello@joingenv.com" style="color:#94a3b8;text-decoration:underline;">hello@joingenv.com</a>.
+    </div>
   </div>
 </body>
 </html>`;

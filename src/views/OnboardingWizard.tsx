@@ -835,6 +835,17 @@ export function OnboardingWizard({
             >
               {loading ? 'Saving Step 1…' : 'Save & Continue to Step 2 (Plan & Payment)'}
             </button>
+
+            <p className="text-center text-[11px] text-slate-500 leading-relaxed">
+              Need help with registration or payment? Contact{' '}
+              <a
+                href="mailto:hello@joingenv.com"
+                className="text-slate-400 hover:text-rose-400 underline underline-offset-2 transition"
+              >
+                hello@joingenv.com
+              </a>
+              .
+            </p>
           </form>
         )}
 
@@ -1098,6 +1109,17 @@ export function OnboardingWizard({
                 ? 'Continue to Step 3 (YouTube Verification)'
                 : 'Upload Payment Receipt to Continue to Step 3'}
             </button>
+
+            <p className="text-center text-[11px] text-slate-500 leading-relaxed">
+              Need help with registration or payment? Contact{' '}
+              <a
+                href="mailto:hello@joingenv.com"
+                className="text-slate-400 hover:text-rose-400 underline underline-offset-2 transition"
+              >
+                hello@joingenv.com
+              </a>
+              .
+            </p>
           </div>
         )}
 

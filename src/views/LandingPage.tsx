@@ -493,6 +493,15 @@ export function LandingPage({
             Gen V gives creators the systems and tools to stay consistent, grow against all odds, and land 3 new YouTube subscribers every day for 360 days.
           </div>
           <div>NDPA Compliant · 18+ Creator Community</div>
+          <div>
+            <span className="text-slate-600">Get in Touch: </span>
+            <a
+              href="mailto:hello@joingenv.com"
+              className="text-slate-400 hover:text-rose-400 underline underline-offset-2 transition"
+            >
+              hello@joingenv.com
+            </a>
+          </div>
         </div>
       </footer>
 

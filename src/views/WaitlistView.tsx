@@ -364,6 +364,17 @@ export function WaitlistView({ theme, onToggleTheme, onBack }: WaitlistViewProps
                 We won't share your details with anyone else.
               </p>
             </form>
+
+            <p className="mt-5 text-center text-xs text-slate-500 leading-relaxed">
+              Questions about joining Gen V? Reach us at{' '}
+              <a
+                href="mailto:hello@joingenv.com"
+                className="text-slate-400 hover:text-rose-400 underline underline-offset-2 transition"
+              >
+                hello@joingenv.com
+              </a>
+              .
+            </p>
           </div>
         )}
       </main>
