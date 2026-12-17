@@ -63,6 +63,9 @@ export function FoundersPortalView({ onExitPortal }: FoundersPortalProps) {
     'payments' | 'overview' | 'broadcasts' | 'users' | 'admins_pods' | 'pricing' | 'logs'
   >('payments');
   const [data, setData] = useState<any>(null);
+  // Launch-hold flag from system_settings (founder-controlled activity freeze).
+  const activitiesFrozen =
+    data?.settings?.find((s: any) => s.key === 'activities_frozen')?.value_json?.value === true;
   const [loadingData, setLoadingData] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -553,6 +556,21 @@ export function FoundersPortalView({ onExitPortal }: FoundersPortalProps) {
         body: JSON.stringify({ pausedByAdmin }),
       });
       setFeedback(res.message);
+      await loadOverview();
+    } catch (e: any) {
+      setErrorMsg(e.message);
+    }
+  }
+
+  async function handleToggleActivitiesFrozen(frozen: boolean) {
+    setFeedback(null);
+    setErrorMsg(null);
+    try {
+      const res = await foundersApiFetch('/founders/settings', {
+        method: 'PUT',
+        body: JSON.stringify({ updates: { activities_frozen: frozen } }),
+      });
+      setFeedback(res.message || 'Activity freeze setting updated.');
       await loadOverview();
     } catch (e: any) {
       setErrorMsg(e.message);
@@ -1478,6 +1496,46 @@ export function FoundersPortalView({ onExitPortal }: FoundersPortalProps) {
                       className="px-4 py-2 rounded-xl bg-rose-600 text-white keep-white text-xs font-semibold inline-flex items-center gap-1.5"
                     >
                       <PauseCircle className="w-4 h-4" /> Pause Autonomous Engine
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {/* Activity Freeze (Launch Hold) — freeze all member activities until January */}
+              <div className="p-5 rounded-2xl border border-slate-800 bg-[#11131C] space-y-4 studio-surface">
+                <div>
+                  <h2 className="text-base font-semibold">Activity Freeze (Launch Hold)</h2>
+                  <p className="text-xs text-slate-400 leading-relaxed mt-1">
+                    When enabled, no daily subscriber assignments are generated and no member activity
+                    (assignment engagement, video logging) can be submitted. Founders toggle this off to
+                    launch activities for January.
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <span
+                    className={`px-2.5 py-1 rounded-full text-[10px] font-semibold ${
+                      activitiesFrozen
+                        ? 'bg-rose-500/15 text-rose-300 border border-rose-500/30'
+                        : 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30'
+                    }`}
+                  >
+                    {activitiesFrozen ? 'FROZEN — Activities On Hold' : 'ACTIVE — Activities Running'}
+                  </span>
+                  {activitiesFrozen ? (
+                    <button
+                      type="button"
+                      onClick={() => handleToggleActivitiesFrozen(false)}
+                      className="px-4 py-2 rounded-xl bg-emerald-600 text-white keep-white text-xs font-semibold inline-flex items-center gap-1.5"
+                    >
+                      <PlayCircle className="w-4 h-4" /> Launch Activities
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => handleToggleActivitiesFrozen(true)}
+                      className="px-4 py-2 rounded-xl bg-rose-600 text-white keep-white text-xs font-semibold inline-flex items-center gap-1.5"
+                    >
+                      <PauseCircle className="w-4 h-4" /> Freeze Activities
                     </button>
                   )}
                 </div>

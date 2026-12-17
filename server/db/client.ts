@@ -337,6 +337,18 @@ ALTER TABLE verification_records ADD CONSTRAINT verification_records_method_chec
 ALTER TABLE member_status_history DROP CONSTRAINT IF EXISTS member_status_history_triggered_by_check;
 ALTER TABLE member_status_history ADD CONSTRAINT member_status_history_triggered_by_check
   CHECK (triggered_by IN ('AUTOMATION_ENGINE', 'ADMIN', 'MODERATOR', 'FOUNDER', 'POD_LEADER_FLAG', 'LEAVE_OF_ABSENCE', 'AUTO_RECOVERY'));
+
+-- Waitlist payment-intent + account linking (pay-now flow)
+ALTER TABLE waitlist_submissions ADD COLUMN IF NOT EXISTS payment_intent TEXT NOT NULL DEFAULT 'SKIP' CHECK (payment_intent IN ('SKIP', 'PAY_NOW'));
+ALTER TABLE waitlist_submissions ADD COLUMN IF NOT EXISTS linked_user_id UUID REFERENCES users(id) ON DELETE SET NULL;
+
+-- Launch-hold flag (founder-controlled activity freeze) + early-access payment cap
+INSERT INTO system_settings (key, value_json, description)
+VALUES ('activities_frozen', '{"value":true}', 'Founder-controlled launch hold. When TRUE, no daily assignments are generated and no member activity can be submitted until activities launch.')
+ON CONFLICT (key) DO NOTHING;
+INSERT INTO system_settings (key, value_json, description)
+VALUES ('early_access_payment_limit', '{"value":50}', 'Maximum number of early-access creators allowed to pay before the waitlist payment window closes.')
+ON CONFLICT (key) DO NOTHING;
 `;
 
 export async function initializeDatabase(): Promise<void> {

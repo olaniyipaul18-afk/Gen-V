@@ -10,6 +10,7 @@ import {
   finalizeVerifiedAssignment,
   generateDailyAssignmentsForMember,
   getReferralConfig,
+  isActivitiesFrozen,
   logActivity,
   MILESTONE_TIERS,
   recalculateLeaderboards,
@@ -211,6 +212,16 @@ creatorRouter.post('/assignments/:id/engage', requireActiveSubscription, async (
   const { step, actionType, metadata } = req.body || {};
   const action = String(step || actionType || 'WATCHED_SAMPLE');
 
+  // Launch-hold: no assignment engagement/activity submissions while frozen.
+  if (await isActivitiesFrozen()) {
+    res.status(403).json({
+      code: 'ACTIVITIES_FROZEN',
+      error:
+        'GEN V activities are currently on hold and will be fully operational by January. Assignment engagement is paused until launch.',
+    });
+    return;
+  }
+
   const check = await query<{ id: string; slot_number: number }>(
     `SELECT id, slot_number FROM assignments WHERE id = $1 AND subscriber_user_id = $2`,
     [assignmentId, userId]
@@ -247,6 +258,16 @@ creatorRouter.post('/assignments/:id/complete', requireActiveSubscription, async
   const userId = req.user!.id;
   const assignmentId = String(req.params.id);
   const { discoveryNote = '', watchedVideoTitle = '' } = req.body || {};
+
+  // Launch-hold: no assignment completion/activity submissions while frozen.
+  if (await isActivitiesFrozen()) {
+    res.status(403).json({
+      code: 'ACTIVITIES_FROZEN',
+      error:
+        'GEN V activities are currently on hold and will be fully operational by January. Assignment completion is paused until launch.',
+    });
+    return;
+  }
 
   const aRes = await query<{
     id: string;
@@ -491,6 +512,16 @@ async function handleCreateVideoLog(userId: string, body: any) {
 }
 
 creatorRouter.post('/videos', requireActiveSubscription, async (req, res) => {
+  // Launch-hold: no video/activity submissions while activities are frozen.
+  if (await isActivitiesFrozen()) {
+    res.status(403).json({
+      code: 'ACTIVITIES_FROZEN',
+      error:
+        'GEN V activities are currently on hold and will be fully operational by January. Video logging is paused until launch.',
+    });
+    return;
+  }
+
   const result = await handleCreateVideoLog(req.user!.id, req.body);
   if ('error' in result) {
     res.status(400).json({ error: result.error });
@@ -500,6 +531,16 @@ creatorRouter.post('/videos', requireActiveSubscription, async (req, res) => {
 });
 
 creatorRouter.post('/uploads/log', requireActiveSubscription, async (req, res) => {
+  // Launch-hold: no video/activity submissions while activities are frozen.
+  if (await isActivitiesFrozen()) {
+    res.status(403).json({
+      code: 'ACTIVITIES_FROZEN',
+      error:
+        'GEN V activities are currently on hold and will be fully operational by January. Video logging is paused until launch.',
+    });
+    return;
+  }
+
   const result = await handleCreateVideoLog(req.user!.id, req.body);
   if ('error' in result) {
     res.status(400).json({ error: result.error });

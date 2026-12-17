@@ -1582,6 +1582,16 @@ foundersRouter.put('/founders/settings', async (req, res) => {
       ) {
         continue;
       }
+      // Support boolean flags (e.g. activities_frozen) in addition to numeric settings.
+      if (typeof val === 'boolean') {
+        await query(
+          `UPDATE system_settings
+           SET value_json = $2::jsonb, updated_by = $3, updated_at = NOW()
+           WHERE key = $1`,
+          [key, JSON.stringify({ value: val }), founderId]
+        );
+        continue;
+      }
       const numVal = Number(val);
       if (Number.isFinite(numVal)) {
         await query(

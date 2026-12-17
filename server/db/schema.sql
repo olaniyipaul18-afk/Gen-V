@@ -776,6 +776,12 @@ CREATE TABLE IF NOT EXISTS waitlist_submissions (
     'Influencer or Content Creator Referral',
     'Other'
   )),
+  -- Pay-now path: 'SKIP' just joins the waitlist; 'PAY_NOW' funnels the user into
+  -- account creation + payment immediately (waitlist details are always saved).
+  payment_intent TEXT NOT NULL DEFAULT 'SKIP' CHECK (payment_intent IN ('SKIP', 'PAY_NOW')),
+  -- Linked to the user account created from this waitlist entry (by email) when
+  -- the PAY_NOW path completes account creation.
+  linked_user_id UUID REFERENCES users(id) ON DELETE SET NULL,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 

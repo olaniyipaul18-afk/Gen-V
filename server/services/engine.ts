@@ -124,6 +124,13 @@ export async function getSystemConfig() {
     map[r.key] = r.value_json;
   }
   const rawPodCap = Number(map.pod_capacity?.value ?? MAX_POD_CAPACITY);
+  // Launch-hold flag: TRUE freezes all member activities (assignments + submissions)
+  // until the platform officially launches in January. Founders toggle this in the
+  // Founder Portal. Defaults to TRUE (frozen) so no activity runs pre-launch.
+  const activitiesFrozen =
+    map.activities_frozen?.value === undefined
+      ? true
+      : Boolean(map.activities_frozen.value);
   return {
     dailyAssignmentsCount: Number(map.daily_assignments_count?.value ?? 3),
     cooldownDays: Number(map.cooldown_days?.value ?? 30),
@@ -138,7 +145,20 @@ export async function getSystemConfig() {
     monthlyFeeNgn: Number(map.monthly_fee_ngn?.value ?? 1000),
     cycleDays: Number(map.cycle_days?.value ?? 360),
     auditIntervalDays: Number(map.audit_interval_days?.value ?? 90),
+    activitiesFrozen,
+    earlyAccessPaymentLimit: Number(map.early_access_payment_limit?.value ?? 50),
   };
+}
+
+/**
+ * Returns TRUE when the platform is in launch-hold mode: no daily assignments are
+ * generated and no member activity (assignment engagement/completion, video logs)
+ * can be submitted. Founders toggle this off in the Founder Portal to launch
+ * activities for January.
+ */
+export async function isActivitiesFrozen(): Promise<boolean> {
+  const cfg = await getSystemConfig();
+  return cfg.activitiesFrozen === true;
 }
 
 export async function getSubscriptionPlansConfig(): Promise<SubscriptionPlanOption[]> {
@@ -1034,6 +1054,10 @@ export async function generateDailyAssignmentsForMember(
   cycleDate?: string
 ): Promise<number> {
   const cfg = await getSystemConfig();
+
+  // Launch-hold: no assignments are generated while activities are frozen.
+  if (cfg.activitiesFrozen) return 0;
+
   const todayStr = cycleDate || new Date().toISOString().slice(0, 10);
 
   const memberRes = await query<{
@@ -1159,6 +1183,11 @@ export async function ensureWeeklyVideoReviewsForMember(reviewerUserId: string):
   currentDayOfWeek: number; // 1 (Mon) .. 7 (Sun)
   reviews: any[];
 }> {
+  // Launch-hold: no weekly reviews generated while activities are frozen.
+  if (await isActivitiesFrozen()) {
+    return { weekStart: '', currentDayOfWeek: 1, reviews: [] };
+  }
+
   const wkRes = await query<{ wk: string; iso_dow: number }>(
     `SELECT
        date_trunc('week', CURRENT_DATE)::date::text AS wk,
@@ -1285,6 +1314,11 @@ export async function runDailyAssignmentCycleForAll(cycleDate?: string): Promise
   membersProcessed: number;
   assignmentsCreated: number;
 }> {
+  // Launch-hold: skip the entire cycle while activities are frozen.
+  if (await isActivitiesFrozen()) {
+    return { membersProcessed: 0, assignmentsCreated: 0 };
+  }
+
   const eligible = await query<{ user_id: string }>(
     `SELECT cp.user_id
      FROM creator_profiles cp
@@ -1665,6 +1699,12 @@ export async function ensureAutonomousEngineTick(force = false): Promise<{
           skipped: true,
           reason: ctrl.pausedByAdmin ? 'paused_by_supervisor' : 'disabled',
         };
+        return;
+      }
+
+      // Launch-hold: freeze all activity generation while activities are frozen.
+      if (await isActivitiesFrozen()) {
+        resultSummary = { skipped: true, reason: 'activities_frozen' };
         return;
       }
 

@@ -23,6 +23,8 @@ import {
 } from '../services/storage.js';
 import { lookupYouTubeChannel, resolveProductionOrigin } from '../services/youtube.js';
 import { sendWelcomeAwaitingApprovalEmail } from '../services/email.js';
+import { sendAccountWelcomeEmail } from '../services/emailTemplates.js';
+import { isActivitiesFrozen } from '../services/engine.js';
 import { notifyLeaders } from '../services/leaderNotifications.js';
 import { isValidTimezone, validatePhoneNumber } from '../lib/validation.js';
 import { buildSessionPayload, resolveAndValidateReferrerPhone } from './auth.js';
@@ -836,27 +838,45 @@ onboardingRouter.post('/onboarding/step', requireAuth, async (req, res) => {
       [userId]
     );
 
-    // Activate Pod & Daily Assignments ONLY if payment has ALREADY been approved by a Founder!
-    // Otherwise hold login/dashboard access, send Welcome + Awaiting Approval email, and return the awaiting-approval response!
+    // Resolve app origin once (used for the emails below).
+    const proto = String(req.headers['x-forwarded-proto'] || req.protocol || 'https')
+      .split(',')[0]
+      .trim();
+    const host = String(req.headers['x-forwarded-host'] || req.headers.host || 'gen-v-nine.vercel.app')
+      .split(',')[0]
+      .trim();
+    const appOrigin = resolveProductionOrigin(`${proto}://${host}`);
+
+    // Launch-hold: while activities are frozen, no daily assignments are generated.
+    const activitiesFrozen = await isActivitiesFrozen();
+
+    // Account-created welcome email — sent to every creator whose account is now set up,
+    // stating that activities (daily assignments + 360-day growth) are fully operational by January.
+    const welcomeDispatch = await sendAccountWelcomeEmail({
+      userId,
+      toEmail: cur.email,
+      creatorName: cur.full_name || cur.display_name || 'Creator',
+      appOrigin,
+    });
+
     if (isApprovedOrWaived) {
       const assignedPodId = await assignCreatorToOptimalPod(userId);
-      const assignmentsGenerated = await generateDailyAssignmentsForMember(userId);
-      await ensureWeeklyVideoReviewsForMember(userId);
+      // Generate daily assignments + weekly reviews ONLY when activities are not frozen.
+      let assignmentsGenerated = 0;
+      if (!activitiesFrozen) {
+        assignmentsGenerated = await generateDailyAssignmentsForMember(userId);
+        await ensureWeeklyVideoReviewsForMember(userId);
+      }
       await finalizeReferralIfEligible(userId);
       await recalculateLeaderboards();
       await logActivity(userId, 'ONBOARDING_COMPLETED_ACTIVE', {
         assignedPodId,
         assignmentsGenerated,
+        activitiesFrozen,
+        welcomeEmailStatus: welcomeDispatch.status,
       });
     } else {
-      const proto = String(req.headers['x-forwarded-proto'] || req.protocol || 'https')
-        .split(',')[0]
-        .trim();
-      const host = String(req.headers['x-forwarded-host'] || req.headers.host || 'gen-v-nine.vercel.app')
-        .split(',')[0]
-        .trim();
-      const appOrigin = resolveProductionOrigin(`${proto}://${host}`);
-
+      // Payment-verification email: payment submitted, awaiting Founder approval.
       const emailDispatch = await sendWelcomeAwaitingApprovalEmail({
         userId,
         toEmail: cur.email,
@@ -890,6 +910,7 @@ onboardingRouter.post('/onboarding/step', requireAuth, async (req, res) => {
         awaitingPaymentApproval: true,
         email: cur.email,
         emailDispatch,
+        welcomeEmailDispatch: welcomeDispatch,
         message: `Your payment is awaiting approval. Access to login will be granted as soon as your payment is approved, and you will be notified via the email provided (${cur.email}).`,
       });
       return;

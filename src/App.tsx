@@ -17,6 +17,8 @@ import {
   Menu,
   X,
   PlusCircle,
+  Sparkles,
+  PauseCircle,
 } from 'lucide-react';
 import { BrandLogo, RankBadge, StatusBadge } from './components/BrandLogo';
 import {
@@ -602,6 +604,21 @@ export function App() {
 
         {/* Main Workspace Content */}
         <main className="flex-1 min-w-0 p-4 sm:p-6 lg:p-8">
+          {publicOverview?.config?.activitiesFrozen && (
+            <div className="mb-5 flex items-start gap-3 p-4 rounded-2xl border border-amber-500/30 bg-gradient-to-r from-amber-500/10 to-rose-500/10 studio-surface">
+              <PauseCircle className="w-5 h-5 text-amber-400 shrink-0 mt-0.5" />
+              <div>
+                <div className="text-sm font-bold text-amber-200">
+                  GEN V Activities Are Currently On Hold
+                </div>
+                <p className="text-xs text-slate-300 mt-0.5 leading-relaxed">
+                  Daily subscriber assignments and member activity will be fully operational by January. Your
+                  account is set up and ready — assignments and activity submissions will begin once activities
+                  launch.
+                </p>
+              </div>
+            </div>
+          )}
           {activeTab === 'dashboard' && (
             <CreatorDashboard
               dashboard={dashboard}

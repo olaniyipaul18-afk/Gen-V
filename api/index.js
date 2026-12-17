@@ -304,6 +304,18 @@ ALTER TABLE verification_records ADD CONSTRAINT verification_records_method_chec
 ALTER TABLE member_status_history DROP CONSTRAINT IF EXISTS member_status_history_triggered_by_check;
 ALTER TABLE member_status_history ADD CONSTRAINT member_status_history_triggered_by_check
   CHECK (triggered_by IN ('AUTOMATION_ENGINE', 'ADMIN', 'MODERATOR', 'FOUNDER', 'POD_LEADER_FLAG', 'LEAVE_OF_ABSENCE', 'AUTO_RECOVERY'));
+
+-- Waitlist payment-intent + account linking (pay-now flow)
+ALTER TABLE waitlist_submissions ADD COLUMN IF NOT EXISTS payment_intent TEXT NOT NULL DEFAULT 'SKIP' CHECK (payment_intent IN ('SKIP', 'PAY_NOW'));
+ALTER TABLE waitlist_submissions ADD COLUMN IF NOT EXISTS linked_user_id UUID REFERENCES users(id) ON DELETE SET NULL;
+
+-- Launch-hold flag (founder-controlled activity freeze) + early-access payment cap
+INSERT INTO system_settings (key, value_json, description)
+VALUES ('activities_frozen', '{"value":true}', 'Founder-controlled launch hold. When TRUE, no daily assignments are generated and no member activity can be submitted until activities launch.')
+ON CONFLICT (key) DO NOTHING;
+INSERT INTO system_settings (key, value_json, description)
+VALUES ('early_access_payment_limit', '{"value":50}', 'Maximum number of early-access creators allowed to pay before the waitlist payment window closes.')
+ON CONFLICT (key) DO NOTHING;
 `;
 async function initializeDatabase() {
   if (initPromise) return initPromise;
@@ -469,6 +481,7 @@ async function getSystemConfig() {
     map[r.key] = r.value_json;
   }
   const rawPodCap = Number(map.pod_capacity?.value ?? MAX_POD_CAPACITY);
+  const activitiesFrozen = map.activities_frozen?.value === void 0 ? true : Boolean(map.activities_frozen.value);
   return {
     dailyAssignmentsCount: Number(map.daily_assignments_count?.value ?? 3),
     cooldownDays: Number(map.cooldown_days?.value ?? 30),
@@ -482,8 +495,14 @@ async function getSystemConfig() {
     tribeEnrolledCap: Number(map.tribe_enrolled_cap?.value ?? 1200),
     monthlyFeeNgn: Number(map.monthly_fee_ngn?.value ?? 1e3),
     cycleDays: Number(map.cycle_days?.value ?? 360),
-    auditIntervalDays: Number(map.audit_interval_days?.value ?? 90)
+    auditIntervalDays: Number(map.audit_interval_days?.value ?? 90),
+    activitiesFrozen,
+    earlyAccessPaymentLimit: Number(map.early_access_payment_limit?.value ?? 50)
   };
+}
+async function isActivitiesFrozen() {
+  const cfg = await getSystemConfig();
+  return cfg.activitiesFrozen === true;
 }
 async function getSubscriptionPlansConfig() {
   const res = await query(
@@ -1104,6 +1123,7 @@ async function runQuarterlyPodRotation(options = {}) {
 }
 async function generateDailyAssignmentsForMember(subscriberUserId, cycleDate) {
   const cfg = await getSystemConfig();
+  if (cfg.activitiesFrozen) return 0;
   const todayStr = cycleDate || (/* @__PURE__ */ new Date()).toISOString().slice(0, 10);
   const memberRes = await query(
     `SELECT cp.user_id, cp.member_status, cp.membership_status, cp.primary_niche_id, p.timezone, p.onboarding_completed
@@ -1189,6 +1209,9 @@ async function generateDailyAssignmentsForMember(subscriberUserId, cycleDate) {
   return created;
 }
 async function ensureWeeklyVideoReviewsForMember(reviewerUserId) {
+  if (await isActivitiesFrozen()) {
+    return { weekStart: "", currentDayOfWeek: 1, reviews: [] };
+  }
   const wkRes = await query(
     `SELECT
        date_trunc('week', CURRENT_DATE)::date::text AS wk,
@@ -1296,6 +1319,9 @@ async function ensureWeeklyVideoReviewsForMember(reviewerUserId) {
   };
 }
 async function runDailyAssignmentCycleForAll(cycleDate) {
+  if (await isActivitiesFrozen()) {
+    return { membersProcessed: 0, assignmentsCreated: 0 };
+  }
   const eligible = await query(
     `SELECT cp.user_id
      FROM creator_profiles cp
@@ -1601,6 +1627,10 @@ async function ensureAutonomousEngineTick(force = false) {
           skipped: true,
           reason: ctrl.pausedByAdmin ? "paused_by_supervisor" : "disabled"
         };
+        return;
+      }
+      if (await isActivitiesFrozen()) {
+        resultSummary = { skipped: true, reason: "activities_frozen" };
         return;
       }
       const todayIso = (/* @__PURE__ */ new Date()).toISOString().slice(0, 10);
@@ -3367,6 +3397,66 @@ async function sendWaitlistConfirmationEmail(params) {
     relatedEntityId: params.toEmail
   });
 }
+async function sendAccountWelcomeEmail(params) {
+  const name = params.creatorName?.trim() || "Creator";
+  const origin = resolveProductionOrigin(params.appOrigin || DEFAULT_ORIGIN);
+  const subject = "Welcome to Gen V \u2014 Your Account Is Created";
+  const text = [
+    `Hi ${name},`,
+    "",
+    "Welcome to Gen V! Your account has been created successfully and you are now part of the community.",
+    "",
+    "You can now sign in and complete your onboarding to explore your Gen V workspace, set up your creator profile, and connect your YouTube channel.",
+    "",
+    "Please note: Gen V activities \u2014 including daily subscriber assignments and the 360-day growth system \u2014 will be fully operational by January. Until then, your account is set up and ready, but assignments will not begin.",
+    "",
+    `Platform URL: ${origin}`,
+    "",
+    "We are excited to have you with us as we build toward launch.",
+    "\u2014 The Gen V Team"
+  ].join("\n");
+  const bodyHtml = `
+    <p style="margin:0 0 14px;">Hi <strong style="color:#ffffff;">${escapeHtml2(name)}</strong>,</p>
+    <p style="margin:0 0 14px;">
+      <strong>Welcome to Gen V!</strong> Your account has been created successfully and you are now part of the community.
+    </p>
+    <p style="margin:0 0 14px;">
+      You can now sign in and complete your onboarding to explore your Gen V workspace, set up your creator
+      profile, and connect your YouTube channel.
+    </p>
+    <div style="padding:16px 18px;border-radius:14px;background-color:#1c1917;border:1px solid #f59e0b55;margin:18px 0;">
+      <div style="font-size:12px;font-weight:800;text-transform:uppercase;letter-spacing:0.5px;color:#fbbf24;margin-bottom:6px;">
+        Gen V Activities Launch in January
+      </div>
+      <div style="color:#fde68a;font-size:13.5px;line-height:1.6;">
+        Gen V activities \u2014 including daily subscriber assignments and the 360-day growth system \u2014 will be
+        <strong>fully operational by January</strong>. Until then, your account is set up and ready, but assignments
+        will not begin.
+      </div>
+    </div>
+    <p style="margin:0;">
+      We are excited to have you with us as we build toward launch.
+    </p>
+  `;
+  return sendTrackedEmail({
+    userId: params.userId,
+    to: params.toEmail,
+    subject,
+    text,
+    html: wrapGenVEmailHtml({
+      badgeText: "Account Created",
+      badgeColor: "#059669",
+      heading: `Welcome to Gen V, ${name}!`,
+      bodyHtml,
+      ctaLabel: "Sign In to Gen V",
+      ctaUrl: origin
+    }),
+    template: "ACCOUNT_WELCOME",
+    idempotencyKey: buildIdempotencyKey("account_welcome", [params.userId]),
+    relatedEntityType: "users",
+    relatedEntityId: params.userId
+  });
+}
 async function sendPaymentRejectedEmail(params) {
   const name = params.creatorName?.trim() || "Creator";
   const origin = resolveProductionOrigin(params.appOrigin || DEFAULT_ORIGIN);
@@ -4159,6 +4249,34 @@ async function provisionOrAuthenticateGoogleUser(params) {
       [newUserId, memberRoleRes.rows[0].id]
     );
   }
+  let waitlistFullName = null;
+  let waitlistPhoneEncrypted = null;
+  let waitlistPhoneHash = null;
+  let waitlistSubmissionId = null;
+  try {
+    const wlRes = await query(
+      `SELECT id, full_name, whatsapp_number, payment_intent
+       FROM waitlist_submissions
+       WHERE lower(email) = lower($1) AND payment_intent = 'PAY_NOW'
+       LIMIT 1`,
+      [normalizedEmail]
+    );
+    if (wlRes.rows.length > 0) {
+      const wl = wlRes.rows[0];
+      waitlistSubmissionId = wl.id;
+      waitlistFullName = wl.full_name;
+      const wlPhoneCheck = validatePhoneNumber(wl.whatsapp_number, {
+        required: false,
+        fieldLabel: "WhatsApp Number"
+      });
+      if (wlPhoneCheck.valid && wlPhoneCheck.formatted) {
+        waitlistPhoneEncrypted = encryptAtRest(wlPhoneCheck.formatted);
+        waitlistPhoneHash = hashPhoneForLookup(wlPhoneCheck.formatted);
+      }
+    }
+  } catch (wlErr) {
+    console.error("[auth] waitlist link lookup failed:", wlErr?.message || wlErr);
+  }
   let validatedRefPhone = null;
   let referrerUserId = null;
   if (statePayload.referrerPhone) {
@@ -4174,13 +4292,29 @@ async function provisionOrAuthenticateGoogleUser(params) {
      ON CONFLICT (user_id) DO NOTHING`,
     [newUserId, googleId, normalizedEmail, emailVerified, fullName, avatarUrl || null, scopesGranted]
   );
+  const profileFullName = waitlistFullName || fullName;
   await query(
     `INSERT INTO profiles (
-       user_id, full_name, display_name, avatar_url,
+       user_id, full_name, display_name, avatar_url, phone_encrypted, phone_hash,
        referred_by_phone, onboarding_step, onboarding_completed
-     ) VALUES ($1, $2, $3, $4, $5, 1, FALSE)`,
-    [newUserId, fullName, fullName, avatarUrl || null, validatedRefPhone]
+     ) VALUES ($1, $2, $3, $4, $5, $6, $7, 1, FALSE)`,
+    [
+      newUserId,
+      profileFullName,
+      profileFullName,
+      avatarUrl || null,
+      waitlistPhoneEncrypted,
+      waitlistPhoneHash,
+      validatedRefPhone
+    ]
   );
+  if (waitlistSubmissionId) {
+    await query(
+      `UPDATE waitlist_submissions SET linked_user_id = $1 WHERE id = $2`,
+      [newUserId, waitlistSubmissionId]
+    ).catch(() => {
+    });
+  }
   await query(
     `INSERT INTO creator_profiles (
        user_id, member_status, membership_status, subscription_plan, current_rank
@@ -5521,20 +5655,32 @@ onboardingRouter.post("/onboarding/step", requireAuth, async (req, res) => {
        WHERE user_id = $1`,
       [userId]
     );
+    const proto = String(req.headers["x-forwarded-proto"] || req.protocol || "https").split(",")[0].trim();
+    const host = String(req.headers["x-forwarded-host"] || req.headers.host || "gen-v-nine.vercel.app").split(",")[0].trim();
+    const appOrigin = resolveProductionOrigin(`${proto}://${host}`);
+    const activitiesFrozen = await isActivitiesFrozen();
+    const welcomeDispatch = await sendAccountWelcomeEmail({
+      userId,
+      toEmail: cur.email,
+      creatorName: cur.full_name || cur.display_name || "Creator",
+      appOrigin
+    });
     if (isApprovedOrWaived) {
       const assignedPodId = await assignCreatorToOptimalPod(userId);
-      const assignmentsGenerated = await generateDailyAssignmentsForMember(userId);
-      await ensureWeeklyVideoReviewsForMember(userId);
+      let assignmentsGenerated = 0;
+      if (!activitiesFrozen) {
+        assignmentsGenerated = await generateDailyAssignmentsForMember(userId);
+        await ensureWeeklyVideoReviewsForMember(userId);
+      }
       await finalizeReferralIfEligible(userId);
       await recalculateLeaderboards();
       await logActivity(userId, "ONBOARDING_COMPLETED_ACTIVE", {
         assignedPodId,
-        assignmentsGenerated
+        assignmentsGenerated,
+        activitiesFrozen,
+        welcomeEmailStatus: welcomeDispatch.status
       });
     } else {
-      const proto = String(req.headers["x-forwarded-proto"] || req.protocol || "https").split(",")[0].trim();
-      const host = String(req.headers["x-forwarded-host"] || req.headers.host || "gen-v-nine.vercel.app").split(",")[0].trim();
-      const appOrigin = resolveProductionOrigin(`${proto}://${host}`);
       const emailDispatch = await sendWelcomeAwaitingApprovalEmail({
         userId,
         toEmail: cur.email,
@@ -5563,6 +5709,7 @@ onboardingRouter.post("/onboarding/step", requireAuth, async (req, res) => {
         awaitingPaymentApproval: true,
         email: cur.email,
         emailDispatch,
+        welcomeEmailDispatch: welcomeDispatch,
         message: `Your payment is awaiting approval. Access to login will be granted as soon as your payment is approved, and you will be notified via the email provided (${cur.email}).`
       });
       return;
@@ -5895,6 +6042,13 @@ creatorRouter.post("/assignments/:id/engage", requireActiveSubscription, async (
   const assignmentId = String(req.params.id);
   const { step, actionType, metadata } = req.body || {};
   const action = String(step || actionType || "WATCHED_SAMPLE");
+  if (await isActivitiesFrozen()) {
+    res.status(403).json({
+      code: "ACTIVITIES_FROZEN",
+      error: "GEN V activities are currently on hold and will be fully operational by January. Assignment engagement is paused until launch."
+    });
+    return;
+  }
   const check = await query(
     `SELECT id, slot_number FROM assignments WHERE id = $1 AND subscriber_user_id = $2`,
     [assignmentId, userId]
@@ -5924,6 +6078,13 @@ creatorRouter.post("/assignments/:id/complete", requireActiveSubscription, async
   const userId = req.user.id;
   const assignmentId = String(req.params.id);
   const { discoveryNote = "", watchedVideoTitle = "" } = req.body || {};
+  if (await isActivitiesFrozen()) {
+    res.status(403).json({
+      code: "ACTIVITIES_FROZEN",
+      error: "GEN V activities are currently on hold and will be fully operational by January. Assignment completion is paused until launch."
+    });
+    return;
+  }
   const aRes = await query(
     `SELECT
        a.id,
@@ -6119,6 +6280,13 @@ async function handleCreateVideoLog(userId, body) {
   };
 }
 creatorRouter.post("/videos", requireActiveSubscription, async (req, res) => {
+  if (await isActivitiesFrozen()) {
+    res.status(403).json({
+      code: "ACTIVITIES_FROZEN",
+      error: "GEN V activities are currently on hold and will be fully operational by January. Video logging is paused until launch."
+    });
+    return;
+  }
   const result = await handleCreateVideoLog(req.user.id, req.body);
   if ("error" in result) {
     res.status(400).json({ error: result.error });
@@ -6127,6 +6295,13 @@ creatorRouter.post("/videos", requireActiveSubscription, async (req, res) => {
   res.status(201).json(result);
 });
 creatorRouter.post("/uploads/log", requireActiveSubscription, async (req, res) => {
+  if (await isActivitiesFrozen()) {
+    res.status(403).json({
+      code: "ACTIVITIES_FROZEN",
+      error: "GEN V activities are currently on hold and will be fully operational by January. Video logging is paused until launch."
+    });
+    return;
+  }
   const result = await handleCreateVideoLog(req.user.id, req.body);
   if ("error" in result) {
     res.status(400).json({ error: result.error });
@@ -9389,6 +9564,15 @@ foundersRouter.put("/founders/settings", async (req, res) => {
       ].includes(key)) {
         continue;
       }
+      if (typeof val === "boolean") {
+        await query(
+          `UPDATE system_settings
+           SET value_json = $2::jsonb, updated_by = $3, updated_at = NOW()
+           WHERE key = $1`,
+          [key, JSON.stringify({ value: val }), founderId]
+        );
+        continue;
+      }
       const numVal = Number(val);
       if (Number.isFinite(numVal)) {
         await query(
@@ -10050,10 +10234,29 @@ var REFERRAL_SOURCES = [
   "Other"
 ];
 waitlistRouter.get("/waitlist/options", async (_req, res) => {
-  res.json({ referralSources: REFERRAL_SOURCES });
+  const cfg = await getSystemConfig();
+  const spotsRes = await query(
+    `SELECT COUNT(*)::int AS cnt FROM payment_submissions WHERE verification_status = 'APPROVED'`
+  );
+  const spotsTaken = Math.min(spotsRes.rows[0]?.cnt || 0, cfg.earlyAccessPaymentLimit);
+  res.json({
+    referralSources: REFERRAL_SOURCES,
+    earlyAccessPaymentLimit: cfg.earlyAccessPaymentLimit,
+    earlyAccessSpotsTaken: spotsTaken,
+    earlyAccessSpotsRemaining: Math.max(0, cfg.earlyAccessPaymentLimit - spotsTaken)
+  });
 });
 waitlistRouter.post("/waitlist/join", async (req, res) => {
-  const { fullName, email, whatsappPhone, whatsappNumber, phone, referralSource } = req.body || {};
+  const {
+    fullName,
+    email,
+    whatsappPhone,
+    whatsappNumber,
+    phone,
+    referralSource,
+    paymentIntent
+  } = req.body || {};
+  const cleanIntent = paymentIntent === "pay_now" ? "PAY_NOW" : "SKIP";
   const cleanFullName = typeof fullName === "string" ? fullName.trim() : "";
   if (!cleanFullName || cleanFullName.length < 2) {
     res.status(400).json({ error: "Please enter your full name." });
@@ -10083,30 +10286,43 @@ waitlistRouter.post("/waitlist/join", async (req, res) => {
   }
   try {
     const existing = await query(
-      `SELECT id FROM waitlist_submissions WHERE lower(email) = lower($1)`,
+      `SELECT id, payment_intent FROM waitlist_submissions WHERE lower(email) = lower($1)`,
       [cleanEmail]
     );
     if (existing.rows.length > 0) {
-      res.status(409).json({
-        error: "This email address is already on the waitlist. We will notify you as soon as spots open up."
-      });
-      return;
+      if (cleanIntent === "PAY_NOW" && existing.rows[0].payment_intent !== "PAY_NOW") {
+        await query(
+          `UPDATE waitlist_submissions SET payment_intent = 'PAY_NOW' WHERE id = $1`,
+          [existing.rows[0].id]
+        );
+      } else {
+        res.status(409).json({
+          error: "This email address is already on the waitlist. We will notify you as soon as spots open up."
+        });
+        return;
+      }
+    } else {
+      await query(
+        `INSERT INTO waitlist_submissions (full_name, email, whatsapp_number, referral_source, payment_intent)
+         VALUES ($1, $2, $3, $4, $5)`,
+        [cleanFullName, cleanEmail, phoneCheck.formatted, cleanSource, cleanIntent]
+      );
     }
-    const inserted = await query(
-      `INSERT INTO waitlist_submissions (full_name, email, whatsapp_number, referral_source)
-       VALUES ($1, $2, $3, $4)
-       RETURNING id, created_at`,
-      [cleanFullName, cleanEmail, phoneCheck.formatted, cleanSource]
+    const existingSubmission = await query(
+      `SELECT id, created_at FROM waitlist_submissions WHERE lower(email) = lower($1)`,
+      [cleanEmail]
     );
-    let emailDispatch = { status: "SKIPPED" };
-    try {
-      emailDispatch = await sendWaitlistConfirmationEmail({
-        toEmail: cleanEmail,
-        fullName: cleanFullName
-      });
-    } catch (emailErr) {
-      console.error("[waitlist] confirmation email failed:", emailErr?.message || emailErr);
-      emailDispatch = { status: "FAILED", error: emailErr?.message || "Email dispatch error" };
+    let emailDispatch = { status: cleanIntent === "PAY_NOW" ? "DEFERRED" : "SKIPPED" };
+    if (cleanIntent !== "PAY_NOW") {
+      try {
+        emailDispatch = await sendWaitlistConfirmationEmail({
+          toEmail: cleanEmail,
+          fullName: cleanFullName
+        });
+      } catch (emailErr) {
+        console.error("[waitlist] confirmation email failed:", emailErr?.message || emailErr);
+        emailDispatch = { status: "FAILED", error: emailErr?.message || "Email dispatch error" };
+      }
     }
     try {
       await notifyLeaders({
@@ -10119,11 +10335,14 @@ waitlistRouter.post("/waitlist/join", async (req, res) => {
     }
     res.status(201).json({
       success: true,
-      message: "You are on the GEN V waitlist! We appreciate your interest and will reach out to you at the email address provided as soon as spots open up.",
+      // PAY_NOW: next step is to create the account (Google OAuth) and make payment.
+      nextAction: cleanIntent === "PAY_NOW" ? "create_account" : "joined_waitlist",
+      paymentIntent: cleanIntent,
+      message: cleanIntent === "PAY_NOW" ? "Your details have been saved. Continue to create your account and complete payment to secure your spot." : "You are on the GEN V waitlist! We appreciate your interest and will reach out to you at the email address provided as soon as spots open up.",
       submission: {
-        id: inserted.rows[0].id,
+        id: existingSubmission.rows[0].id,
         email: cleanEmail,
-        created_at: inserted.rows[0].created_at
+        created_at: existingSubmission.rows[0].created_at
       },
       emailDispatch
     });

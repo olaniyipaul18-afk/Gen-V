@@ -1,6 +1,8 @@
-import React, { useState } from 'react';
-import { ArrowLeft, ArrowRight, Users, CheckCircle2, Mail, Phone, User, MessageCircle, X } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { ArrowLeft, ArrowRight, Users, CheckCircle2, Mail, Phone, User, MessageCircle, X, CreditCard, Sparkles } from 'lucide-react';
 import { BrandLogo } from '../components/BrandLogo';
+import { GoogleAuthButton } from '../components/GoogleOAuthAndPassword';
+import { apiFetch } from '../lib/api';
 
 const REFERRAL_SOURCES = [
   'Friends and Family',
@@ -28,55 +30,80 @@ export function WaitlistView({ theme, onToggleTheme, onBack }: WaitlistViewProps
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [success, setSuccess] = useState(false);
+  // Pay-now path: waitlist details saved -> ready to launch Google OAuth account creation.
+  const [readyForOAuth, setReadyForOAuth] = useState(false);
+  // Early-access cap info from /waitlist/options.
+  const [earlyAccess, setEarlyAccess] = useState<{
+    limit: number;
+    spotsTaken: number;
+    spotsRemaining: number;
+  } | null>(null);
 
-  async function handleSubmit(e: React.FormEvent) {
-    e.preventDefault();
-    setError(null);
+  useEffect(() => {
+    apiFetch('/waitlist/options')
+      .then((data) => {
+        if (Array.isArray(data?.referralSources) && data.referralSources.length) {
+          // Keep UI in sync with server-side sources.
+        }
+        if (typeof data?.earlyAccessPaymentLimit === 'number') {
+          setEarlyAccess({
+            limit: data.earlyAccessPaymentLimit,
+            spotsTaken: Number(data.earlyAccessSpotsTaken || 0),
+            spotsRemaining: Number(data.earlyAccessSpotsRemaining || 0),
+          });
+        }
+      })
+      .catch(() => {});
+  }, []);
 
-    if (fullName.trim().length < 2) {
-      setError('Please enter your full name.');
-      return;
-    }
+  function validateFields(): string | null {
+    if (fullName.trim().length < 2) return 'Please enter your full name.';
     const emailRe = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
-    if (!emailRe.test(email.trim())) {
-      setError('Please enter a valid email address.');
-      return;
-    }
+    if (!emailRe.test(email.trim())) return 'Please enter a valid email address.';
     const digits = whatsappPhone.replace(/\D/g, '');
     if (digits.length < 7 || digits.length > 15) {
-      setError('WhatsApp number must be between 7 and 15 digits (include the country code, e.g. +234...).');
-      return;
+      return 'WhatsApp number must be between 7 and 15 digits (include the country code, e.g. +234...).';
     }
-    if (!referralSource) {
-      setError('Please select how you heard about us.');
+    if (!referralSource) return 'Please select how you heard about us.';
+    return null;
+  }
+
+  async function submit(intent: 'pay_now' | 'skip') {
+    setError(null);
+    const validationError = validateFields();
+    if (validationError) {
+      setError(validationError);
       return;
     }
 
     setSubmitting(true);
     try {
-      const res = await fetch('/api/waitlist/join', {
+      const res = await apiFetch('/waitlist/join', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           fullName: fullName.trim(),
           email: email.trim(),
           whatsappPhone: whatsappPhone.trim(),
           referralSource,
+          paymentIntent: intent,
         }),
       });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        setError(data?.error || 'Could not save your waitlist entry. Please try again.');
-        setSubmitting(false);
-        return;
+      if (intent === 'pay_now') {
+        // Details saved — launch account creation via Google OAuth.
+        setReadyForOAuth(true);
+      } else {
+        setSuccess(true);
       }
-      setSuccess(true);
-    } catch {
-      setError('Could not reach the server. Please check your connection and try again.');
+    } catch (err: any) {
+      setError(err?.message || 'Could not save your waitlist entry. Please try again.');
     } finally {
       setSubmitting(false);
     }
   }
+
+  const limit = earlyAccess?.limit ?? 50;
+  const spotsTaken = earlyAccess?.spotsTaken ?? 0;
+  const spotsRemaining = earlyAccess?.spotsRemaining ?? limit;
 
   return (
     <div className="min-h-screen studio-bg bg-[#090A0F] text-slate-100">
@@ -138,6 +165,43 @@ export function WaitlistView({ theme, onToggleTheme, onBack }: WaitlistViewProps
               </button>
             </div>
           </div>
+        ) : readyForOAuth ? (
+          <div className="rounded-2xl border border-amber-500/35 bg-[#11131C] p-8 sm:p-10 studio-surface text-center">
+            <div className="inline-flex items-center justify-center w-16 h-16 rounded-full bg-amber-500/15 border border-amber-500/40 mb-5">
+              <Sparkles className="w-8 h-8 text-amber-400" />
+            </div>
+            <h1 className="text-2xl sm:text-3xl font-black text-white tracking-tight">
+              Your Details Are Saved!
+            </h1>
+            <p className="mt-4 text-sm sm:text-base text-slate-300 leading-relaxed">
+              Thank you, <strong className="text-white">{fullName.trim().split(' ')[0]}</strong>. Your waitlist details
+              have been saved. Continue with Google to create your account and complete your payment to secure your
+              spot among the first {limit} creators.
+            </p>
+            <p className="mt-3 text-xs sm:text-sm text-slate-400 leading-relaxed">
+              GEN V activities — including daily subscriber assignments — will be fully operational by January.
+            </p>
+            <div className="mt-8 flex flex-col items-center gap-3">
+              <GoogleAuthButton
+                intent="register"
+                variant="brand"
+                labelOverride="Continue with Google to Create Account"
+                onError={(msg) => setError(msg)}
+              />
+              <button
+                onClick={onBack}
+                className="px-5 py-2.5 rounded-xl text-sm font-bold bg-slate-800 text-slate-200 hover:bg-slate-700 transition inline-flex items-center gap-1.5"
+              >
+                Back to GEN V
+                <ArrowRight className="w-4 h-4" />
+              </button>
+            </div>
+            {error && (
+              <div className="mt-4 p-3 rounded-xl bg-rose-500/15 border border-rose-500/40 text-xs text-rose-300">
+                {error}
+              </div>
+            )}
+          </div>
         ) : (
           <div>
             <div className="mb-8">
@@ -160,7 +224,10 @@ export function WaitlistView({ theme, onToggleTheme, onBack }: WaitlistViewProps
             </div>
 
             <form
-              onSubmit={handleSubmit}
+              onSubmit={(e) => {
+                e.preventDefault();
+                submit('skip');
+              }}
               className="rounded-2xl border border-slate-800 bg-[#11131C] p-6 sm:p-7 space-y-5 studio-surface"
               noValidate
             >
@@ -237,23 +304,60 @@ export function WaitlistView({ theme, onToggleTheme, onBack }: WaitlistViewProps
                 </select>
               </Field>
 
-              <button
-                type="submit"
-                disabled={submitting}
-                className="w-full px-5 py-3 rounded-xl text-sm font-bold bg-gradient-to-r from-rose-600 to-red-500 text-white keep-white shadow-lg shadow-rose-600/25 hover:brightness-110 disabled:opacity-60 disabled:cursor-not-allowed transition inline-flex items-center justify-center gap-2"
-              >
-                {submitting ? (
-                  <>
-                    <span className="w-4 h-4 rounded-full border-2 border-white/40 border-t-white animate-spin" />
-                    Joining…
-                  </>
-                ) : (
-                  <>
-                    Join the Waitlist
-                    <ArrowRight className="w-4 h-4" />
-                  </>
-                )}
-              </button>
+              {/* Payment option section */}
+              <div className="rounded-2xl border border-amber-500/30 bg-gradient-to-br from-amber-500/10 to-rose-500/10 p-5 sm:p-6 studio-surface">
+                <div className="flex items-center gap-2 mb-1">
+                  <Sparkles className="w-4 h-4 text-amber-400 shrink-0" />
+                  <h2 className="text-sm sm:text-base font-bold text-white">
+                    Be among the first {limit} to make payment
+                  </h2>
+                </div>
+                <p className="text-xs text-slate-400 leading-relaxed mb-4">
+                  {spotsRemaining > 0
+                    ? `${spotsTaken} of ${limit} spots taken · ${spotsRemaining} remaining. Make payment now to create your account immediately, or skip and join the waitlist.`
+                    : `All ${limit} early-access spots have been taken. Join the waitlist and we'll reach out as spots open up.`}
+                </p>
+
+                <div className="flex flex-col sm:flex-row gap-3">
+                  <button
+                    type="button"
+                    onClick={() => submit('pay_now')}
+                    disabled={submitting || spotsRemaining <= 0}
+                    className="flex-1 px-5 py-3 rounded-xl text-sm font-bold bg-gradient-to-r from-rose-600 to-red-500 text-white keep-white shadow-lg shadow-rose-600/25 hover:brightness-110 disabled:opacity-50 disabled:cursor-not-allowed transition inline-flex items-center justify-center gap-2"
+                  >
+                    {submitting ? (
+                      <>
+                        <span className="w-4 h-4 rounded-full border-2 border-white/40 border-t-white animate-spin" />
+                        Saving…
+                      </>
+                    ) : (
+                      <>
+                        <CreditCard className="w-4 h-4" />
+                        Make payment now & create account
+                      </>
+                    )}
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => submit('skip')}
+                    disabled={submitting}
+                    className="flex-1 px-5 py-3 rounded-xl text-sm font-bold bg-slate-800/70 text-slate-100 border border-slate-700 hover:bg-slate-700 disabled:opacity-60 disabled:cursor-not-allowed transition inline-flex items-center justify-center gap-2"
+                  >
+                    {submitting ? (
+                      <>
+                        <span className="w-4 h-4 rounded-full border-2 border-slate-400/40 border-t-slate-300 animate-spin" />
+                        Joining…
+                      </>
+                    ) : (
+                      <>
+                        <Users className="w-4 h-4" />
+                        Skip payment & join waitlist
+                      </>
+                    )}
+                  </button>
+                </div>
+              </div>
 
               <p className="text-[11px] text-slate-500 text-center leading-relaxed">
                 By joining the waitlist, you'll be among the first to be notified when GEN V membership spots open up.

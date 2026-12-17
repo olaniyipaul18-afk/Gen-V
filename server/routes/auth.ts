@@ -624,6 +624,43 @@ async function provisionOrAuthenticateGoogleUser(params: {
     );
   }
 
+  // --- Pay-now waitlist link: if this email joined the waitlist with a PAY_NOW
+  // intent, link the submission to the new account and pre-fill the profile from
+  // the saved waitlist details (so the user's details carry over, not re-typed).
+  let waitlistFullName: string | null = null;
+  let waitlistPhoneEncrypted: string | null = null;
+  let waitlistPhoneHash: string | null = null;
+  let waitlistSubmissionId: string | null = null;
+  try {
+    const wlRes = await query<{
+      id: string;
+      full_name: string;
+      whatsapp_number: string;
+      payment_intent: string;
+    }>(
+      `SELECT id, full_name, whatsapp_number, payment_intent
+       FROM waitlist_submissions
+       WHERE lower(email) = lower($1) AND payment_intent = 'PAY_NOW'
+       LIMIT 1`,
+      [normalizedEmail]
+    );
+    if (wlRes.rows.length > 0) {
+      const wl = wlRes.rows[0];
+      waitlistSubmissionId = wl.id;
+      waitlistFullName = wl.full_name;
+      const wlPhoneCheck = validatePhoneNumber(wl.whatsapp_number, {
+        required: false,
+        fieldLabel: 'WhatsApp Number',
+      });
+      if (wlPhoneCheck.valid && wlPhoneCheck.formatted) {
+        waitlistPhoneEncrypted = encryptAtRest(wlPhoneCheck.formatted);
+        waitlistPhoneHash = hashPhoneForLookup(wlPhoneCheck.formatted);
+      }
+    }
+  } catch (wlErr: any) {
+    console.error('[auth] waitlist link lookup failed:', wlErr?.message || wlErr);
+  }
+
   let validatedRefPhone: string | null = null;
   let referrerUserId: string | null = null;
   if (statePayload.referrerPhone) {
@@ -641,13 +678,31 @@ async function provisionOrAuthenticateGoogleUser(params: {
     [newUserId, googleId, normalizedEmail, emailVerified, fullName, avatarUrl || null, scopesGranted]
   );
 
+  // Pre-fill the profile from the linked pay-now waitlist submission where available.
+  const profileFullName = waitlistFullName || fullName;
   await query(
     `INSERT INTO profiles (
-       user_id, full_name, display_name, avatar_url,
+       user_id, full_name, display_name, avatar_url, phone_encrypted, phone_hash,
        referred_by_phone, onboarding_step, onboarding_completed
-     ) VALUES ($1, $2, $3, $4, $5, 1, FALSE)`,
-    [newUserId, fullName, fullName, avatarUrl || null, validatedRefPhone]
+     ) VALUES ($1, $2, $3, $4, $5, $6, $7, 1, FALSE)`,
+    [
+      newUserId,
+      profileFullName,
+      profileFullName,
+      avatarUrl || null,
+      waitlistPhoneEncrypted,
+      waitlistPhoneHash,
+      validatedRefPhone,
+    ]
   );
+
+  // Link the waitlist submission to the newly created account (preserves details).
+  if (waitlistSubmissionId) {
+    await query(
+      `UPDATE waitlist_submissions SET linked_user_id = $1 WHERE id = $2`,
+      [newUserId, waitlistSubmissionId]
+    ).catch(() => {});
+  }
 
   await query(
     `INSERT INTO creator_profiles (

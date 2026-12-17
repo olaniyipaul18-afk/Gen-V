@@ -3,6 +3,7 @@ import { query } from '../db/client.js';
 import { validateEmail, validatePhoneNumber } from '../lib/validation.js';
 import { sendWaitlistConfirmationEmail } from '../services/emailTemplates.js';
 import { notifyLeaders } from '../services/leaderNotifications.js';
+import { getSystemConfig } from '../services/engine.js';
 
 export const waitlistRouter = Router();
 
@@ -20,12 +21,36 @@ const REFERRAL_SOURCES = [
 ] as const;
 
 waitlistRouter.get('/waitlist/options', async (_req, res) => {
-  res.json({ referralSources: REFERRAL_SOURCES });
+  const cfg = await getSystemConfig();
+  // Count how many creators have already had their payment approved toward the
+  // early-access cap shown in the "Be among the first N to make payment" header.
+  const spotsRes = await query<{ cnt: number }>(
+    `SELECT COUNT(*)::int AS cnt FROM payment_submissions WHERE verification_status = 'APPROVED'`
+  );
+  const spotsTaken = Math.min(spotsRes.rows[0]?.cnt || 0, cfg.earlyAccessPaymentLimit);
+  res.json({
+    referralSources: REFERRAL_SOURCES,
+    earlyAccessPaymentLimit: cfg.earlyAccessPaymentLimit,
+    earlyAccessSpotsTaken: spotsTaken,
+    earlyAccessSpotsRemaining: Math.max(0, cfg.earlyAccessPaymentLimit - spotsTaken),
+  });
 });
 
 // Submit a waitlist signup (public — no auth required)
 waitlistRouter.post('/waitlist/join', async (req, res) => {
-  const { fullName, email, whatsappPhone, whatsappNumber, phone, referralSource } = req.body || {};
+  const {
+    fullName,
+    email,
+    whatsappPhone,
+    whatsappNumber,
+    phone,
+    referralSource,
+    paymentIntent,
+  } = req.body || {};
+
+  // Payment intent: 'pay_now' funnels the user into account creation + payment
+  // immediately (waitlist details are still saved); 'skip' just joins the waitlist.
+  const cleanIntent = paymentIntent === 'pay_now' ? 'PAY_NOW' : 'SKIP';
 
   const cleanFullName = typeof fullName === 'string' ? fullName.trim() : '';
   if (!cleanFullName || cleanFullName.length < 2) {
@@ -59,34 +84,50 @@ waitlistRouter.post('/waitlist/join', async (req, res) => {
   }
 
   try {
-    const existing = await query<{ id: string }>(
-      `SELECT id FROM waitlist_submissions WHERE lower(email) = lower($1)`,
+    const existing = await query<{ id: string; payment_intent: string }>(
+      `SELECT id, payment_intent FROM waitlist_submissions WHERE lower(email) = lower($1)`,
       [cleanEmail]
     );
     if (existing.rows.length > 0) {
-      res.status(409).json({
-        error: 'This email address is already on the waitlist. We will notify you as soon as spots open up.',
-      });
-      return;
+      // If they previously skipped but now want to pay, upgrade the existing entry.
+      if (cleanIntent === 'PAY_NOW' && existing.rows[0].payment_intent !== 'PAY_NOW') {
+        await query(
+          `UPDATE waitlist_submissions SET payment_intent = 'PAY_NOW' WHERE id = $1`,
+          [existing.rows[0].id]
+        );
+      } else {
+        res.status(409).json({
+          error: 'This email address is already on the waitlist. We will notify you as soon as spots open up.',
+        });
+        return;
+      }
+    } else {
+      await query(
+        `INSERT INTO waitlist_submissions (full_name, email, whatsapp_number, referral_source, payment_intent)
+         VALUES ($1, $2, $3, $4, $5)`,
+        [cleanFullName, cleanEmail, phoneCheck.formatted, cleanSource, cleanIntent]
+      );
     }
 
-    const inserted = await query<{ id: string; created_at: string }>(
-      `INSERT INTO waitlist_submissions (full_name, email, whatsapp_number, referral_source)
-       VALUES ($1, $2, $3, $4)
-       RETURNING id, created_at`,
-      [cleanFullName, cleanEmail, phoneCheck.formatted, cleanSource]
+    const existingSubmission = await query<{ id: string; created_at: string }>(
+      `SELECT id, created_at FROM waitlist_submissions WHERE lower(email) = lower($1)`,
+      [cleanEmail]
     );
 
-    // Email confirmation (fire-and-forget: never block the successful registration on email failure)
-    let emailDispatch: any = { status: 'SKIPPED' };
-    try {
-      emailDispatch = await sendWaitlistConfirmationEmail({
-        toEmail: cleanEmail,
-        fullName: cleanFullName,
-      });
-    } catch (emailErr: any) {
-      console.error('[waitlist] confirmation email failed:', emailErr?.message || emailErr);
-      emailDispatch = { status: 'FAILED', error: emailErr?.message || 'Email dispatch error' };
+    // Email dispatch: only the waitlist-confirmation email is sent on the SKIP path.
+    // PAY_NOW users receive their payment-verification + welcome emails after the
+    // account is created (see onboarding Step 5).
+    let emailDispatch: any = { status: cleanIntent === 'PAY_NOW' ? 'DEFERRED' : 'SKIPPED' };
+    if (cleanIntent !== 'PAY_NOW') {
+      try {
+        emailDispatch = await sendWaitlistConfirmationEmail({
+          toEmail: cleanEmail,
+          fullName: cleanFullName,
+        });
+      } catch (emailErr: any) {
+        console.error('[waitlist] confirmation email failed:', emailErr?.message || emailErr);
+        emailDispatch = { status: 'FAILED', error: emailErr?.message || 'Email dispatch error' };
+      }
     }
 
     // Leadership alert for new waitlist registration (non-blocking)
@@ -102,12 +143,17 @@ waitlistRouter.post('/waitlist/join', async (req, res) => {
 
     res.status(201).json({
       success: true,
+      // PAY_NOW: next step is to create the account (Google OAuth) and make payment.
+      nextAction: cleanIntent === 'PAY_NOW' ? 'create_account' : 'joined_waitlist',
+      paymentIntent: cleanIntent,
       message:
-        'You are on the GEN V waitlist! We appreciate your interest and will reach out to you at the email address provided as soon as spots open up.',
+        cleanIntent === 'PAY_NOW'
+          ? 'Your details have been saved. Continue to create your account and complete payment to secure your spot.'
+          : 'You are on the GEN V waitlist! We appreciate your interest and will reach out to you at the email address provided as soon as spots open up.',
       submission: {
-        id: inserted.rows[0].id,
+        id: existingSubmission.rows[0].id,
         email: cleanEmail,
-        created_at: inserted.rows[0].created_at,
+        created_at: existingSubmission.rows[0].created_at,
       },
       emailDispatch,
     });

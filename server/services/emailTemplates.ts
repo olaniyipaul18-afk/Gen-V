@@ -85,6 +85,78 @@ export async function sendWaitlistConfirmationEmail(params: {
 }
 
 // ---------------------------------------------------------------------------
+// 1b. Account Created — Welcome (activities operational by January)
+// ---------------------------------------------------------------------------
+export async function sendAccountWelcomeEmail(params: {
+  userId: string;
+  toEmail: string;
+  creatorName: string;
+  appOrigin?: string;
+}): Promise<EmailDispatchResult> {
+  const name = params.creatorName?.trim() || 'Creator';
+  const origin = resolveProductionOrigin(params.appOrigin || DEFAULT_ORIGIN);
+  const subject = 'Welcome to Gen V — Your Account Is Created';
+
+  const text = [
+    `Hi ${name},`,
+    '',
+    'Welcome to Gen V! Your account has been created successfully and you are now part of the community.',
+    '',
+    'You can now sign in and complete your onboarding to explore your Gen V workspace, set up your creator profile, and connect your YouTube channel.',
+    '',
+    'Please note: Gen V activities — including daily subscriber assignments and the 360-day growth system — will be fully operational by January. Until then, your account is set up and ready, but assignments will not begin.',
+    '',
+    `Platform URL: ${origin}`,
+    '',
+    'We are excited to have you with us as we build toward launch.',
+    '— The Gen V Team',
+  ].join('\n');
+
+  const bodyHtml = `
+    <p style="margin:0 0 14px;">Hi <strong style="color:#ffffff;">${escapeHtml(name)}</strong>,</p>
+    <p style="margin:0 0 14px;">
+      <strong>Welcome to Gen V!</strong> Your account has been created successfully and you are now part of the community.
+    </p>
+    <p style="margin:0 0 14px;">
+      You can now sign in and complete your onboarding to explore your Gen V workspace, set up your creator
+      profile, and connect your YouTube channel.
+    </p>
+    <div style="padding:16px 18px;border-radius:14px;background-color:#1c1917;border:1px solid #f59e0b55;margin:18px 0;">
+      <div style="font-size:12px;font-weight:800;text-transform:uppercase;letter-spacing:0.5px;color:#fbbf24;margin-bottom:6px;">
+        Gen V Activities Launch in January
+      </div>
+      <div style="color:#fde68a;font-size:13.5px;line-height:1.6;">
+        Gen V activities — including daily subscriber assignments and the 360-day growth system — will be
+        <strong>fully operational by January</strong>. Until then, your account is set up and ready, but assignments
+        will not begin.
+      </div>
+    </div>
+    <p style="margin:0;">
+      We are excited to have you with us as we build toward launch.
+    </p>
+  `;
+
+  return sendTrackedEmail({
+    userId: params.userId,
+    to: params.toEmail,
+    subject,
+    text,
+    html: wrapGenVEmailHtml({
+      badgeText: 'Account Created',
+      badgeColor: '#059669',
+      heading: `Welcome to Gen V, ${name}!`,
+      bodyHtml,
+      ctaLabel: 'Sign In to Gen V',
+      ctaUrl: origin,
+    }),
+    template: 'ACCOUNT_WELCOME',
+    idempotencyKey: buildIdempotencyKey('account_welcome', [params.userId]),
+    relatedEntityType: 'users',
+    relatedEntityId: params.userId,
+  });
+}
+
+// ---------------------------------------------------------------------------
 // 2. Payment Rejected / Requires Correction
 // ---------------------------------------------------------------------------
 export async function sendPaymentRejectedEmail(params: {
