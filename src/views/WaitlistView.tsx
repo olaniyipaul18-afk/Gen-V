@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { ArrowLeft, ArrowRight, Users, CheckCircle2, Mail, Phone, User, MessageCircle, X } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Users, CheckCircle2, Mail, Phone, User, MessageCircle, Calendar, X } from 'lucide-react';
 import { BrandLogo } from '../components/BrandLogo';
 
 const REFERRAL_SOURCES = [
@@ -254,6 +254,11 @@ export function WaitlistView({ theme, onToggleTheme, onBack }: WaitlistViewProps
               <p className="text-[11px] text-slate-500 text-center leading-relaxed">
                 By joining the waitlist, you'll be among the first to be notified when GEN V membership spots open up.
                 We won't share your details with anyone else.
+              </p>
+
+              <p className="flex items-center justify-center gap-1.5 text-xs font-medium text-slate-400">
+                <Calendar className="w-3.5 h-3.5 text-rose-400/80" />
+                GEN V operations officially start in January.
               </p>
             </form>
           </div>
