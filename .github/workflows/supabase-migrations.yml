@@ -14,10 +14,10 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Setup Node.js 20
+      - name: Setup Node.js 22
         uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '22'
           cache: 'npm'
 
       - name: Install dependencies
@@ -26,30 +26,38 @@ jobs:
       - name: Verify TypeScript compilation
         run: npx tsc --noEmit
 
-      - name: Build production frontend bundle
+      - name: Build production frontend & API bundle
         run: npm run build
 
   supabase-migrations:
     name: Apply Supabase SQL Migrations
     needs: typecheck-and-build
     runs-on: ubuntu-latest
-    # Runs automatically once SUPABASE_ACCESS_TOKEN and SUPABASE_PROJECT_ID secrets are added in GitHub Settings -> Secrets
-    if: ${{ github.ref == 'refs/heads/main' && secrets.SUPABASE_ACCESS_TOKEN != '' && secrets.SUPABASE_PROJECT_ID != '' }}
+    if: github.ref == 'refs/heads/main'
     env:
       SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
       SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
       PROJECT_ID: ${{ secrets.SUPABASE_PROJECT_ID }}
     steps:
+      - name: Check Supabase CI Secrets Status
+        if: env.SUPABASE_ACCESS_TOKEN == '' || env.PROJECT_ID == ''
+        run: |
+          echo "Skipping automatic Supabase CLI push: SUPABASE_ACCESS_TOKEN / SUPABASE_PROJECT_ID are not yet configured in GitHub Secrets."
+
       - name: Checkout repository
+        if: env.SUPABASE_ACCESS_TOKEN != '' && env.PROJECT_ID != ''
         uses: actions/checkout@v4
 
       - name: Setup Supabase CLI
+        if: env.SUPABASE_ACCESS_TOKEN != '' && env.PROJECT_ID != ''
         uses: supabase/setup-cli@v1
         with:
           version: latest
 
       - name: Link Supabase Project
+        if: env.SUPABASE_ACCESS_TOKEN != '' && env.PROJECT_ID != ''
         run: supabase link --project-ref "$PROJECT_ID"
 
       - name: Push Versioned SQL Migrations
+        if: env.SUPABASE_ACCESS_TOKEN != '' && env.PROJECT_ID != ''
         run: supabase db push
