@@ -402,9 +402,9 @@ var MILESTONE_TIERS = [
   { threshold: 1e3, rank: "Icon" }
 ];
 var DEFAULT_BANK_TRANSFER_CONFIG = {
-  accountName: "GEN V TECHNOLOGIES",
-  bankName: "Example Bank",
-  accountNumber: "0123456789",
+  accountName: "House Of Creations Business Network",
+  bankName: "Moniepoint",
+  accountNumber: "6289509752",
   instructions: "Make payment to the bank account displayed above. After completing your transfer, upload a screenshot of your successful payment for verification."
 };
 var DEFAULT_SUBSCRIPTION_PLANS = [
@@ -498,10 +498,10 @@ async function getBankTransferConfig() {
   );
   const stored = res.rows[0]?.value_json || {};
   return {
-    accountName: process.env.BANK_ACCOUNT_NAME?.trim() || String(stored.accountName || "").trim() || DEFAULT_BANK_TRANSFER_CONFIG.accountName,
-    bankName: process.env.BANK_NAME?.trim() || String(stored.bankName || "").trim() || DEFAULT_BANK_TRANSFER_CONFIG.bankName,
-    accountNumber: process.env.BANK_ACCOUNT_NUMBER?.trim() || String(stored.accountNumber || "").trim() || DEFAULT_BANK_TRANSFER_CONFIG.accountNumber,
-    instructions: String(stored.instructions || "").trim() || DEFAULT_BANK_TRANSFER_CONFIG.instructions
+    accountName: String(stored.accountName || "").trim() || process.env.BANK_ACCOUNT_NAME?.trim() || DEFAULT_BANK_TRANSFER_CONFIG.accountName,
+    bankName: String(stored.bankName || "").trim() || process.env.BANK_NAME?.trim() || DEFAULT_BANK_TRANSFER_CONFIG.bankName,
+    accountNumber: String(stored.accountNumber || "").trim() || process.env.BANK_ACCOUNT_NUMBER?.trim() || DEFAULT_BANK_TRANSFER_CONFIG.accountNumber,
+    instructions: String(stored.instructions || "").trim() || process.env.BANK_TRANSFER_INSTRUCTIONS?.trim() || DEFAULT_BANK_TRANSFER_CONFIG.instructions
   };
 }
 async function updateBankTransferConfig(patch, updatedByUserId) {
@@ -2400,8 +2400,18 @@ import bcrypt from "bcryptjs";
 
 // server/lib/supabase.ts
 import { createClient } from "@supabase/supabase-js";
+import ws from "ws";
 var cachedAdminClient = null;
 var cachedAnonClient = null;
+function buildClientOptions() {
+  return {
+    auth: {
+      persistSession: false,
+      autoRefreshToken: false
+    },
+    realtime: { transport: ws }
+  };
+}
 function getSupabaseUrl() {
   return process.env.SUPABASE_URL?.trim() || process.env.VITE_SUPABASE_URL?.trim() || process.env.NEXT_PUBLIC_SUPABASE_URL?.trim() || "";
 }
@@ -2422,12 +2432,7 @@ function getSupabaseAdminClient() {
   const serviceKey = getSupabaseServiceRoleKey();
   if (!url || !serviceKey) return null;
   if (!cachedAdminClient) {
-    cachedAdminClient = createClient(url, serviceKey, {
-      auth: {
-        persistSession: false,
-        autoRefreshToken: false
-      }
-    });
+    cachedAdminClient = createClient(url, serviceKey, buildClientOptions());
   }
   return cachedAdminClient;
 }
@@ -2436,12 +2441,7 @@ function getSupabaseAnonClient() {
   const anonKey = getSupabaseAnonKey();
   if (!url || !anonKey) return null;
   if (!cachedAnonClient) {
-    cachedAnonClient = createClient(url, anonKey, {
-      auth: {
-        persistSession: false,
-        autoRefreshToken: false
-      }
-    });
+    cachedAnonClient = createClient(url, anonKey, buildClientOptions());
   }
   return cachedAnonClient;
 }
@@ -2930,6 +2930,10 @@ async function buildSessionPayload(userId) {
        yc.verified_at AS youtube_verified_at,
        yc.subscribers_count,
        yc.videos_count,
+       cg.baseline_subscribers,
+       cg.baseline_videos_count,
+       cg.target_subscribers,
+       cg.monthly_upload_goal,
        pm.pod_id,
        pods.name AS pod_name,
        pods.pod_number,
@@ -2959,6 +2963,7 @@ async function buildSessionPayload(userId) {
      LEFT JOIN creator_profiles cp ON cp.user_id = u.id
      LEFT JOIN niches n ON n.id = cp.primary_niche_id
      LEFT JOIN youtube_channels yc ON yc.user_id = u.id
+     LEFT JOIN creator_goals cg ON cg.user_id = u.id
      LEFT JOIN pod_members pm ON pm.user_id = u.id
      LEFT JOIN pods ON pods.id = pm.pod_id
      WHERE u.id = $1`,
@@ -3231,7 +3236,7 @@ async function provisionOrAuthenticateGoogleUser(params) {
     );
     await query(
       `UPDATE profiles
-       SET onboarding_step = GREATEST(onboarding_step, 3),
+       SET onboarding_step = CASE WHEN onboarding_step >= 3 THEN GREATEST(onboarding_step, 4) ELSE onboarding_step END,
            updated_at = NOW()
        WHERE user_id = $1`,
       [uid]
@@ -3472,6 +3477,49 @@ authRouter.post("/auth/google/init", async (req, res) => {
     error: "Google OAuth 2.0 credentials are not configured yet on this deployment. Add GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET (or SUPABASE_URL and VITE_SUPABASE_ANON_KEY with Google Auth enabled) in your production environment variables."
   });
 });
+function formatPaymentAwaitingApprovalMessage(email) {
+  return `Your payment is awaiting approval. Access to login will be granted as soon as your payment is approved, and you will be notified via the email provided (${email}).`;
+}
+async function checkPendingApprovalLoginGate(userId) {
+  const gateRes = await query(
+    `SELECT
+       u.email,
+       COALESCE(p.onboarding_completed, FALSE) AS onboarding_completed,
+       COALESCE(cp.membership_status, 'PENDING_VERIFICATION') AS membership_status,
+       cp.subscription_expires_at,
+       EXISTS (
+         SELECT 1 FROM user_roles ur
+         JOIN roles r ON r.id = ur.role_id
+         WHERE ur.user_id = u.id
+           AND r.slug IN ('founder', 'community_admin', 'admin_moderator')
+       ) AS is_staff,
+       (
+         SELECT ps.verification_status
+         FROM payment_submissions ps
+         WHERE ps.user_id = u.id
+         ORDER BY ps.submitted_at DESC
+         LIMIT 1
+       ) AS latest_payment_status
+     FROM users u
+     LEFT JOIN profiles p ON p.user_id = u.id
+     LEFT JOIN creator_profiles cp ON cp.user_id = u.id
+     WHERE u.id = $1`,
+    [userId]
+  );
+  const row = gateRes.rows[0];
+  if (!row) {
+    return { blocked: false, email: "", message: "" };
+  }
+  const isSubscriptionActive = row.is_staff || row.membership_status === "WAIVED" || row.membership_status === "ACTIVE" && (!row.subscription_expires_at || Date.parse(row.subscription_expires_at) > Date.now());
+  if (row.onboarding_completed && !isSubscriptionActive && row.latest_payment_status !== "REJECTED" && row.membership_status !== "REJECTED") {
+    return {
+      blocked: true,
+      email: row.email,
+      message: formatPaymentAwaitingApprovalMessage(row.email)
+    };
+  }
+  return { blocked: false, email: row.email, message: "" };
+}
 authRouter.get("/auth/google/callback", async (req, res) => {
   const oauthError = String(req.query.error || "").trim();
   const code = String(req.query.code || "").trim();
@@ -3516,6 +3564,16 @@ authRouter.get("/auth/google/callback", async (req, res) => {
       youtubeChannel: exchanged.youtubeChannel,
       statePayload
     });
+    if (statePayload.intent !== "verify_youtube") {
+      const gate = await checkPendingApprovalLoginGate(userId);
+      if (gate.blocked) {
+        res.clearCookie("genv_session", { path: "/" });
+        res.redirect(
+          `/?payment_awaiting_approval=1&pending_email=${encodeURIComponent(gate.email)}`
+        );
+        return;
+      }
+    }
     const token = await issueFreshSessionToken(res, userId);
     const extra = statePayload.intent === "verify_youtube" ? "&youtube_verified=1" : "";
     res.redirect(`/?oauth_token=${encodeURIComponent(token)}${extra}`);
@@ -3591,6 +3649,19 @@ authRouter.post("/auth/supabase/exchange", async (req, res) => {
         currentUserId: statePayload.currentUserId || req.user?.id
       }
     });
+    if (statePayload.intent !== "verify_youtube") {
+      const gate = await checkPendingApprovalLoginGate(userId);
+      if (gate.blocked) {
+        res.clearCookie("genv_session", { path: "/" });
+        res.status(403).json({
+          code: "PAYMENT_AWAITING_APPROVAL",
+          awaitingPaymentApproval: true,
+          email: gate.email,
+          error: gate.message
+        });
+        return;
+      }
+    }
     const token = await issueFreshSessionToken(res, userId);
     const sessionUser = await buildSessionPayload(userId);
     res.json({ token, user: sessionUser });
@@ -3782,6 +3853,493 @@ async function readPrivatePaymentReceipt(params) {
   };
 }
 
+// server/services/email.ts
+import nodemailer from "nodemailer";
+var capturedEmails = [];
+function escapeHtml(raw) {
+  return String(raw || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+}
+async function readStoredEmailConfig() {
+  try {
+    const res = await query(
+      `SELECT value_json FROM system_settings WHERE key = 'email_notification_config'`
+    );
+    return res.rows[0]?.value_json || {};
+  } catch {
+    return {};
+  }
+}
+async function resolveEmailTransport() {
+  const stored = await readStoredEmailConfig();
+  const enabled = stored.enabled !== false;
+  const dbSmtpPass = stored.smtpPassEncrypted ? decryptAtRest(stored.smtpPassEncrypted) : "";
+  const dbResendKey = stored.resendApiKeyEncrypted ? decryptAtRest(stored.resendApiKeyEncrypted) : "";
+  if (stored.provider === "RESEND_API" && dbResendKey && stored.fromEmail) {
+    return {
+      enabled,
+      configured: true,
+      source: "database",
+      provider: "RESEND_API",
+      fromName: (stored.fromName || "GEN V").trim(),
+      fromEmail: stored.fromEmail.trim(),
+      smtpHost: "smtp.gmail.com",
+      smtpPort: 465,
+      smtpSecure: true,
+      smtpUser: "",
+      secret: dbResendKey.trim(),
+      updatedAt: stored.updatedAt || null
+    };
+  }
+  if ((stored.provider === "GMAIL_SMTP" || !stored.provider) && stored.smtpUser && dbSmtpPass) {
+    const cleanUser = stored.smtpUser.trim();
+    const cleanAppPassword = dbSmtpPass.replace(/\s+/g, "");
+    return {
+      enabled,
+      configured: true,
+      source: "database",
+      provider: "GMAIL_SMTP",
+      fromName: (stored.fromName || "GEN V").trim(),
+      fromEmail: (stored.fromEmail || cleanUser).trim(),
+      smtpHost: "smtp.gmail.com",
+      smtpPort: 465,
+      smtpSecure: true,
+      smtpUser: cleanUser,
+      secret: cleanAppPassword,
+      updatedAt: stored.updatedAt || null
+    };
+  }
+  if (stored.provider === "CUSTOM_SMTP" && stored.smtpHost && stored.smtpUser && dbSmtpPass) {
+    const port = Number(stored.smtpPort || 465);
+    return {
+      enabled,
+      configured: true,
+      source: "database",
+      provider: "CUSTOM_SMTP",
+      fromName: (stored.fromName || "GEN V").trim(),
+      fromEmail: (stored.fromEmail || stored.smtpUser).trim(),
+      smtpHost: stored.smtpHost.trim(),
+      smtpPort: port,
+      smtpSecure: stored.smtpSecure ?? port === 465,
+      smtpUser: stored.smtpUser.trim(),
+      secret: dbSmtpPass,
+      updatedAt: stored.updatedAt || null
+    };
+  }
+  const envGmailUser = process.env.GMAIL_USER?.trim() || "";
+  const envGmailPass = (process.env.GMAIL_APP_PASSWORD || "").replace(/\s+/g, "");
+  if (envGmailUser && envGmailPass) {
+    return {
+      enabled,
+      configured: true,
+      source: "environment",
+      provider: "GMAIL_SMTP",
+      fromName: (process.env.EMAIL_FROM_NAME || "GEN V").trim(),
+      fromEmail: (process.env.EMAIL_FROM || envGmailUser).trim(),
+      smtpHost: "smtp.gmail.com",
+      smtpPort: 465,
+      smtpSecure: true,
+      smtpUser: envGmailUser,
+      secret: envGmailPass,
+      updatedAt: stored.updatedAt || null
+    };
+  }
+  const envSmtpHost = process.env.SMTP_HOST?.trim() || "";
+  const envSmtpUser = process.env.SMTP_USER?.trim() || "";
+  const envSmtpPass = process.env.SMTP_PASS?.trim() || "";
+  if (envSmtpHost && envSmtpUser && envSmtpPass) {
+    const port = Number(process.env.SMTP_PORT || 465);
+    return {
+      enabled,
+      configured: true,
+      source: "environment",
+      provider: "CUSTOM_SMTP",
+      fromName: (process.env.EMAIL_FROM_NAME || "GEN V").trim(),
+      fromEmail: (process.env.EMAIL_FROM || envSmtpUser).trim(),
+      smtpHost: envSmtpHost,
+      smtpPort: port,
+      smtpSecure: process.env.SMTP_SECURE ? process.env.SMTP_SECURE === "true" : port === 465,
+      smtpUser: envSmtpUser,
+      secret: envSmtpPass,
+      updatedAt: stored.updatedAt || null
+    };
+  }
+  const envResendKey = process.env.RESEND_API_KEY?.trim() || "";
+  const envFromEmail = process.env.EMAIL_FROM?.trim() || "";
+  if (envResendKey && envFromEmail) {
+    return {
+      enabled,
+      configured: true,
+      source: "environment",
+      provider: "RESEND_API",
+      fromName: (process.env.EMAIL_FROM_NAME || "GEN V").trim(),
+      fromEmail: envFromEmail,
+      smtpHost: "smtp.gmail.com",
+      smtpPort: 465,
+      smtpSecure: true,
+      smtpUser: "",
+      secret: envResendKey,
+      updatedAt: stored.updatedAt || null
+    };
+  }
+  return {
+    enabled,
+    configured: false,
+    source: "unconfigured",
+    provider: stored.provider || "GMAIL_SMTP",
+    fromName: (stored.fromName || "GEN V").trim(),
+    fromEmail: (stored.fromEmail || stored.smtpUser || "").trim(),
+    smtpHost: (stored.smtpHost || "smtp.gmail.com").trim(),
+    smtpPort: Number(stored.smtpPort || 465),
+    smtpSecure: stored.smtpSecure ?? true,
+    smtpUser: (stored.smtpUser || "").trim(),
+    secret: "",
+    updatedAt: stored.updatedAt || null
+  };
+}
+async function getEmailNotificationConfigStatus() {
+  const resolved = await resolveEmailTransport();
+  return {
+    enabled: resolved.enabled,
+    configured: resolved.configured,
+    source: resolved.source,
+    provider: resolved.provider,
+    fromName: resolved.fromName,
+    fromEmail: resolved.fromEmail,
+    smtpHost: resolved.smtpHost,
+    smtpPort: resolved.smtpPort,
+    smtpSecure: resolved.smtpSecure,
+    smtpUser: resolved.smtpUser,
+    hasSecretConfigured: Boolean(resolved.secret),
+    updatedAt: resolved.updatedAt
+  };
+}
+async function updateEmailNotificationConfig(patch, founderUserId) {
+  const existing = await readStoredEmailConfig();
+  const provider = patch.provider && ["GMAIL_SMTP", "CUSTOM_SMTP", "RESEND_API"].includes(patch.provider) ? patch.provider : existing.provider || "GMAIL_SMTP";
+  const cleanUser = patch.smtpUser !== void 0 ? String(patch.smtpUser).trim() : existing.smtpUser || "";
+  const cleanFromEmail = patch.fromEmail !== void 0 ? String(patch.fromEmail).trim() : existing.fromEmail || cleanUser;
+  let smtpPassEncrypted = existing.smtpPassEncrypted || null;
+  if (typeof patch.smtpPassword === "string" && patch.smtpPassword.trim().length > 0) {
+    const rawPass = provider === "GMAIL_SMTP" ? patch.smtpPassword.replace(/\s+/g, "") : patch.smtpPassword.trim();
+    smtpPassEncrypted = encryptAtRest(rawPass);
+  }
+  let resendApiKeyEncrypted = existing.resendApiKeyEncrypted || null;
+  if (typeof patch.resendApiKey === "string" && patch.resendApiKey.trim().length > 0) {
+    resendApiKeyEncrypted = encryptAtRest(patch.resendApiKey.trim());
+  }
+  const next = {
+    enabled: patch.enabled !== void 0 ? Boolean(patch.enabled) : existing.enabled !== false,
+    provider,
+    fromName: String(patch.fromName ?? existing.fromName ?? "GEN V").trim() || "GEN V",
+    fromEmail: cleanFromEmail || cleanUser,
+    smtpHost: provider === "GMAIL_SMTP" ? "smtp.gmail.com" : String(patch.smtpHost ?? existing.smtpHost ?? "smtp.gmail.com").trim(),
+    smtpPort: provider === "GMAIL_SMTP" ? 465 : Number(patch.smtpPort ?? existing.smtpPort ?? 465),
+    smtpSecure: provider === "GMAIL_SMTP" ? true : patch.smtpSecure !== void 0 ? Boolean(patch.smtpSecure) : existing.smtpSecure ?? true,
+    smtpUser: cleanUser,
+    smtpPassEncrypted,
+    resendApiKeyEncrypted,
+    updatedAt: (/* @__PURE__ */ new Date()).toISOString(),
+    updatedByFounderId: founderUserId
+  };
+  await query(
+    `INSERT INTO system_settings (key, value_json, description, updated_by, updated_at)
+     VALUES ('email_notification_config', $1::jsonb, 'Outbound transactional email sender configuration (encrypted credentials)', $2, NOW())
+     ON CONFLICT (key) DO UPDATE SET
+       value_json = EXCLUDED.value_json,
+       updated_by = $2,
+       updated_at = NOW()`,
+    [JSON.stringify(next), founderUserId]
+  );
+  return getEmailNotificationConfigStatus();
+}
+async function dispatchRawEmail(params) {
+  const toClean = String(params.to || "").trim();
+  if (!toClean) {
+    return { sent: false, status: "FAILED", error: "Recipient email address is empty." };
+  }
+  if (process.env.EMAIL_CAPTURE_MODE === "memory") {
+    capturedEmails.push({
+      to: toClean,
+      subject: params.subject,
+      text: params.text,
+      html: params.html,
+      template: params.template,
+      sentAt: (/* @__PURE__ */ new Date()).toISOString()
+    });
+    return {
+      sent: true,
+      status: "CAPTURED_MEMORY",
+      provider: "MEMORY_TEST",
+      messageId: `mem-${capturedEmails.length}`
+    };
+  }
+  const transportCfg = await resolveEmailTransport();
+  if (!transportCfg.enabled) {
+    return { sent: false, status: "SKIPPED_DISABLED" };
+  }
+  if (!transportCfg.configured) {
+    if (params.userId) {
+      await logActivity(params.userId, "EMAIL_DISPATCH_SKIPPED_UNCONFIGURED", {
+        to: toClean,
+        template: params.template
+      }).catch(() => {
+      });
+    }
+    return {
+      sent: false,
+      status: "SKIPPED_UNCONFIGURED",
+      error: "Email sender is not configured yet. Configure Gmail App Password or SMTP in the Founders Portal (/founders)."
+    };
+  }
+  const formattedFrom = transportCfg.fromName ? `"${transportCfg.fromName.replace(/"/g, "")}" <${transportCfg.fromEmail}>` : transportCfg.fromEmail;
+  try {
+    if (transportCfg.provider === "RESEND_API") {
+      const resp = await fetch("https://api.resend.com/emails", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${transportCfg.secret}`,
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify({
+          from: formattedFrom,
+          to: [toClean],
+          subject: params.subject,
+          html: params.html,
+          text: params.text
+        })
+      });
+      const payload = await resp.json().catch(() => ({}));
+      if (!resp.ok) {
+        throw new Error(payload?.message || `Resend API HTTP ${resp.status}`);
+      }
+      if (params.userId) {
+        await logActivity(params.userId, "EMAIL_DISPATCH_SENT", {
+          to: toClean,
+          template: params.template,
+          provider: "RESEND_API",
+          messageId: payload?.id
+        }).catch(() => {
+        });
+      }
+      return {
+        sent: true,
+        status: "SENT",
+        provider: "RESEND_API",
+        messageId: payload?.id
+      };
+    }
+    const transporter = nodemailer.createTransport({
+      host: transportCfg.smtpHost,
+      port: transportCfg.smtpPort,
+      secure: transportCfg.smtpSecure,
+      auth: {
+        user: transportCfg.smtpUser,
+        pass: transportCfg.secret
+      }
+    });
+    const info = await transporter.sendMail({
+      from: formattedFrom,
+      to: toClean,
+      subject: params.subject,
+      text: params.text,
+      html: params.html
+    });
+    if (params.userId) {
+      await logActivity(params.userId, "EMAIL_DISPATCH_SENT", {
+        to: toClean,
+        template: params.template,
+        provider: transportCfg.provider,
+        messageId: info.messageId
+      }).catch(() => {
+      });
+    }
+    return {
+      sent: true,
+      status: "SENT",
+      provider: transportCfg.provider,
+      messageId: info.messageId
+    };
+  } catch (err) {
+    const errMsg = err?.message || "Failed to send email.";
+    if (params.userId) {
+      await logActivity(params.userId, "EMAIL_DISPATCH_FAILED", {
+        to: toClean,
+        template: params.template,
+        provider: transportCfg.provider,
+        error: errMsg
+      }).catch(() => {
+      });
+    }
+    return {
+      sent: false,
+      status: "FAILED",
+      provider: transportCfg.provider,
+      error: errMsg
+    };
+  }
+}
+function wrapGenVEmailHtml(params) {
+  const ctaBlock = params.ctaLabel && params.ctaUrl ? `<div style="margin:28px 0 8px;">
+           <a href="${escapeHtml(params.ctaUrl)}" style="display:inline-block;padding:13px 26px;border-radius:12px;background:linear-gradient(90deg,#e11d48,#ef4444);color:#ffffff;font-weight:700;font-size:14px;text-decoration:none;">
+             ${escapeHtml(params.ctaLabel)}
+           </a>
+         </div>` : "";
+  return `<!DOCTYPE html>
+<html lang="en">
+<head><meta charset="utf-8" /><meta name="viewport" content="width=device-width,initial-scale=1" /></head>
+<body style="margin:0;padding:24px 12px;background-color:#090A0F;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#f1f5f9;">
+  <div style="max-width:560px;margin:0 auto;background-color:#11131C;border:1px solid #1e293b;border-radius:20px;padding:32px 28px;">
+    <div style="margin-bottom:20px;">
+      <span style="font-size:22px;font-weight:900;letter-spacing:-0.5px;color:#ffffff;">GEN <span style="color:#f43f5e;">V</span></span>
+      <span style="display:inline-block;margin-left:10px;padding:3px 10px;border-radius:999px;font-size:11px;font-weight:700;background:${params.badgeColor};color:#ffffff;vertical-align:middle;">
+        ${escapeHtml(params.badgeText)}
+      </span>
+    </div>
+    <h1 style="margin:0 0 16px;font-size:21px;line-height:1.35;font-weight:800;color:#ffffff;">
+      ${escapeHtml(params.heading)}
+    </h1>
+    <div style="font-size:14px;line-height:1.68;color:#cbd5e1;">
+      ${params.bodyHtml}
+    </div>
+    ${ctaBlock}
+    <hr style="border:none;border-top:1px solid #1e293b;margin:28px 0 16px;" />
+    <div style="font-size:12px;color:#64748b;line-height:1.5;">
+      GEN V (Generation Value) \xB7 3 New YouTube Subscribers Every Day \xB7 1,000 in 360 Days
+    </div>
+  </div>
+</body>
+</html>`;
+}
+async function sendWelcomeAwaitingApprovalEmail(params) {
+  const name = params.creatorName?.trim() || "Creator";
+  const origin = resolveProductionOrigin(params.appOrigin || "https://gen-v-nine.vercel.app");
+  const planSummary = params.planLabel && params.amountNgn ? `${params.planLabel} (\u20A6${Number(params.amountNgn).toLocaleString()})` : params.planLabel || "GEN V Membership";
+  const subject = "Welcome to GEN V \u2014 Your Payment Is Awaiting Approval";
+  const text = [
+    `Welcome to GEN V, ${name}!`,
+    "",
+    "We are thrilled to welcome you to GEN V (Generation Value) \u2014 our collaborative creator community built to help you stay consistent and grow by 3 new YouTube subscribers every day toward 1,000 subscribers in 360 days.",
+    "",
+    "Your account setup steps and payment receipt have been received.",
+    "",
+    `Payment Status (${planSummary}): Awaiting Approval`,
+    "Your payment is currently awaiting approval. Access to sign in and enter your GEN V dashboard will be granted as soon as your payment is approved, and you will be notified via this email address.",
+    "",
+    `Platform URL: ${origin}`,
+    "",
+    "\u2014 The GEN V Team"
+  ].join("\n");
+  const bodyHtml = `
+    <p style="margin:0 0 14px;">Hello <strong style="color:#ffffff;">${escapeHtml(name)}</strong>,</p>
+    <p style="margin:0 0 14px;">
+      <strong>Welcome to GEN V (Generation Value)!</strong> We are excited to have you join a disciplined community of YouTube creators committed to consistent publishing, authentic reciprocity, and landing <strong>3 new subscribers every day \u2014 1,000 in 360 days</strong>.
+    </p>
+    <p style="margin:0 0 16px;">
+      You have completed your account creation setup, and your payment receipt for <strong style="color:#ffffff;">${escapeHtml(planSummary)}</strong> has been received.
+    </p>
+    <div style="padding:16px 18px;border-radius:14px;background-color:#1c1917;border:1px solid #f59e0b55;margin:18px 0;">
+      <div style="font-size:12px;font-weight:800;text-transform:uppercase;letter-spacing:0.5px;color:#fbbf24;margin-bottom:6px;">
+        Payment Awaiting Approval
+      </div>
+      <div style="color:#fde68a;font-size:13.5px;line-height:1.6;">
+        Your payment is currently awaiting approval. Access to sign in and enter your GEN V dashboard will be granted as soon as your payment is approved, and you will be notified via this email address (<strong>${escapeHtml(params.toEmail)}</strong>).
+      </div>
+    </div>
+    <p style="margin:14px 0 0;">
+      Keep an eye on your inbox \u2014 as soon as a Founder confirms your transfer, we will email you right away so you can sign in and start growing!
+    </p>
+  `;
+  return dispatchRawEmail({
+    userId: params.userId,
+    to: params.toEmail,
+    subject,
+    text,
+    html: wrapGenVEmailHtml({
+      badgeText: "Awaiting Approval",
+      badgeColor: "#d97706",
+      heading: `Welcome to GEN V, ${name}!`,
+      bodyHtml
+    }),
+    template: "WELCOME_PAYMENT_AWAITING_APPROVAL"
+  });
+}
+async function sendPaymentApprovedEmail(params) {
+  const name = params.creatorName?.trim() || "Creator";
+  const origin = resolveProductionOrigin(params.appOrigin || "https://gen-v-nine.vercel.app");
+  const formattedAmount = `\u20A6${Number(params.amountNgn || 0).toLocaleString()}`;
+  const subject = "Payment Approved \u2014 Sign In to Your GEN V Dashboard!";
+  const text = [
+    `Hello ${name},`,
+    "",
+    `Great news! Your GEN V payment for ${params.planLabel} (${formattedAmount}) is now approved.`,
+    "",
+    "Your login access has been activated \u2014 you can now proceed to sign in and access your GEN V creator dashboard, Pod placement, and Daily Actions:",
+    origin,
+    "",
+    "Welcome aboard, and let\u2019s grow together!",
+    "\u2014 The GEN V Team"
+  ].join("\n");
+  const bodyHtml = `
+    <p style="margin:0 0 14px;">Hello <strong style="color:#ffffff;">${escapeHtml(name)}</strong>,</p>
+    <div style="padding:16px 18px;border-radius:14px;background-color:#052e16;border:1px solid #10b98166;margin:14px 0 18px;">
+      <div style="font-size:12px;font-weight:800;text-transform:uppercase;letter-spacing:0.5px;color:#34d399;margin-bottom:6px;">
+        Payment Approved \u2014 Access Granted
+      </div>
+      <div style="color:#d1fae5;font-size:13.5px;line-height:1.6;">
+        Your payment for <strong>${escapeHtml(params.planLabel)} (${escapeHtml(formattedAmount)})</strong> is now approved! You can now proceed to sign in and access your GEN V creator dashboard.
+      </div>
+    </div>
+    <p style="margin:0 0 8px;">
+      Click the button below to sign in with your Google account and access your Pod, Daily Actions, and 360-day growth tracker.
+    </p>
+  `;
+  return dispatchRawEmail({
+    userId: params.userId,
+    to: params.toEmail,
+    subject,
+    text,
+    html: wrapGenVEmailHtml({
+      badgeText: "Payment Approved",
+      badgeColor: "#059669",
+      heading: "Your Payment Is Approved \u2014 Welcome In!",
+      bodyHtml,
+      ctaLabel: "Sign In & Access Your Dashboard",
+      ctaUrl: origin
+    }),
+    template: "PAYMENT_APPROVED_ACCESS_GRANTED"
+  });
+}
+async function sendFounderTestEmail(params) {
+  const origin = resolveProductionOrigin(params.appOrigin || "https://gen-v-nine.vercel.app");
+  const subject = "GEN V Email Notification Test \u2014 Connected Successfully";
+  const text = `Your GEN V outbound email notifications are live and working properly on ${origin}. Creators will now automatically receive Welcome + Awaiting Approval and Payment Approved emails.`;
+  const bodyHtml = `
+    <p style="margin:0 0 12px;">
+      Your <strong>GEN V</strong> outbound email sender is properly configured and delivering emails to creator inboxes.
+    </p>
+    <p style="margin:0;">
+      Creators will automatically receive:
+      <br />\u2022 <strong>Welcome + Payment Awaiting Approval</strong> emails when completing account setup
+      <br />\u2022 <strong>Payment Approved \u2014 Sign In to Dashboard</strong> emails as soon as a Founder approves their payment
+    </p>
+  `;
+  return dispatchRawEmail({
+    userId: params.founderUserId,
+    to: params.toEmail,
+    subject,
+    text,
+    html: wrapGenVEmailHtml({
+      badgeText: "Test Passed",
+      badgeColor: "#059669",
+      heading: "GEN V Email Notifications Connected!",
+      bodyHtml,
+      ctaLabel: "Open GEN V",
+      ctaUrl: origin
+    }),
+    template: "FOUNDER_TEST_EMAIL"
+  });
+}
+
 // server/routes/onboarding.ts
 var onboardingRouter = Router2();
 async function computePlanQuote(userId, planCode) {
@@ -3938,13 +4496,21 @@ onboardingRouter.post("/payments/submit-receipt", requireAuth, async (req, res) 
       [userId]
     ),
     query(
-      `SELECT cp.membership_status, p.onboarding_step
+      `SELECT cp.membership_status, p.onboarding_step, p.onboarding_completed
        FROM creator_profiles cp
        JOIN profiles p ON p.user_id = cp.user_id
        WHERE cp.user_id = $1`,
       [userId]
     )
   ]);
+  const curOnboardingStep = Number(curCpRes.rows[0]?.onboarding_step || 1);
+  const curOnboardingCompleted = Boolean(curCpRes.rows[0]?.onboarding_completed);
+  if (!curOnboardingCompleted && curOnboardingStep < 2) {
+    res.status(403).json({
+      error: "Please complete Step 1 (Creator Profile & Content Niches) before submitting your payment receipt in Step 2."
+    });
+    return;
+  }
   const submissionId = crypto4.randomUUID();
   const isResubmission = prevRejectedRes.rows.length > 0;
   const curMembership = curCpRes.rows[0]?.membership_status || "PENDING_VERIFICATION";
@@ -4016,7 +4582,7 @@ onboardingRouter.post("/payments/submit-receipt", requireAuth, async (req, res) 
       }
       await txQuery(
         `UPDATE profiles
-         SET onboarding_step = GREATEST(onboarding_step, 2),
+         SET onboarding_step = GREATEST(onboarding_step, 3),
              updated_at = NOW()
          WHERE user_id = $1`,
         [userId]
@@ -4050,7 +4616,7 @@ onboardingRouter.post("/payments/submit-receipt", requireAuth, async (req, res) 
         receipt_storage_bucket: storageResult.bucket,
         receipt_storage_path: storageResult.storagePath
       },
-      message: "Your payment receipt has been submitted and is Pending Verification by the Founder team."
+      message: "Your payment receipt has been submitted and is awaiting approval. Upon approval, you will be able to sign in and access your dashboard. Please proceed to Step 3 to continue your account setup."
     });
   } catch (err) {
     await query(`DELETE FROM payment_submissions WHERE id = $1`, [submissionId]).catch(() => {
@@ -4097,13 +4663,19 @@ onboardingRouter.post("/onboarding/step", requireAuth, async (req, res) => {
   const { step, data } = req.body || {};
   const stepPayload = data && typeof data === "object" ? data : req.body || {};
   const stepNum = Number(step);
-  if (![1, 2, 3, 4].includes(stepNum)) {
+  if (![1, 2, 3, 4, 5].includes(stepNum)) {
     res.status(400).json({ error: "Invalid onboarding step." });
     return;
   }
   const curRes = await query(
     `SELECT
+       u.email,
        u.google_id,
+       p.full_name,
+       p.display_name,
+       p.phone_encrypted,
+       p.ndpa_consent,
+       p.terms_accepted,
        p.onboarding_step,
        p.onboarding_completed,
        cp.membership_status,
@@ -4111,7 +4683,8 @@ onboardingRouter.post("/onboarding/step", requireAuth, async (req, res) => {
        yc.channel_id,
        yc.channel_url,
        yc.channel_name,
-       yc.channel_handle
+       yc.channel_handle,
+       (SELECT COUNT(*)::int FROM creator_niches cn WHERE cn.user_id = u.id) AS niche_count
      FROM users u
      JOIN profiles p ON p.user_id = u.id
      JOIN creator_profiles cp ON cp.user_id = u.id
@@ -4124,50 +4697,21 @@ onboardingRouter.post("/onboarding/step", requireAuth, async (req, res) => {
     res.status(404).json({ error: "Account record not found." });
     return;
   }
+  const subRes = await query(
+    `SELECT plan_label, amount_ngn, verification_status
+     FROM payment_submissions
+     WHERE user_id = $1
+       AND verification_status IN ('PENDING_VERIFICATION', 'APPROVED')
+     ORDER BY submitted_at DESC
+     LIMIT 1`,
+    [userId]
+  );
+  const activeOrPendingSubmission = subRes.rows[0] || null;
+  const isApprovedOrWaived = ["ACTIVE", "WAIVED"].includes(cur.membership_status);
+  const hasSubmittedPayment = Boolean(activeOrPendingSubmission) || isApprovedOrWaived;
+  const isStep1Verified = Boolean(cur.full_name && cur.display_name && cur.phone_encrypted) && cur.niche_count >= 1 && Boolean(cur.ndpa_consent && cur.terms_accepted);
+  const isYouTubeVerified = Boolean(cur.google_id && cur.google_oauth_verified && cur.channel_id);
   if (stepNum === 1) {
-    const subCountRes = await query(
-      `SELECT COUNT(*)::int AS cnt
-       FROM payment_submissions
-       WHERE user_id = $1
-         AND verification_status IN ('PENDING_VERIFICATION', 'APPROVED')`,
-      [userId]
-    );
-    const hasReceipt = (subCountRes.rows[0]?.cnt ?? 0) > 0;
-    const isApprovedOrWaived = ["ACTIVE", "WAIVED"].includes(cur.membership_status);
-    if (!hasReceipt && !isApprovedOrWaived) {
-      res.status(400).json({
-        error: "Please complete your bank transfer and upload a screenshot of your payment receipt before continuing to Step 2."
-      });
-      return;
-    }
-    await query(
-      `UPDATE profiles SET onboarding_step = GREATEST(onboarding_step, 2), updated_at = NOW() WHERE user_id = $1`,
-      [userId]
-    );
-  } else if (stepNum === 2) {
-    if (!cur.google_id) {
-      res.status(403).json({
-        error: "Google OAuth 2.0 authentication is required before proceeding."
-      });
-      return;
-    }
-    if (!cur.google_oauth_verified || !cur.channel_id) {
-      res.status(403).json({
-        error: 'YouTube channel verification is incomplete. Click "Authorize & Verify YouTube Channel with Google" so GEN V can confirm your YouTube Channel ID before proceeding.'
-      });
-      return;
-    }
-    await query(
-      `UPDATE profiles SET onboarding_step = GREATEST(onboarding_step, 3), updated_at = NOW() WHERE user_id = $1`,
-      [userId]
-    );
-  } else if (stepNum === 3) {
-    if (!cur.google_id || !cur.google_oauth_verified || !cur.channel_id) {
-      res.status(403).json({
-        error: "Complete Google & YouTube channel verification (Step 2) before Step 3."
-      });
-      return;
-    }
     const {
       fullName,
       displayName,
@@ -4282,7 +4826,7 @@ onboardingRouter.post("/onboarding/step", requireAuth, async (req, res) => {
            ndpa_consent_at = COALESCE(ndpa_consent_at, NOW()),
            terms_accepted = TRUE,
            terms_accepted_at = COALESCE(terms_accepted_at, NOW()),
-           onboarding_step = GREATEST(onboarding_step, 4),
+           onboarding_step = GREATEST(onboarding_step, 2),
            updated_at = NOW()
        WHERE user_id = $1`,
       [
@@ -4328,35 +4872,117 @@ onboardingRouter.post("/onboarding/step", requireAuth, async (req, res) => {
         [validRefUserId, userId, validRefPhone]
       );
     }
-  } else if (stepNum === 4) {
-    if (!cur.google_id || !cur.google_oauth_verified || !cur.channel_id) {
+  } else if (stepNum === 2) {
+    if (!isStep1Verified) {
       res.status(403).json({
-        error: "Google OAuth & YouTube channel verification must be completed before finishing account setup."
+        error: "Please complete Step 1 (Creator Profile & Content Niches) before Step 2."
       });
       return;
     }
-    const subCountRes = await query(
-      `SELECT COUNT(*)::int AS cnt
-       FROM payment_submissions
-       WHERE user_id = $1
-         AND verification_status IN ('PENDING_VERIFICATION', 'APPROVED')`,
+    if (!hasSubmittedPayment) {
+      res.status(400).json({
+        error: "You cannot proceed to Step 3 without completing payment. Please transfer to the displayed bank account and upload your payment receipt first."
+      });
+      return;
+    }
+    await query(
+      `UPDATE profiles SET onboarding_step = GREATEST(onboarding_step, 3), updated_at = NOW() WHERE user_id = $1`,
       [userId]
     );
-    const hasValidPaymentRecord = (subCountRes.rows[0]?.cnt ?? 0) > 0 || ["ACTIVE", "WAIVED"].includes(cur.membership_status);
-    if (!hasValidPaymentRecord) {
+  } else if (stepNum === 3) {
+    if (!isStep1Verified) {
+      res.status(403).json({
+        error: "Complete Step 1 (Creator Profile & Content Niches) first."
+      });
+      return;
+    }
+    if (!hasSubmittedPayment) {
+      res.status(403).json({
+        error: "Complete Step 2 (Payment & Receipt Upload) before proceeding to Step 3."
+      });
+      return;
+    }
+    if (!cur.google_id) {
+      res.status(403).json({
+        error: "Google OAuth 2.0 authentication is required before proceeding."
+      });
+      return;
+    }
+    if (!isYouTubeVerified) {
+      res.status(403).json({
+        error: 'YouTube channel verification is incomplete. Click "Verify YouTube Channel with Google" so GEN V can confirm your YouTube Channel ID before proceeding to Step 4.'
+      });
+      return;
+    }
+    const cleanUrl = typeof stepPayload.channelUrl === "string" ? stepPayload.channelUrl.trim() : "";
+    const cleanName = typeof stepPayload.channelName === "string" ? stepPayload.channelName.trim() : "";
+    const cleanHandle = typeof stepPayload.channelHandle === "string" ? stepPayload.channelHandle.trim() : "";
+    if (cleanUrl || cleanName || cleanHandle) {
+      await query(
+        `UPDATE youtube_channels
+         SET channel_url = COALESCE(NULLIF($2, ''), channel_url),
+             channel_name = COALESCE(NULLIF($3, ''), channel_name),
+             channel_handle = COALESCE(NULLIF($4, ''), channel_handle)
+         WHERE user_id = $1`,
+        [userId, cleanUrl, cleanName, cleanHandle]
+      );
+    }
+    await query(
+      `UPDATE profiles SET onboarding_step = GREATEST(onboarding_step, 4), updated_at = NOW() WHERE user_id = $1`,
+      [userId]
+    );
+  } else if (stepNum === 4) {
+    if (!isStep1Verified || !hasSubmittedPayment || !isYouTubeVerified) {
+      res.status(403).json({
+        error: "Complete Creator Profile (Step 1), Payment Receipt (Step 2), and YouTube Channel Verification (Step 3) before Step 4."
+      });
+      return;
+    }
+    const { baselineSubscribers = 0, baselineVideosCount = 0 } = stepPayload;
+    const cleanSubs = Math.max(0, Math.floor(Number(baselineSubscribers) || 0));
+    const cleanVids = Math.max(0, Math.floor(Number(baselineVideosCount) || 0));
+    await query(
+      `INSERT INTO creator_goals (
+         user_id, baseline_subscribers, target_subscribers,
+         baseline_videos_count, monthly_upload_goal, target_date, updated_at
+       )
+       VALUES ($1, $2, GREATEST(1000, $2 + 1000), $3, 4, CURRENT_DATE + INTERVAL '360 days', NOW())
+       ON CONFLICT (user_id) DO UPDATE SET
+         baseline_subscribers = EXCLUDED.baseline_subscribers,
+         baseline_videos_count = EXCLUDED.baseline_videos_count,
+         updated_at = NOW()`,
+      [userId, cleanSubs, cleanVids]
+    );
+    await query(
+      `UPDATE profiles SET onboarding_step = GREATEST(onboarding_step, 5), updated_at = NOW() WHERE user_id = $1`,
+      [userId]
+    );
+  } else if (stepNum === 5) {
+    if (!isStep1Verified) {
+      res.status(403).json({
+        error: "Complete Step 1 (Creator Profile & Content Niches) before finishing account setup."
+      });
+      return;
+    }
+    if (!hasSubmittedPayment) {
       res.status(403).json({
         error: "A submitted payment receipt is required before completing account setup."
       });
       return;
     }
-    const {
-      baselineSubscribers = 0,
-      baselineVideosCount = 0,
-      postingFrequencyMonthly = 4,
-      targetSubscribers = 1e3
-    } = stepPayload;
-    const cleanSubs = Math.max(0, Math.floor(Number(baselineSubscribers) || 0));
-    const cleanVids = Math.max(0, Math.floor(Number(baselineVideosCount) || 0));
+    if (!isYouTubeVerified) {
+      res.status(403).json({
+        error: "Google OAuth & YouTube channel verification must be completed before finishing account setup."
+      });
+      return;
+    }
+    if (Number(cur.onboarding_step || 1) < 5) {
+      res.status(403).json({
+        error: "Please save your Starting Baseline (Step 4) before completing Step 5."
+      });
+      return;
+    }
+    const { postingFrequencyMonthly = 4, targetSubscribers = 1e3 } = stepPayload;
     const freq = Math.floor(Number(postingFrequencyMonthly) || 4);
     if (freq < 4) {
       res.status(400).json({ error: "Minimum upload commitment is 4 videos per month." });
@@ -4364,18 +4990,13 @@ onboardingRouter.post("/onboarding/step", requireAuth, async (req, res) => {
     }
     const cleanTargetSubs = Math.max(100, Math.floor(Number(targetSubscribers) || 1e3));
     await query(
-      `INSERT INTO creator_goals (
-         user_id, baseline_subscribers, target_subscribers,
-         baseline_videos_count, monthly_upload_goal, target_date, updated_at
-       )
-       VALUES ($1, $2, $3, $4, $5, CURRENT_DATE + INTERVAL '360 days', NOW())
-       ON CONFLICT (user_id) DO UPDATE SET
-         baseline_subscribers = EXCLUDED.baseline_subscribers,
-         target_subscribers = EXCLUDED.target_subscribers,
-         baseline_videos_count = EXCLUDED.baseline_videos_count,
-         monthly_upload_goal = EXCLUDED.monthly_upload_goal,
-         updated_at = NOW()`,
-      [userId, cleanSubs, cleanTargetSubs, cleanVids, freq]
+      `UPDATE creator_goals
+       SET target_subscribers = $2,
+           monthly_upload_goal = $3,
+           target_date = CURRENT_DATE + INTERVAL '360 days',
+           updated_at = NOW()
+       WHERE user_id = $1`,
+      [userId, cleanTargetSubs, freq]
     );
     await query(
       `UPDATE creator_profiles
@@ -4387,13 +5008,13 @@ onboardingRouter.post("/onboarding/step", requireAuth, async (req, res) => {
     );
     await query(
       `UPDATE profiles
-       SET onboarding_step = 4,
+       SET onboarding_step = 5,
            onboarding_completed = TRUE,
            updated_at = NOW()
        WHERE user_id = $1`,
       [userId]
     );
-    if (["ACTIVE", "WAIVED"].includes(cur.membership_status)) {
+    if (isApprovedOrWaived) {
       const assignedPodId = await assignCreatorToOptimalPod(userId);
       const assignmentsGenerated = await generateDailyAssignmentsForMember(userId);
       await ensureWeeklyVideoReviewsForMember(userId);
@@ -4404,15 +5025,37 @@ onboardingRouter.post("/onboarding/step", requireAuth, async (req, res) => {
         assignmentsGenerated
       });
     } else {
-      await logActivity(userId, "ONBOARDING_COMPLETED_PENDING_PAYMENT_VERIFICATION", {
-        membershipStatus: cur.membership_status
+      const proto = String(req.headers["x-forwarded-proto"] || req.protocol || "https").split(",")[0].trim();
+      const host = String(req.headers["x-forwarded-host"] || req.headers.host || "gen-v-nine.vercel.app").split(",")[0].trim();
+      const appOrigin = resolveProductionOrigin(`${proto}://${host}`);
+      const emailDispatch = await sendWelcomeAwaitingApprovalEmail({
+        userId,
+        toEmail: cur.email,
+        creatorName: cur.full_name || cur.display_name || "Creator",
+        planLabel: activeOrPendingSubmission?.plan_label || null,
+        amountNgn: activeOrPendingSubmission?.amount_ngn || null,
+        appOrigin
       });
+      await logActivity(userId, "ONBOARDING_COMPLETED_PENDING_PAYMENT_VERIFICATION", {
+        membershipStatus: cur.membership_status,
+        welcomeEmailStatus: emailDispatch.status
+      });
+      res.clearCookie("genv_session", { path: "/" });
+      res.json({
+        stepCompleted: 5,
+        awaitingPaymentApproval: true,
+        email: cur.email,
+        emailDispatch,
+        message: `Your payment is awaiting approval. Access to login will be granted as soon as your payment is approved, and you will be notified via the email provided (${cur.email}).`
+      });
+      return;
     }
   }
   const freshToken = await issueFreshSessionToken(res, userId);
   const updatedUser = await buildSessionPayload(userId);
   res.json({
     stepCompleted: stepNum,
+    awaitingPaymentApproval: false,
     token: freshToken,
     user: updatedUser
   });
@@ -7224,6 +7867,7 @@ foundersRouter.get("/founders/overview", async (_req, res) => {
     referralConfig,
     podRotationConfig,
     bankTransferConfig,
+    emailNotificationConfig,
     paymentSubmissionsRes,
     paymentHistoryRes
   ] = await Promise.all([
@@ -7424,6 +8068,7 @@ foundersRouter.get("/founders/overview", async (_req, res) => {
     getReferralConfig(),
     getPodRotationConfig(),
     getBankTransferConfig(),
+    getEmailNotificationConfigStatus(),
     query(
       `SELECT
          ps.*,
@@ -7475,6 +8120,7 @@ foundersRouter.get("/founders/overview", async (_req, res) => {
     multiAccountDiscounts,
     referralConfig,
     bankTransferConfig,
+    emailNotificationConfig,
     paymentSubmissions: paymentSubmissionsRes.rows,
     paymentVerificationHistory: paymentHistoryRes.rows,
     broadcastQueue: broadcastQueueRes.rows,
@@ -8271,7 +8917,7 @@ foundersRouter.post("/founders/payments/:submissionId/approve", async (req, res)
   try {
     const outcome = await withTransaction(async (txQuery) => {
       const lockRes = await txQuery(
-        `SELECT ps.*, p.onboarding_completed
+        `SELECT ps.*, p.onboarding_completed, p.full_name, p.display_name
          FROM payment_submissions ps
          LEFT JOIN profiles p ON p.user_id = ps.user_id
          WHERE ps.id = $1
@@ -8353,7 +8999,8 @@ foundersRouter.post("/founders/payments/:submissionId/approve", async (req, res)
       );
       return {
         submission: updRes.rows[0],
-        onboardingCompleted: Boolean(sub.onboarding_completed)
+        onboardingCompleted: Boolean(sub.onboarding_completed),
+        creatorName: String(sub.full_name || sub.display_name || "Creator")
       };
     });
     let assignedPodId = null;
@@ -8364,18 +9011,31 @@ foundersRouter.post("/founders/payments/:submissionId/approve", async (req, res)
       await finalizeReferralIfEligible(outcome.submission.user_id);
       await recalculateLeaderboards();
     }
+    const proto = String(req.headers["x-forwarded-proto"] || req.protocol || "https").split(",")[0].trim();
+    const host = String(req.headers["x-forwarded-host"] || req.headers.host || "gen-v-nine.vercel.app").split(",")[0].trim();
+    const appOrigin = resolveProductionOrigin(`${proto}://${host}`);
+    const emailDispatch = await sendPaymentApprovedEmail({
+      userId: outcome.submission.user_id,
+      toEmail: outcome.submission.user_email,
+      creatorName: outcome.creatorName,
+      planLabel: outcome.submission.plan_label,
+      amountNgn: Number(outcome.submission.amount_ngn || 0),
+      appOrigin
+    });
     await recordFounderAction(
       founderId,
       "APPROVE_PAYMENT",
       outcome.submission.user_id,
       "payment_submissions",
       `Approved ${outcome.submission.plan_label} (\u20A6${Number(outcome.submission.amount_ngn).toLocaleString()}) for ${outcome.submission.user_email}`,
-      { submissionId, assignedPodId }
+      { submissionId, assignedPodId, emailStatus: emailDispatch.status }
     );
+    const emailSuffix = emailDispatch.sent ? " An approval email has been sent notifying them to sign in and access their dashboard." : "";
     res.json({
       submission: outcome.submission,
       assignedPodId,
-      message: `Payment approved for ${outcome.submission.user_email}. Subscription activated and account restriction removed.`
+      emailDispatch,
+      message: `Payment approved for ${outcome.submission.user_email}. Subscription activated and account restriction removed.${emailSuffix}`
     });
   } catch (err) {
     if (err.message === "SUBMISSION_NOT_FOUND") {
@@ -8516,6 +9176,73 @@ foundersRouter.put("/founders/config/bank-account", async (req, res) => {
   res.json({
     bankTransferConfig: updated,
     message: "Bank transfer account details updated successfully."
+  });
+});
+foundersRouter.put("/founders/config/email-notifications", async (req, res) => {
+  const founderId = req.founderUser.id;
+  const {
+    enabled = true,
+    provider = "GMAIL_SMTP",
+    fromName = "GEN V",
+    fromEmail = "",
+    smtpHost = "smtp.gmail.com",
+    smtpPort = 465,
+    smtpSecure = true,
+    smtpUser = "",
+    smtpPassword = "",
+    resendApiKey = ""
+  } = req.body || {};
+  const updated = await updateEmailNotificationConfig(
+    {
+      enabled: Boolean(enabled),
+      provider: String(provider),
+      fromName: String(fromName),
+      fromEmail: String(fromEmail),
+      smtpHost: String(smtpHost),
+      smtpPort: Number(smtpPort || 465),
+      smtpSecure: Boolean(smtpSecure),
+      smtpUser: String(smtpUser),
+      smtpPassword: smtpPassword ? String(smtpPassword) : void 0,
+      resendApiKey: resendApiKey ? String(resendApiKey) : void 0
+    },
+    founderId
+  );
+  await recordFounderAction(
+    founderId,
+    "UPDATE_EMAIL_NOTIFICATION_CONFIG",
+    null,
+    "system_settings",
+    `Updated outbound email notification settings (${updated.provider} \xB7 ${updated.fromEmail || updated.smtpUser})`
+  );
+  res.json({
+    emailNotificationConfig: updated,
+    message: updated.configured ? "Email notification sender settings saved and active." : "Email notification settings saved (enter your Gmail App Password or API key to activate sending)."
+  });
+});
+foundersRouter.post("/founders/config/email-notifications/test", async (req, res) => {
+  const founderId = req.founderUser.id;
+  const targetEmail = String(req.body?.toEmail || req.founderUser.email || "").trim();
+  if (!targetEmail) {
+    res.status(400).json({ error: "Provide a recipient email address for the test email." });
+    return;
+  }
+  const proto = String(req.headers["x-forwarded-proto"] || req.protocol || "https").split(",")[0].trim();
+  const host = String(req.headers["x-forwarded-host"] || req.headers.host || "gen-v-nine.vercel.app").split(",")[0].trim();
+  const appOrigin = resolveProductionOrigin(`${proto}://${host}`);
+  const dispatch = await sendFounderTestEmail({
+    founderUserId: founderId,
+    toEmail: targetEmail,
+    appOrigin
+  });
+  if (!dispatch.sent) {
+    res.status(400).json({
+      error: dispatch.error || "Could not send test email. Double-check your Gmail address and 16-character Google App Password."
+    });
+    return;
+  }
+  res.json({
+    dispatch,
+    message: `Test email sent successfully to ${targetEmail}! Check your inbox.`
   });
 });
 foundersRouter.post("/founders/admins/create", async (req, res) => {

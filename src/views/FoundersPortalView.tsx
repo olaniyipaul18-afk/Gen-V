@@ -82,12 +82,27 @@ export function FoundersPortalView({ onExitPortal }: FoundersPortalProps) {
   }>({ open: false, loading: false, blobUrl: '', submission: null, error: '' });
 
   // Bank Transfer Account Config state
-  const [bankAccountName, setBankAccountName] = useState('GEN V TECHNOLOGIES');
-  const [bankName, setBankName] = useState('Example Bank');
-  const [bankAccountNumber, setBankAccountNumber] = useState('0123456789');
+  const [bankAccountName, setBankAccountName] = useState('House Of Creations Business Network');
+  const [bankName, setBankName] = useState('Moniepoint');
+  const [bankAccountNumber, setBankAccountNumber] = useState('6289509752');
   const [bankInstructions, setBankInstructions] = useState(
     'Make payment to the bank account displayed above. After completing your transfer, upload a screenshot of your successful payment for verification.'
   );
+
+  // Founder Email Notification Sender Config state (Gmail App Password / Custom SMTP / Resend API)
+  const [emailEnabled, setEmailEnabled] = useState(true);
+  const [emailProvider, setEmailProvider] = useState('GMAIL_SMTP');
+  const [emailFromName, setEmailFromName] = useState('GEN V');
+  const [emailFromEmail, setEmailFromEmail] = useState('');
+  const [emailSmtpHost, setEmailSmtpHost] = useState('smtp.gmail.com');
+  const [emailSmtpPort, setEmailSmtpPort] = useState(465);
+  const [emailSmtpSecure, setEmailSmtpSecure] = useState(true);
+  const [emailSmtpUser, setEmailSmtpUser] = useState('');
+  const [emailSmtpPassword, setEmailSmtpPassword] = useState('');
+  const [emailResendApiKey, setEmailResendApiKey] = useState('');
+  const [emailTestTarget, setEmailTestTarget] = useState('');
+  const [emailTestBusy, setEmailTestBusy] = useState(false);
+  const [emailTestResult, setEmailTestResult] = useState<string>('');
 
   // Create / Appoint New Admin state
   const [newAdminName, setNewAdminName] = useState('');
@@ -155,14 +170,30 @@ export function FoundersPortalView({ onExitPortal }: FoundersPortalProps) {
       setRotationIntervalDays(Number(res.podRotation?.config?.intervalDays ?? 90));
 
       if (res.bankTransferConfig) {
-        setBankAccountName(res.bankTransferConfig.accountName || 'GEN V TECHNOLOGIES');
-        setBankName(res.bankTransferConfig.bankName || 'Example Bank');
-        setBankAccountNumber(res.bankTransferConfig.accountNumber || '0123456789');
+        setBankAccountName(
+          res.bankTransferConfig.accountName || 'House Of Creations Business Network'
+        );
+        setBankName(res.bankTransferConfig.bankName || 'Moniepoint');
+        setBankAccountNumber(res.bankTransferConfig.accountNumber || '6289509752');
         setBankInstructions(
           res.bankTransferConfig.instructions ||
             'Make payment to the bank account displayed above. After completing your transfer, upload a screenshot of your successful payment for verification.'
         );
       }
+
+      // Populate Founder email notification sender config without reverting saved values
+      const ecfg = res.emailNotificationConfig || {};
+      setEmailEnabled(ecfg.enabled !== false);
+      setEmailProvider(ecfg.provider || 'GMAIL_SMTP');
+      setEmailFromName(ecfg.fromName || 'GEN V');
+      setEmailFromEmail(ecfg.fromEmail || '');
+      setEmailSmtpHost(ecfg.smtpHost || 'smtp.gmail.com');
+      setEmailSmtpPort(Number(ecfg.smtpPort || 465));
+      setEmailSmtpSecure(ecfg.smtpSecure !== false);
+      setEmailSmtpUser(ecfg.smtpUser || '');
+      setEmailResendApiKey(ecfg.resendApiKey || '');
+      setEmailTestTarget('');
+      setEmailTestResult(ecfg.configured ? 'Configured — outbound emails are active.' : '');
     } catch (e: any) {
       setErrorMsg(e.message);
     } finally {
@@ -632,6 +663,54 @@ export function FoundersPortalView({ onExitPortal }: FoundersPortalProps) {
       await loadOverview();
     } catch (e: any) {
       setErrorMsg(e.message);
+    }
+  }
+
+  async function handleSaveEmailConfig(e: React.FormEvent) {
+    e.preventDefault();
+    setFeedback(null);
+    setErrorMsg(null);
+    setEmailTestResult('');
+    try {
+      const res = await foundersApiFetch('/founders/config/email-notifications', {
+        method: 'PUT',
+        body: JSON.stringify({
+          enabled: emailEnabled,
+          provider: emailProvider,
+          fromName: emailFromName.trim(),
+          fromEmail: emailFromEmail.trim(),
+          smtpHost: emailSmtpHost.trim(),
+          smtpPort: Number(emailSmtpPort || 465),
+          smtpSecure: emailSmtpSecure,
+          smtpUser: emailSmtpUser.trim(),
+          smtpPassword: emailSmtpPassword,
+          resendApiKey: emailResendApiKey,
+        }),
+      });
+      setFeedback(res.message);
+      await loadOverview();
+    } catch (e: any) {
+      setErrorMsg(e.message);
+    }
+  }
+
+  async function handleSendTestEmail() {
+    setFeedback(null);
+    setErrorMsg(null);
+    setEmailTestResult('');
+    const target = emailTestTarget.trim() || data?.founderEmail || '';
+    setEmailTestBusy(true);
+    try {
+      const res = await foundersApiFetch('/founders/config/email-notifications/test', {
+        method: 'POST',
+        body: JSON.stringify({ toEmail: target }),
+      });
+      setEmailTestResult(res.message || `Test email sent to ${target}!`);
+      await loadOverview();
+    } catch (e: any) {
+      setEmailTestResult(e.message || 'Test email failed.');
+    } finally {
+      setEmailTestBusy(false);
     }
   }
 
@@ -1891,6 +1970,169 @@ export function FoundersPortalView({ onExitPortal }: FoundersPortalProps) {
               >
                 Save Bank Account Details
               </button>
+            </form>
+
+            {/* Founder Email Notifications — Outbound transactional emails to creators */}
+            <form
+              onSubmit={handleSaveEmailConfig}
+              className="p-6 rounded-2xl border border-emerald-500/35 bg-[#11131C] space-y-4 studio-surface"
+            >
+              <div>
+                <h2 className="text-base font-semibold inline-flex items-center gap-2">
+                  <Mail className="w-4 h-4 text-emerald-400" /> Email Notifications
+                </h2>
+                <p className="text-xs text-slate-400 mt-0.5">
+                  Send the payment-awaiting-approval welcome email to creators and payment-approved notifications.
+                  Use a Gmail App Password (recommended), a custom SMTP server, or the Resend API.
+                </p>
+              </div>
+
+              <div className="flex items-center gap-3 text-xs">
+                <label className="flex items-center gap-2 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={emailEnabled}
+                    onChange={(e) => setEmailEnabled(e.target.checked)}
+                    className="rounded border-slate-700"
+                  />
+                  <span className="text-slate-200 font-semibold">Enable outbound emails</span>
+                </label>
+              </div>
+
+              <div className="grid sm:grid-cols-2 gap-4 text-xs">
+                <div>
+                  <label className="block text-slate-300 font-semibold mb-1">Provider</label>
+                  <select
+                    value={emailProvider}
+                    onChange={(e) => setEmailProvider(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800"
+                  >
+                    <option value="GMAIL_SMTP">Gmail App Password (SMTP)</option>
+                    <option value="CUSTOM_SMTP">Custom SMTP Server</option>
+                    <option value="RESEND_API">Resend API</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-slate-300 font-semibold mb-1">From Name</label>
+                  <input
+                    type="text"
+                    value={emailFromName}
+                    onChange={(e) => setEmailFromName(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800"
+                  />
+                </div>
+                <div>
+                  <label className="block text-slate-300 font-semibold mb-1">From Email Address</label>
+                  <input
+                    type="email"
+                    value={emailFromEmail}
+                    onChange={(e) => setEmailFromEmail(e.target.value)}
+                    placeholder="founder@genv.com"
+                    className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800"
+                  />
+                </div>
+                <div>
+                  <label className="block text-slate-300 font-semibold mb-1">
+                    {emailProvider === 'RESEND_API' ? 'Resend API Key' : 'SMTP Username'}
+                  </label>
+                  {emailProvider === 'RESEND_API' ? (
+                    <input
+                      type="password"
+                      value={emailResendApiKey}
+                      onChange={(e) => setEmailResendApiKey(e.target.value)}
+                      placeholder="re_xxxxxxxxxxxx"
+                      className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 font-mono"
+                    />
+                  ) : (
+                    <input
+                      type="text"
+                      value={emailSmtpUser}
+                      onChange={(e) => setEmailSmtpUser(e.target.value)}
+                      placeholder="your.gmail@gmail.com"
+                      className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800"
+                    />
+                  )}
+                </div>
+                {emailProvider !== 'RESEND_API' && (
+                  <>
+                    <div>
+                      <label className="block text-slate-300 font-semibold mb-1">SMTP Host</label>
+                      <input
+                        type="text"
+                        value={emailSmtpHost}
+                        onChange={(e) => setEmailSmtpHost(e.target.value)}
+                        className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-slate-300 font-semibold mb-1">SMTP Password</label>
+                      <input
+                        type="password"
+                        value={emailSmtpPassword}
+                        onChange={(e) => setEmailSmtpPassword(e.target.value)}
+                        placeholder="16-character Gmail App Password"
+                        className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 font-mono"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-slate-300 font-semibold mb-1">SMTP Port</label>
+                      <input
+                        type="number"
+                        value={emailSmtpPort}
+                        onChange={(e) => setEmailSmtpPort(Number(e.target.value))}
+                        className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800"
+                      />
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="checkbox"
+                        checked={emailSmtpSecure}
+                        onChange={(e) => setEmailSmtpSecure(e.target.checked)}
+                        className="rounded border-slate-700"
+                      />
+                      <span className="text-slate-300">Use SSL/TLS secure connection</span>
+                    </div>
+                  </>
+                )}
+              </div>
+
+              <button
+                type="submit"
+                className="px-4 py-2 rounded-xl bg-emerald-500 text-slate-950 font-bold text-xs"
+              >
+                Save Email Notification Settings
+              </button>
+
+              {/* 1-click Send Test Email */}
+              <div className="pt-2 border-t border-slate-800/80 space-y-2.5">
+                <div className="flex items-end justify-between gap-3">
+                  <div className="flex-1">
+                    <label className="block text-slate-300 font-semibold mb-1">
+                      Test Email Recipient
+                    </label>
+                    <input
+                      type="email"
+                      value={emailTestTarget}
+                      onChange={(e) => setEmailTestTarget(e.target.value)}
+                      placeholder="Leave blank to send to your Founder email"
+                      className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800"
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleSendTestEmail}
+                    disabled={emailTestBusy}
+                    className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-white keep-white font-bold text-xs inline-flex items-center gap-2 transition"
+                  >
+                    {emailTestBusy ? 'Sending…' : 'Send Test Email'}
+                  </button>
+                </div>
+                {emailTestResult && (
+                  <div className="p-3 rounded-xl text-xs border bg-slate-950/80">
+                    {emailTestResult}
+                  </div>
+                )}
+              </div>
             </form>
 
             <div className="grid lg:grid-cols-12 gap-6">

@@ -21,7 +21,8 @@ import {
   readPrivatePaymentReceipt,
   storePrivatePaymentReceipt,
 } from '../services/storage.js';
-import { lookupYouTubeChannel } from '../services/youtube.js';
+import { lookupYouTubeChannel, resolveProductionOrigin } from '../services/youtube.js';
+import { sendWelcomeAwaitingApprovalEmail } from '../services/email.js';
 import { isValidTimezone, validatePhoneNumber } from '../lib/validation.js';
 import { buildSessionPayload, resolveAndValidateReferrerPhone } from './auth.js';
 
@@ -212,14 +213,24 @@ onboardingRouter.post('/payments/submit-receipt', requireAuth, async (req, res) 
        ORDER BY submitted_at DESC LIMIT 1`,
       [userId]
     ),
-    query<{ membership_status: string; onboarding_step: number }>(
-      `SELECT cp.membership_status, p.onboarding_step
+    query<{ membership_status: string; onboarding_step: number; onboarding_completed: boolean }>(
+      `SELECT cp.membership_status, p.onboarding_step, p.onboarding_completed
        FROM creator_profiles cp
        JOIN profiles p ON p.user_id = cp.user_id
        WHERE cp.user_id = $1`,
       [userId]
     ),
   ]);
+
+  const curOnboardingStep = Number(curCpRes.rows[0]?.onboarding_step || 1);
+  const curOnboardingCompleted = Boolean(curCpRes.rows[0]?.onboarding_completed);
+  if (!curOnboardingCompleted && curOnboardingStep < 2) {
+    res.status(403).json({
+      error:
+        'Please complete Step 1 (Creator Profile & Content Niches) before submitting your payment receipt in Step 2.',
+    });
+    return;
+  }
 
   const submissionId = crypto.randomUUID();
   const isResubmission = prevRejectedRes.rows.length > 0;
@@ -298,10 +309,10 @@ onboardingRouter.post('/payments/submit-receipt', requireAuth, async (req, res) 
         );
       }
 
-      // Allow user to advance past Step 1 (Payment) to complete remaining onboarding while Pending Verification
+      // Allow user to advance past Step 2 (Payment) to Step 3 (YouTube Verification) while payment awaits approval
       await txQuery(
         `UPDATE profiles
-         SET onboarding_step = GREATEST(onboarding_step, 2),
+         SET onboarding_step = GREATEST(onboarding_step, 3),
              updated_at = NOW()
          WHERE user_id = $1`,
         [userId]
@@ -342,7 +353,7 @@ onboardingRouter.post('/payments/submit-receipt', requireAuth, async (req, res) 
         receipt_storage_path: storageResult.storagePath,
       },
       message:
-        'Your payment receipt has been submitted and is Pending Verification by the Founder team.',
+        'Your payment receipt has been submitted and is awaiting approval. Upon approval, you will be able to sign in and access your dashboard. Please proceed to Step 3 to continue your account setup.',
     });
   } catch (err: any) {
     await query(`DELETE FROM payment_submissions WHERE id = $1`, [submissionId]).catch(() => {});
@@ -397,11 +408,12 @@ onboardingRouter.get('/payments/:submissionId/receipt', requireAuth, async (req,
 });
 
 /**
- * Production 4-Stage Onboarding Flow (Part 1, Part 2 & Part 4):
- *   Step 1: Select Subscription Plan -> View Bank Transfer Details -> Upload Screenshot Proof (Pending Verification)
- *   Step 2: Google Identity & YouTube Data API v3 Channel Verification (Mandatory server-confirmed gate!)
- *   Step 3: Creator Profile, Encrypted WhatsApp Phone, Content Niches (1..5), NDPA & Community Rules
- *   Step 4: Starting Baseline & 360-Day Growth Goal -> Completes account setup (restricted until Founder payment approval!)
+ * Production 5-Stage Onboarding Flow with Strict Sequential Verification Gates:
+ *   Step 1: Creator Profile, Encrypted WhatsApp Phone, Content Niches (1..5), NDPA & Community Rules -> Unlocks Step 2
+ *   Step 2: Subscription Plan & Bank Transfer Receipt Upload -> Without payment receipt, cannot proceed to Step 3; once submitted (even while awaiting approval), unlocks Step 3
+ *   Step 3: Google Identity & YouTube Data API v3 Channel Ownership Verification -> Strictly blocks Step 4 until verified; unlocks Step 4 once verified
+ *   Step 4: Starting Baseline (Current Subscribers & Published Video Count) -> Unlocks Step 5 once saved
+ *   Step 5: 360-Day Growth Goal & Finalize Setup -> Sends Welcome + Awaiting Approval email and holds login/dashboard access until Founder approves payment!
  */
 onboardingRouter.post('/onboarding/step', requireAuth, async (req, res) => {
   const userId = req.user!.id;
@@ -409,13 +421,19 @@ onboardingRouter.post('/onboarding/step', requireAuth, async (req, res) => {
   const stepPayload = data && typeof data === 'object' ? data : req.body || {};
   const stepNum = Number(step);
 
-  if (![1, 2, 3, 4].includes(stepNum)) {
+  if (![1, 2, 3, 4, 5].includes(stepNum)) {
     res.status(400).json({ error: 'Invalid onboarding step.' });
     return;
   }
 
   const curRes = await query<{
+    email: string;
     google_id: string | null;
+    full_name: string | null;
+    display_name: string | null;
+    phone_encrypted: string | null;
+    ndpa_consent: boolean;
+    terms_accepted: boolean;
     onboarding_step: number;
     onboarding_completed: boolean;
     membership_status: string;
@@ -424,9 +442,16 @@ onboardingRouter.post('/onboarding/step', requireAuth, async (req, res) => {
     channel_url: string | null;
     channel_name: string | null;
     channel_handle: string | null;
+    niche_count: number;
   }>(
     `SELECT
+       u.email,
        u.google_id,
+       p.full_name,
+       p.display_name,
+       p.phone_encrypted,
+       p.ndpa_consent,
+       p.terms_accepted,
        p.onboarding_step,
        p.onboarding_completed,
        cp.membership_status,
@@ -434,7 +459,8 @@ onboardingRouter.post('/onboarding/step', requireAuth, async (req, res) => {
        yc.channel_id,
        yc.channel_url,
        yc.channel_name,
-       yc.channel_handle
+       yc.channel_handle,
+       (SELECT COUNT(*)::int FROM creator_niches cn WHERE cn.user_id = u.id) AS niche_count
      FROM users u
      JOIN profiles p ON p.user_id = u.id
      JOIN creator_profiles cp ON cp.user_id = u.id
@@ -449,60 +475,25 @@ onboardingRouter.post('/onboarding/step', requireAuth, async (req, res) => {
     return;
   }
 
+  const subRes = await query<{ plan_label: string; amount_ngn: number; verification_status: string }>(
+    `SELECT plan_label, amount_ngn, verification_status
+     FROM payment_submissions
+     WHERE user_id = $1
+       AND verification_status IN ('PENDING_VERIFICATION', 'APPROVED')
+     ORDER BY submitted_at DESC
+     LIMIT 1`,
+    [userId]
+  );
+  const activeOrPendingSubmission = subRes.rows[0] || null;
+  const isApprovedOrWaived = ['ACTIVE', 'WAIVED'].includes(cur.membership_status);
+  const hasSubmittedPayment = Boolean(activeOrPendingSubmission) || isApprovedOrWaived;
+  const isStep1Verified =
+    Boolean(cur.full_name && cur.display_name && cur.phone_encrypted) &&
+    cur.niche_count >= 1 &&
+    Boolean(cur.ndpa_consent && cur.terms_accepted);
+  const isYouTubeVerified = Boolean(cur.google_id && cur.google_oauth_verified && cur.channel_id);
+
   if (stepNum === 1) {
-    // Step 1: Must have uploaded a payment receipt (Pending Verification or Approved) or hold WAIVED status
-    const subCountRes = await query<{ cnt: number }>(
-      `SELECT COUNT(*)::int AS cnt
-       FROM payment_submissions
-       WHERE user_id = $1
-         AND verification_status IN ('PENDING_VERIFICATION', 'APPROVED')`,
-      [userId]
-    );
-
-    const hasReceipt = (subCountRes.rows[0]?.cnt ?? 0) > 0;
-    const isApprovedOrWaived = ['ACTIVE', 'WAIVED'].includes(cur.membership_status);
-
-    if (!hasReceipt && !isApprovedOrWaived) {
-      res.status(400).json({
-        error:
-          'Please complete your bank transfer and upload a screenshot of your payment receipt before continuing to Step 2.',
-      });
-      return;
-    }
-
-    await query(
-      `UPDATE profiles SET onboarding_step = GREATEST(onboarding_step, 2), updated_at = NOW() WHERE user_id = $1`,
-      [userId]
-    );
-  } else if (stepNum === 2) {
-    // Step 2: Mandatory Google Authentication & YouTube Data API v3 Channel Verification!
-    if (!cur.google_id) {
-      res.status(403).json({
-        error: 'Google OAuth 2.0 authentication is required before proceeding.',
-      });
-      return;
-    }
-    if (!cur.google_oauth_verified || !cur.channel_id) {
-      res.status(403).json({
-        error:
-          'YouTube channel verification is incomplete. Click "Authorize & Verify YouTube Channel with Google" so GEN V can confirm your YouTube Channel ID before proceeding.',
-      });
-      return;
-    }
-
-    await query(
-      `UPDATE profiles SET onboarding_step = GREATEST(onboarding_step, 3), updated_at = NOW() WHERE user_id = $1`,
-      [userId]
-    );
-  } else if (stepNum === 3) {
-    // Enforce that user cannot bypass Step 2 Google/YouTube verification!
-    if (!cur.google_id || !cur.google_oauth_verified || !cur.channel_id) {
-      res.status(403).json({
-        error: 'Complete Google & YouTube channel verification (Step 2) before Step 3.',
-      });
-      return;
-    }
-
     const {
       fullName,
       displayName,
@@ -629,7 +620,7 @@ onboardingRouter.post('/onboarding/step', requireAuth, async (req, res) => {
            ndpa_consent_at = COALESCE(ndpa_consent_at, NOW()),
            terms_accepted = TRUE,
            terms_accepted_at = COALESCE(terms_accepted_at, NOW()),
-           onboarding_step = GREATEST(onboarding_step, 4),
+           onboarding_step = GREATEST(onboarding_step, 2),
            updated_at = NOW()
        WHERE user_id = $1`,
       [
@@ -679,44 +670,136 @@ onboardingRouter.post('/onboarding/step', requireAuth, async (req, res) => {
         [validRefUserId, userId, validRefPhone]
       );
     }
+  } else if (stepNum === 2) {
+    // Step 2: Must have completed Step 1 AND submitted payment + receipt (Pending Verification or Approved) before proceeding to Step 3!
+    if (!isStep1Verified) {
+      res.status(403).json({
+        error: 'Please complete Step 1 (Creator Profile & Content Niches) before Step 2.',
+      });
+      return;
+    }
+
+    if (!hasSubmittedPayment) {
+      res.status(400).json({
+        error:
+          'You cannot proceed to Step 3 without completing payment. Please transfer to the displayed bank account and upload your payment receipt first.',
+      });
+      return;
+    }
+
+    await query(
+      `UPDATE profiles SET onboarding_step = GREATEST(onboarding_step, 3), updated_at = NOW() WHERE user_id = $1`,
+      [userId]
+    );
+  } else if (stepNum === 3) {
+    // Step 3: Mandatory Payment Gate + Google Authentication & YouTube Data API v3 Channel Verification!
+    if (!isStep1Verified) {
+      res.status(403).json({
+        error: 'Complete Step 1 (Creator Profile & Content Niches) first.',
+      });
+      return;
+    }
+    if (!hasSubmittedPayment) {
+      res.status(403).json({
+        error: 'Complete Step 2 (Payment & Receipt Upload) before proceeding to Step 3.',
+      });
+      return;
+    }
+    if (!cur.google_id) {
+      res.status(403).json({
+        error: 'Google OAuth 2.0 authentication is required before proceeding.',
+      });
+      return;
+    }
+    if (!isYouTubeVerified) {
+      res.status(403).json({
+        error:
+          'YouTube channel verification is incomplete. Click "Verify YouTube Channel with Google" so GEN V can confirm your YouTube Channel ID before proceeding to Step 4.',
+      });
+      return;
+    }
+
+    const cleanUrl = typeof stepPayload.channelUrl === 'string' ? stepPayload.channelUrl.trim() : '';
+    const cleanName =
+      typeof stepPayload.channelName === 'string' ? stepPayload.channelName.trim() : '';
+    const cleanHandle =
+      typeof stepPayload.channelHandle === 'string' ? stepPayload.channelHandle.trim() : '';
+
+    if (cleanUrl || cleanName || cleanHandle) {
+      await query(
+        `UPDATE youtube_channels
+         SET channel_url = COALESCE(NULLIF($2, ''), channel_url),
+             channel_name = COALESCE(NULLIF($3, ''), channel_name),
+             channel_handle = COALESCE(NULLIF($4, ''), channel_handle)
+         WHERE user_id = $1`,
+        [userId, cleanUrl, cleanName, cleanHandle]
+      );
+    }
+
+    await query(
+      `UPDATE profiles SET onboarding_step = GREATEST(onboarding_step, 4), updated_at = NOW() WHERE user_id = $1`,
+      [userId]
+    );
   } else if (stepNum === 4) {
-    // Step 4: Final Stage — Baseline & 360-Day Growth Goal
-    // Mandatory restriction: Cannot complete onboarding without verified Google + YouTube channel AND submitted payment proof!
-    if (!cur.google_id || !cur.google_oauth_verified || !cur.channel_id) {
+    // Step 4: Starting Baseline — Requires Steps 1, 2 (Payment), and 3 (YouTube Verification) completed!
+    if (!isStep1Verified || !hasSubmittedPayment || !isYouTubeVerified) {
+      res.status(403).json({
+        error:
+          'Complete Creator Profile (Step 1), Payment Receipt (Step 2), and YouTube Channel Verification (Step 3) before Step 4.',
+      });
+      return;
+    }
+
+    const { baselineSubscribers = 0, baselineVideosCount = 0 } = stepPayload;
+    const cleanSubs = Math.max(0, Math.floor(Number(baselineSubscribers) || 0));
+    const cleanVids = Math.max(0, Math.floor(Number(baselineVideosCount) || 0));
+
+    await query(
+      `INSERT INTO creator_goals (
+         user_id, baseline_subscribers, target_subscribers,
+         baseline_videos_count, monthly_upload_goal, target_date, updated_at
+       )
+       VALUES ($1, $2, GREATEST(1000, $2 + 1000), $3, 4, CURRENT_DATE + INTERVAL '360 days', NOW())
+       ON CONFLICT (user_id) DO UPDATE SET
+         baseline_subscribers = EXCLUDED.baseline_subscribers,
+         baseline_videos_count = EXCLUDED.baseline_videos_count,
+         updated_at = NOW()`,
+      [userId, cleanSubs, cleanVids]
+    );
+
+    await query(
+      `UPDATE profiles SET onboarding_step = GREATEST(onboarding_step, 5), updated_at = NOW() WHERE user_id = $1`,
+      [userId]
+    );
+  } else if (stepNum === 5) {
+    // Step 5: Final Stage — 360-Day Growth Goal
+    if (!isStep1Verified) {
+      res.status(403).json({
+        error: 'Complete Step 1 (Creator Profile & Content Niches) before finishing account setup.',
+      });
+      return;
+    }
+    if (!hasSubmittedPayment) {
+      res.status(403).json({
+        error: 'A submitted payment receipt is required before completing account setup.',
+      });
+      return;
+    }
+    if (!isYouTubeVerified) {
       res.status(403).json({
         error:
           'Google OAuth & YouTube channel verification must be completed before finishing account setup.',
       });
       return;
     }
-
-    const subCountRes = await query<{ cnt: number }>(
-      `SELECT COUNT(*)::int AS cnt
-       FROM payment_submissions
-       WHERE user_id = $1
-         AND verification_status IN ('PENDING_VERIFICATION', 'APPROVED')`,
-      [userId]
-    );
-    const hasValidPaymentRecord =
-      (subCountRes.rows[0]?.cnt ?? 0) > 0 ||
-      ['ACTIVE', 'WAIVED'].includes(cur.membership_status);
-
-    if (!hasValidPaymentRecord) {
+    if (Number(cur.onboarding_step || 1) < 5) {
       res.status(403).json({
-        error: 'A submitted payment receipt is required before completing account setup.',
+        error: 'Please save your Starting Baseline (Step 4) before completing Step 5.',
       });
       return;
     }
 
-    const {
-      baselineSubscribers = 0,
-      baselineVideosCount = 0,
-      postingFrequencyMonthly = 4,
-      targetSubscribers = 1000,
-    } = stepPayload;
-
-    const cleanSubs = Math.max(0, Math.floor(Number(baselineSubscribers) || 0));
-    const cleanVids = Math.max(0, Math.floor(Number(baselineVideosCount) || 0));
+    const { postingFrequencyMonthly = 4, targetSubscribers = 1000 } = stepPayload;
     const freq = Math.floor(Number(postingFrequencyMonthly) || 4);
     if (freq < 4) {
       res.status(400).json({ error: 'Minimum upload commitment is 4 videos per month.' });
@@ -725,18 +808,13 @@ onboardingRouter.post('/onboarding/step', requireAuth, async (req, res) => {
     const cleanTargetSubs = Math.max(100, Math.floor(Number(targetSubscribers) || 1000));
 
     await query(
-      `INSERT INTO creator_goals (
-         user_id, baseline_subscribers, target_subscribers,
-         baseline_videos_count, monthly_upload_goal, target_date, updated_at
-       )
-       VALUES ($1, $2, $3, $4, $5, CURRENT_DATE + INTERVAL '360 days', NOW())
-       ON CONFLICT (user_id) DO UPDATE SET
-         baseline_subscribers = EXCLUDED.baseline_subscribers,
-         target_subscribers = EXCLUDED.target_subscribers,
-         baseline_videos_count = EXCLUDED.baseline_videos_count,
-         monthly_upload_goal = EXCLUDED.monthly_upload_goal,
-         updated_at = NOW()`,
-      [userId, cleanSubs, cleanTargetSubs, cleanVids, freq]
+      `UPDATE creator_goals
+       SET target_subscribers = $2,
+           monthly_upload_goal = $3,
+           target_date = CURRENT_DATE + INTERVAL '360 days',
+           updated_at = NOW()
+       WHERE user_id = $1`,
+      [userId, cleanTargetSubs, freq]
     );
 
     await query(
@@ -750,7 +828,7 @@ onboardingRouter.post('/onboarding/step', requireAuth, async (req, res) => {
 
     await query(
       `UPDATE profiles
-       SET onboarding_step = 4,
+       SET onboarding_step = 5,
            onboarding_completed = TRUE,
            updated_at = NOW()
        WHERE user_id = $1`,
@@ -758,8 +836,8 @@ onboardingRouter.post('/onboarding/step', requireAuth, async (req, res) => {
     );
 
     // Activate Pod & Daily Assignments ONLY if payment has ALREADY been approved by a Founder!
-    // Otherwise account stays restricted in PENDING_VERIFICATION until Founder approval!
-    if (['ACTIVE', 'WAIVED'].includes(cur.membership_status)) {
+    // Otherwise hold login/dashboard access, send Welcome + Awaiting Approval email, and return the awaiting-approval response!
+    if (isApprovedOrWaived) {
       const assignedPodId = await assignCreatorToOptimalPod(userId);
       const assignmentsGenerated = await generateDailyAssignmentsForMember(userId);
       await ensureWeeklyVideoReviewsForMember(userId);
@@ -770,9 +848,38 @@ onboardingRouter.post('/onboarding/step', requireAuth, async (req, res) => {
         assignmentsGenerated,
       });
     } else {
+      const proto = String(req.headers['x-forwarded-proto'] || req.protocol || 'https')
+        .split(',')[0]
+        .trim();
+      const host = String(req.headers['x-forwarded-host'] || req.headers.host || 'gen-v-nine.vercel.app')
+        .split(',')[0]
+        .trim();
+      const appOrigin = resolveProductionOrigin(`${proto}://${host}`);
+
+      const emailDispatch = await sendWelcomeAwaitingApprovalEmail({
+        userId,
+        toEmail: cur.email,
+        creatorName: cur.full_name || cur.display_name || 'Creator',
+        planLabel: activeOrPendingSubmission?.plan_label || null,
+        amountNgn: activeOrPendingSubmission?.amount_ngn || null,
+        appOrigin,
+      });
+
       await logActivity(userId, 'ONBOARDING_COMPLETED_PENDING_PAYMENT_VERIFICATION', {
         membershipStatus: cur.membership_status,
+        welcomeEmailStatus: emailDispatch.status,
       });
+
+      // Hold login access until Founder approves payment!
+      res.clearCookie('genv_session', { path: '/' });
+      res.json({
+        stepCompleted: 5,
+        awaitingPaymentApproval: true,
+        email: cur.email,
+        emailDispatch,
+        message: `Your payment is awaiting approval. Access to login will be granted as soon as your payment is approved, and you will be notified via the email provided (${cur.email}).`,
+      });
+      return;
     }
   }
 
@@ -780,6 +887,7 @@ onboardingRouter.post('/onboarding/step', requireAuth, async (req, res) => {
   const updatedUser = await buildSessionPayload(userId);
   res.json({
     stepCompleted: stepNum,
+    awaitingPaymentApproval: false,
     token: freshToken,
     user: updatedUser,
   });

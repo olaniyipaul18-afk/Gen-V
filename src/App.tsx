@@ -27,6 +27,7 @@ import { apiFetch, getStoredToken, setStoredToken } from './lib/api';
 import { LandingPage } from './views/LandingPage';
 import { OnboardingWizard } from './views/OnboardingWizard';
 import { PaymentVerificationHoldView } from './views/PaymentVerificationHoldView';
+import { PaymentAwaitingApprovalView } from './views/PaymentAwaitingApprovalView';
 import { CreatorDashboard } from './views/CreatorDashboard';
 import { DailyActionsView } from './views/DailyActionsView';
 import { MyGrowthView } from './views/MyGrowthView';
@@ -74,6 +75,7 @@ export function App() {
   const [dashboard, setDashboard] = useState<any | null>(null);
   const [bootLoading, setBootLoading] = useState(true);
   const [bootError, setBootError] = useState('');
+  const [awaitingApprovalEmail, setAwaitingApprovalEmail] = useState<string>('');
   const [activeTab, setActiveTab] = useState<string>('dashboard');
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
 
@@ -142,6 +144,11 @@ export function App() {
       const params = new URLSearchParams(window.location.search);
       const oauthToken = params.get('oauth_token');
       const oauthErr = params.get('oauth_error');
+      const paymentAwaitingApproval = params.get('payment_awaiting_approval');
+      const pendingEmail = params.get('pending_email') || '';
+      if (paymentAwaitingApproval === '1' && pendingEmail) {
+        setAwaitingApprovalEmail(decodeURIComponent(pendingEmail));
+      }
       if (oauthToken) {
         setStoredToken(oauthToken);
         window.history.replaceState({}, '', window.location.pathname);
@@ -277,6 +284,20 @@ export function App() {
   }
 
   if (!user) {
+    // Sign-in blocked because payment is awaiting Founder approval
+    if (awaitingApprovalEmail) {
+      return (
+        <PaymentAwaitingApprovalView
+          email={awaitingApprovalEmail}
+          theme={theme}
+          onToggleTheme={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
+          onDismiss={() => {
+            setAwaitingApprovalEmail('');
+            window.history.replaceState({}, '', window.location.pathname);
+          }}
+        />
+      );
+    }
     return (
       <LandingPage
         overview={publicOverview}

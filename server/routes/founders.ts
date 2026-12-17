@@ -32,7 +32,13 @@ import {
   updatePodRotationConfig,
 } from '../services/engine.js';
 import { readPrivatePaymentReceipt } from '../services/storage.js';
-import { getYouTubeIntegrationStatus } from '../services/youtube.js';
+import { getYouTubeIntegrationStatus, resolveProductionOrigin } from '../services/youtube.js';
+import {
+  getEmailNotificationConfigStatus,
+  sendFounderTestEmail,
+  sendPaymentApprovedEmail,
+  updateEmailNotificationConfig,
+} from '../services/email.js';
 
 const MAX_POD_CAPACITY = 40;
 const MAX_FOUNDERS_COUNT = 2;
@@ -432,6 +438,7 @@ foundersRouter.get('/founders/overview', async (_req, res) => {
     referralConfig,
     podRotationConfig,
     bankTransferConfig,
+    emailNotificationConfig,
     paymentSubmissionsRes,
     paymentHistoryRes,
   ] = await Promise.all([
@@ -632,6 +639,7 @@ foundersRouter.get('/founders/overview', async (_req, res) => {
     getReferralConfig(),
     getPodRotationConfig(),
     getBankTransferConfig(),
+    getEmailNotificationConfigStatus(),
     query<any>(
       `SELECT
          ps.*,
@@ -685,6 +693,7 @@ foundersRouter.get('/founders/overview', async (_req, res) => {
     multiAccountDiscounts,
     referralConfig,
     bankTransferConfig,
+    emailNotificationConfig,
     paymentSubmissions: paymentSubmissionsRes.rows,
     paymentVerificationHistory: paymentHistoryRes.rows,
     broadcastQueue: broadcastQueueRes.rows,
@@ -1643,7 +1652,7 @@ foundersRouter.post('/founders/payments/:submissionId/approve', async (req, res)
   try {
     const outcome = await withTransaction(async (txQuery) => {
       const lockRes = await txQuery<any>(
-        `SELECT ps.*, p.onboarding_completed
+        `SELECT ps.*, p.onboarding_completed, p.full_name, p.display_name
          FROM payment_submissions ps
          LEFT JOIN profiles p ON p.user_id = ps.user_id
          WHERE ps.id = $1
@@ -1739,6 +1748,7 @@ foundersRouter.post('/founders/payments/:submissionId/approve', async (req, res)
       return {
         submission: updRes.rows[0],
         onboardingCompleted: Boolean(sub.onboarding_completed),
+        creatorName: String(sub.full_name || sub.display_name || 'Creator'),
       };
     });
 
@@ -1752,19 +1762,41 @@ foundersRouter.post('/founders/payments/:submissionId/approve', async (req, res)
       await recalculateLeaderboards();
     }
 
+    const proto = String(req.headers['x-forwarded-proto'] || req.protocol || 'https')
+      .split(',')[0]
+      .trim();
+    const host = String(req.headers['x-forwarded-host'] || req.headers.host || 'gen-v-nine.vercel.app')
+      .split(',')[0]
+      .trim();
+    const appOrigin = resolveProductionOrigin(`${proto}://${host}`);
+
+    const emailDispatch = await sendPaymentApprovedEmail({
+      userId: outcome.submission.user_id,
+      toEmail: outcome.submission.user_email,
+      creatorName: outcome.creatorName,
+      planLabel: outcome.submission.plan_label,
+      amountNgn: Number(outcome.submission.amount_ngn || 0),
+      appOrigin,
+    });
+
     await recordFounderAction(
       founderId,
       'APPROVE_PAYMENT',
       outcome.submission.user_id,
       'payment_submissions',
       `Approved ${outcome.submission.plan_label} (₦${Number(outcome.submission.amount_ngn).toLocaleString()}) for ${outcome.submission.user_email}`,
-      { submissionId, assignedPodId }
+      { submissionId, assignedPodId, emailStatus: emailDispatch.status }
     );
+
+    const emailSuffix = emailDispatch.sent
+      ? ' An approval email has been sent notifying them to sign in and access their dashboard.'
+      : '';
 
     res.json({
       submission: outcome.submission,
       assignedPodId,
-      message: `Payment approved for ${outcome.submission.user_email}. Subscription activated and account restriction removed.`,
+      emailDispatch,
+      message: `Payment approved for ${outcome.submission.user_email}. Subscription activated and account restriction removed.${emailSuffix}`,
     });
   } catch (err: any) {
     if (err.message === 'SUBMISSION_NOT_FOUND') {
@@ -1930,6 +1962,91 @@ foundersRouter.put('/founders/config/bank-account', async (req, res) => {
   res.json({
     bankTransferConfig: updated,
     message: 'Bank transfer account details updated successfully.',
+  });
+});
+
+// Configurable Outbound Transactional Email Notifications (Gmail App Password / Custom SMTP / Resend API)
+foundersRouter.put('/founders/config/email-notifications', async (req, res) => {
+  const founderId = req.founderUser!.id;
+  const {
+    enabled = true,
+    provider = 'GMAIL_SMTP',
+    fromName = 'GEN V',
+    fromEmail = '',
+    smtpHost = 'smtp.gmail.com',
+    smtpPort = 465,
+    smtpSecure = true,
+    smtpUser = '',
+    smtpPassword = '',
+    resendApiKey = '',
+  } = req.body || {};
+
+  const updated = await updateEmailNotificationConfig(
+    {
+      enabled: Boolean(enabled),
+      provider: String(provider) as any,
+      fromName: String(fromName),
+      fromEmail: String(fromEmail),
+      smtpHost: String(smtpHost),
+      smtpPort: Number(smtpPort || 465),
+      smtpSecure: Boolean(smtpSecure),
+      smtpUser: String(smtpUser),
+      smtpPassword: smtpPassword ? String(smtpPassword) : undefined,
+      resendApiKey: resendApiKey ? String(resendApiKey) : undefined,
+    },
+    founderId
+  );
+
+  await recordFounderAction(
+    founderId,
+    'UPDATE_EMAIL_NOTIFICATION_CONFIG',
+    null,
+    'system_settings',
+    `Updated outbound email notification settings (${updated.provider} · ${updated.fromEmail || updated.smtpUser})`
+  );
+
+  res.json({
+    emailNotificationConfig: updated,
+    message: updated.configured
+      ? 'Email notification sender settings saved and active.'
+      : 'Email notification settings saved (enter your Gmail App Password or API key to activate sending).',
+  });
+});
+
+foundersRouter.post('/founders/config/email-notifications/test', async (req, res) => {
+  const founderId = req.founderUser!.id;
+  const targetEmail = String(req.body?.toEmail || req.founderUser!.email || '').trim();
+  if (!targetEmail) {
+    res.status(400).json({ error: 'Provide a recipient email address for the test email.' });
+    return;
+  }
+
+  const proto = String(req.headers['x-forwarded-proto'] || req.protocol || 'https')
+    .split(',')[0]
+    .trim();
+  const host = String(req.headers['x-forwarded-host'] || req.headers.host || 'gen-v-nine.vercel.app')
+    .split(',')[0]
+    .trim();
+  const appOrigin = resolveProductionOrigin(`${proto}://${host}`);
+
+  const dispatch = await sendFounderTestEmail({
+    founderUserId: founderId,
+    toEmail: targetEmail,
+    appOrigin,
+  });
+
+  if (!dispatch.sent) {
+    res.status(400).json({
+      error:
+        dispatch.error ||
+        'Could not send test email. Double-check your Gmail address and 16-character Google App Password.',
+    });
+    return;
+  }
+
+  res.json({
+    dispatch,
+    message: `Test email sent successfully to ${targetEmail}! Check your inbox.`,
   });
 });
 

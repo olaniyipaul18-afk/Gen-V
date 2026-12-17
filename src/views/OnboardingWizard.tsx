@@ -13,6 +13,7 @@ import {
   AlertTriangle,
   Video,
   Clock,
+  Mail,
 } from 'lucide-react';
 import { BrandLogo } from '../components/BrandLogo';
 import {
@@ -47,6 +48,14 @@ const TIMEZONES = [
 const ALLOWED_RECEIPT_TYPES = ['image/jpeg', 'image/jpg', 'image/png', 'image/webp'];
 const MAX_RECEIPT_BYTES = 5 * 1024 * 1024; // 5 MB
 
+const STEPS_META = [
+  { num: 1, title: 'Creator Profile' },
+  { num: 2, title: 'Plan & Payment' },
+  { num: 3, title: 'YouTube Verification' },
+  { num: 4, title: 'Starting Baseline' },
+  { num: 5, title: 'Growth Goal' },
+];
+
 export function OnboardingWizard({
   user,
   niches,
@@ -54,30 +63,14 @@ export function OnboardingWizard({
   onSwitchLinkedAccount,
   onLogout,
 }: OnboardingProps) {
-  const unlockedStep = Math.max(1, Math.min(4, Number(user?.onboarding_step || 1)));
+  const unlockedStep = Math.max(1, Math.min(5, Number(user?.onboarding_step || 1)));
   const [step, setStep] = useState<number>(unlockedStep);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  const [awaitingApproval, setAwaitingApproval] = useState<string>('');
 
-  // Step 1 — Subscription Plan & Manual Bank Transfer Proof Upload
-  const [plansPayload, setPlansPayload] = useState<any>(null);
-  const [selectedPlanCode, setSelectedPlanCode] = useState<string>(
-    user?.subscription_plan || 'MONTHLY'
-  );
-  const [copiedAccount, setCopiedAccount] = useState(false);
-  const [receiptFile, setReceiptFile] = useState<File | null>(null);
-  const [receiptPreviewUrl, setReceiptPreviewUrl] = useState<string>('');
-  const [receiptDataUrl, setReceiptDataUrl] = useState<string>('');
-  const [uploadingReceipt, setUploadingReceipt] = useState(false);
-
-  // Step 2 — Google Account & YouTube Channel Verification
-  const [channelUrl, setChannelUrl] = useState(user?.channel_url || '');
-  const [channelName, setChannelName] = useState(user?.channel_name || '');
-  const [channelHandle, setChannelHandle] = useState(user?.channel_handle || '');
-  const [lookupBusy, setLookupBusy] = useState(false);
-
-  // Step 3 — Creator Profile & Content Niches (1 to 5 niches)
+  // Step 1 — Creator Profile & Content Niches
   const [fullName, setFullName] = useState(user?.full_name || '');
   const [displayName, setDisplayName] = useState(user?.display_name || '');
   const [country, setCountry] = useState(user?.country || 'Nigeria');
@@ -95,18 +88,49 @@ export function OnboardingWizard({
   const [ndpaConsent, setNdpaConsent] = useState(true);
   const [termsAccepted, setTermsAccepted] = useState(true);
 
-  // Step 4 — Starting Baseline & 360-Day Growth Goal
+  // Step 2 — Subscription Plan & Payment Receipt
+  const [plansPayload, setPlansPayload] = useState<any>(null);
+  const [selectedPlanCode, setSelectedPlanCode] = useState<string>(
+    user?.subscription_plan || 'MONTHLY'
+  );
+  const [copiedAccount, setCopiedAccount] = useState(false);
+  const [receiptFile, setReceiptFile] = useState<File | null>(null);
+  const [receiptPreviewUrl, setReceiptPreviewUrl] = useState<string>('');
+  const [receiptDataUrl, setReceiptDataUrl] = useState<string>('');
+  const [uploadingReceipt, setUploadingReceipt] = useState(false);
+
+  // Step 3 — Google Account & YouTube Channel Verification
+  const [channelUrl, setChannelUrl] = useState(user?.channel_url || '');
+  const [channelName, setChannelName] = useState(user?.channel_name || '');
+  const [channelHandle, setChannelHandle] = useState(user?.channel_handle || '');
+  const [lookupBusy, setLookupBusy] = useState(false);
+
+  // Step 4 — Starting Baseline
   const [baselineSubscribers, setBaselineSubscribers] = useState<string>(
-    user?.subscribers_count !== undefined ? String(user.subscribers_count) : '0'
+    user?.baseline_subscribers !== undefined
+      ? String(user.baseline_subscribers)
+      : user?.subscribers_count !== undefined
+      ? String(user.subscribers_count)
+      : '0'
   );
   const [baselineVideosCount, setBaselineVideosCount] = useState<string>(
-    user?.videos_count !== undefined ? String(user.videos_count) : '0'
+    user?.baseline_videos_count !== undefined
+      ? String(user.baseline_videos_count)
+      : user?.videos_count !== undefined
+      ? String(user.videos_count)
+      : '0'
   );
-  const [targetSubscribers, setTargetSubscribers] = useState<string>('1000');
+
+  // Step 5 — 360-Day Growth Goal
+  const [targetSubscribers, setTargetSubscribers] = useState<string>(
+    user?.target_subscribers !== undefined
+      ? String(user.target_subscribers)
+      : String(Math.max(1000, Number(baselineSubscribers || 0) + 1000))
+  );
   const [postingFrequencyMonthly, setPostingFrequencyMonthly] = useState<string>('4');
 
   useEffect(() => {
-    const nextUnlocked = Math.max(1, Math.min(4, Number(user?.onboarding_step || 1)));
+    const nextUnlocked = Math.max(1, Math.min(5, Number(user?.onboarding_step || 1)));
     if (step > nextUnlocked) {
       setStep(nextUnlocked);
     }
@@ -198,10 +222,11 @@ export function OnboardingWizard({
   const activeQuote =
     quotes.find((q) => q.plan.code === selectedPlanCode) || quotes[0];
 
+  // Reflect the live Founder-saved bank config (system_settings), not stale hardcoded defaults!
   const bankConfig = plansPayload?.bankTransferConfig || {
-    accountName: 'GEN V TECHNOLOGIES',
-    bankName: 'Example Bank',
-    accountNumber: '0123456789',
+    accountName: 'House Of Creations Business Network',
+    bankName: 'Moniepoint',
+    accountNumber: '6289509752',
     instructions:
       'Make payment to the bank account displayed above. After completing your transfer, upload a screenshot of your successful payment for verification.',
   };
@@ -295,14 +320,33 @@ export function OnboardingWizard({
     }
   }
 
-  async function handleCompleteStep1() {
+  async function handleCompleteStep1(e: React.FormEvent) {
+    e.preventDefault();
     setError('');
     setNotice('');
+    if (selectedNicheIds.length < 1) {
+      setError('Please select at least 1 content niche (up to 5).');
+      return;
+    }
     setLoading(true);
     try {
       const res = await apiFetch('/onboarding/step', {
         method: 'POST',
-        body: JSON.stringify({ step: 1 }),
+        body: JSON.stringify({
+          step: 1,
+          fullName: fullName.trim(),
+          displayName: displayName.trim(),
+          country: country.trim(),
+          city: city.trim(),
+          timezone,
+          whatsappPhone: whatsappPhone.trim(),
+          altPhone: altPhone.trim(),
+          referrerPhone: referrerPhone.trim(),
+          bio: bio.trim(),
+          selectedNicheIds,
+          ndpaConsent,
+          termsAccepted,
+        }),
       });
       if (res.token) setStoredToken(res.token);
       if (res.user) onUpdatedUser(res.user);
@@ -353,12 +397,7 @@ export function OnboardingWizard({
     try {
       const res = await apiFetch('/onboarding/step', {
         method: 'POST',
-        body: JSON.stringify({
-          step: 2,
-          channelUrl: channelUrl.trim(),
-          channelName: channelName.trim(),
-          channelHandle: channelHandle.trim(),
-        }),
+        body: JSON.stringify({ step: 2 }),
       });
       if (res.token) setStoredToken(res.token);
       if (res.user) onUpdatedUser(res.user);
@@ -370,45 +409,19 @@ export function OnboardingWizard({
     }
   }
 
-  function toggleNiche(nicheId: number) {
-    setError('');
-    if (selectedNicheIds.includes(nicheId)) {
-      setSelectedNicheIds(selectedNicheIds.filter((id) => id !== nicheId));
-      return;
-    }
-    if (selectedNicheIds.length >= 5) {
-      setError('Maximum of 5 content niches allowed.');
-      return;
-    }
-    setSelectedNicheIds([...selectedNicheIds, nicheId]);
-  }
-
   async function handleCompleteStep3(e: React.FormEvent) {
     e.preventDefault();
     setError('');
     setNotice('');
-    if (selectedNicheIds.length < 1) {
-      setError('Please select at least 1 content niche (up to 5).');
-      return;
-    }
     setLoading(true);
     try {
       const res = await apiFetch('/onboarding/step', {
         method: 'POST',
         body: JSON.stringify({
           step: 3,
-          fullName: fullName.trim(),
-          displayName: displayName.trim(),
-          country: country.trim(),
-          city: city.trim(),
-          timezone,
-          whatsappPhone: whatsappPhone.trim(),
-          altPhone: altPhone.trim(),
-          referrerPhone: referrerPhone.trim(),
-          bio: bio.trim(),
-          selectedNicheIds,
-          ndpaConsent,
-          termsAccepted,
+          channelUrl: channelUrl.trim(),
+          channelName: channelName.trim(),
+          channelHandle: channelHandle.trim(),
         }),
       });
       if (res.token) setStoredToken(res.token);
@@ -433,12 +446,11 @@ export function OnboardingWizard({
           step: 4,
           baselineSubscribers: Number(baselineSubscribers || 0),
           baselineVideosCount: Number(baselineVideosCount || 0),
-          targetSubscribers: Number(targetSubscribers || 1000),
-          postingFrequencyMonthly: Number(postingFrequencyMonthly || 4),
         }),
       });
       if (res.token) setStoredToken(res.token);
       if (res.user) onUpdatedUser(res.user);
+      setStep(5);
     } catch (err: any) {
       setError(err.message);
     } finally {
@@ -446,16 +458,91 @@ export function OnboardingWizard({
     }
   }
 
-  const stepsMeta = [
-    { num: 1, title: 'Plan & Payment' },
-    { num: 2, title: 'YouTube Auth' },
-    { num: 3, title: 'Creator Profile' },
-    { num: 4, title: 'Goals & Finish' },
-  ];
+  async function handleCompleteStep5(e: React.FormEvent) {
+    e.preventDefault();
+    setError('');
+    setNotice('');
+    setLoading(true);
+    try {
+      const res = await apiFetch('/onboarding/step', {
+        method: 'POST',
+        body: JSON.stringify({
+          step: 5,
+          targetSubscribers: Number(targetSubscribers || 1000),
+          postingFrequencyMonthly: Number(postingFrequencyMonthly || 4),
+        }),
+      });
+      if (res.token) setStoredToken(res.token);
+      if (res.user) onUpdatedUser(res.user);
+      if (res.awaitingPaymentApproval) {
+        setAwaitingApproval(res.message || res.email || user?.email || '');
+        setNotice(res.message || '');
+      } else {
+        setNotice(res.message || 'Onboarding completed successfully.');
+      }
+      if (res.onboardingCompleted && !res.awaitingPaymentApproval) {
+        // Access granted (APPROVED/WAIVED): let the app transition to the dashboard.
+        onUpdatedUser({
+          ...user,
+          onboarding_completed: true,
+          onboarding_step: 5,
+          membership_status: res.user?.membership_status || user?.membership_status,
+        });
+      }
+    } catch (err: any) {
+      setError(err.message);
+    } finally {
+      setLoading(false);
+    }
+  }
 
-  const linkedAccounts = Array.isArray(user?.linked_accounts) ? user.linked_accounts : [];
+  function toggleNiche(nicheId: number) {
+    setError('');
+    if (selectedNicheIds.includes(nicheId)) {
+      setSelectedNicheIds(selectedNicheIds.filter((id) => id !== nicheId));
+      return;
+    }
+    if (selectedNicheIds.length >= 5) {
+      setError('Maximum of 5 content niches allowed.');
+      return;
+    }
+    setSelectedNicheIds([...selectedNicheIds, nicheId]);
+  }
+
+  const linkedAccounts = Array.isArray(user?.linked_accounts) ? user?.linked_accounts : [];
   const isGoogleVerified = Boolean(user?.google_id);
   const isYoutubeOAuthVerified = Boolean(user?.google_oauth_verified && user?.youtube_channel_id);
+
+  const stepperButtons = STEPS_META.map((s) => {
+    const unlocked = s.num <= unlockedStep;
+    const active = step === s.num;
+    const done = s.num < unlockedStep;
+    return (
+      <button
+        key={s.num}
+        type="button"
+        disabled={!unlocked}
+        onClick={() => unlocked && setStep(s.num)}
+        className={`p-2.5 rounded-xl border text-left transition ${
+          active
+            ? 'border-rose-500 bg-rose-500/15 text-white'
+            : done
+            ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-300'
+            : 'border-slate-800 bg-slate-950/60 text-slate-500 cursor-not-allowed'
+        }`}
+      >
+        <div className="flex items-center justify-between text-[10px] font-bold uppercase tracking-wider">
+          <span>Step {s.num}</span>
+          {done ? (
+            <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
+          ) : !unlocked ? (
+            <Lock className="w-3 h-3 text-slate-600" />
+          ) : null}
+        </div>
+        <div className="text-xs font-semibold mt-1 truncate">{s.title}</div>
+      </button>
+    );
+  });
 
   return (
     <div className="min-h-screen studio-bg bg-[#090A0F] text-slate-100 flex flex-col">
@@ -493,39 +580,8 @@ export function OnboardingWizard({
       </header>
 
       <div className="max-w-3xl w-full mx-auto px-4 py-8 flex-1">
-        {/* Sequential 4-Step Stepper */}
-        <div className="grid grid-cols-4 gap-2 mb-6">
-          {stepsMeta.map((s) => {
-            const unlocked = s.num <= unlockedStep;
-            const active = step === s.num;
-            const done = s.num < unlockedStep;
-            return (
-              <button
-                key={s.num}
-                type="button"
-                disabled={!unlocked}
-                onClick={() => unlocked && setStep(s.num)}
-                className={`p-2.5 rounded-xl border text-left transition ${
-                  active
-                    ? 'border-rose-500 bg-rose-500/15 text-white'
-                    : done
-                    ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-300'
-                    : 'border-slate-800 bg-slate-950/60 text-slate-500 cursor-not-allowed'
-                }`}
-              >
-                <div className="flex items-center justify-between text-[10px] font-bold uppercase tracking-wider">
-                  <span>Step {s.num}</span>
-                  {done ? (
-                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
-                  ) : !unlocked ? (
-                    <Lock className="w-3 h-3 text-slate-600" />
-                  ) : null}
-                </div>
-                <div className="text-xs font-semibold mt-1 truncate">{s.title}</div>
-              </button>
-            );
-          })}
-        </div>
+        {/* Sequential 5-Step Stepper */}
+        <div className="grid grid-cols-5 gap-2 mb-6">{stepperButtons}</div>
 
         {error && (
           <div className="mb-5 p-3.5 rounded-xl bg-rose-500/15 border border-rose-500/40 text-xs text-rose-300 leading-relaxed">
@@ -538,409 +594,69 @@ export function OnboardingWizard({
           </div>
         )}
 
-        {/* STEP 1: Select Subscription Plan, Bank Transfer Instructions & Upload Proof */}
-        {step === 1 && (
-          <div className="p-6 rounded-2xl border border-slate-800 bg-[#11131C] space-y-5 studio-surface">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+        {/* STEP 5 COMPLETED: Awaiting Payment Approval Completion View */}
+        {step === 5 && awaitingApproval && (
+          <div className="p-6 rounded-2xl border border-amber-500/40 bg-amber-500/10 space-y-5 studio-surface">
+            <div className="flex items-start gap-3">
+              <div className="p-3 rounded-xl bg-amber-500/20 border border-amber-500/40 shrink-0">
+                <Mail className="w-6 h-6 text-amber-400" />
+              </div>
               <div>
-                <h2 className="text-lg font-bold">Step 1: Select Subscription Plan &amp; Bank Transfer</h2>
-                <p className="text-xs text-slate-400 mt-0.5">
-                  Choose your GEN V subscription plan, transfer the exact amount, and upload your payment screenshot for verification.
+                <h2 className="text-lg font-bold text-amber-200">
+                  Payment Awaiting Approval — Onboarding Complete
+                </h2>
+                <p className="text-xs text-slate-300 mt-0.5 leading-relaxed">
+                  Your payment is awaiting approval. Access to login will be granted as soon as your payment is approved,
+                  and you will be notified via the email provided ({awaitingApproval}).
                 </p>
               </div>
-              <span
-                className={`px-3 py-1 rounded-full text-xs font-bold border self-start whitespace-nowrap ${
-                  submissionBadgeLabel === 'Approved'
-                    ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/35'
-                    : submissionBadgeLabel === 'Rejected'
-                    ? 'bg-rose-500/15 text-rose-300 border-rose-500/35'
-                    : 'bg-amber-500/15 text-amber-300 border-amber-500/35'
-                }`}
-              >
-                {submissionBadgeLabel}
-              </span>
             </div>
 
-            {/* 4-Plan Duration Toggle (Existing Plans, Prices & Benefits Preserved) */}
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-              {quotes.map((q: any) => {
-                const selected = q.plan.code === selectedPlanCode;
-                const lockedByPending =
-                  latestSubmission?.verification_status === 'PENDING_VERIFICATION';
-                return (
-                  <button
-                    key={q.plan.code}
-                    type="button"
-                    disabled={lockedByPending}
-                    onClick={() => {
-                      if (q.plan.code !== selectedPlanCode) {
-                        setSelectedPlanCode(q.plan.code);
-                      }
-                    }}
-                    className={`p-3.5 rounded-xl border text-left transition flex flex-col justify-between ${
-                      selected
-                        ? 'border-rose-500 bg-rose-500/15 text-white'
-                        : 'border-slate-800 bg-slate-950/70 text-slate-300 hover:border-slate-700'
-                    } ${lockedByPending ? 'opacity-80 cursor-not-allowed' : ''}`}
-                  >
-                    <div>
-                      <div className="text-xs font-bold">{q.plan.toggleLabel}</div>
-                      <div className="text-lg font-black mt-1">
-                        ₦{Number(q.payableAmountNgn).toLocaleString()}
-                      </div>
-                    </div>
-                    {q.plan.savingsNgn > 0 ? (
-                      <div className="mt-2 inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-400">
-                        <Sparkles className="w-3 h-3" /> Save ₦{Number(q.plan.savingsNgn).toLocaleString()}
-                      </div>
-                    ) : (
-                      <div className="mt-2 text-[11px] text-slate-500">Standard monthly</div>
-                    )}
-                  </button>
-                );
-              })}
-            </div>
-
-            {/* Selected Plan Breakdown */}
-            <div className="p-4 rounded-xl bg-slate-950/80 border border-slate-800 space-y-2 text-xs">
+            <div className="p-4 rounded-xl bg-slate-950/80 border border-slate-800 text-xs text-slate-300 space-y-2">
               <div className="flex items-center justify-between">
-                <span className="text-slate-400">Selected Plan</span>
-                <span className="font-semibold text-white">
-                  {activeQuote.plan.label} ({activeQuote.plan.durationDays} days)
+                <span className="text-slate-400">Onboarding Status</span>
+                <span className="font-bold text-emerald-300">COMPLETED (5 / 5 Steps)</span>
+              </div>
+              <div className="flex items-center justify-between">
+                <span className="text-slate-400">Payment Status</span>
+                <span className="font-bold text-amber-300">
+                  {latestSubmission?.verification_status === 'PENDING_VERIFICATION'
+                    ? 'PENDING VERIFICATION'
+                    : 'AWAITING APPROVAL'}
                 </span>
               </div>
               <div className="flex items-center justify-between">
-                <span className="text-slate-400">Regular Monthly Equivalent</span>
-                <span className="text-slate-300">
-                  ₦{Number(activeQuote.plan.regularAmountNgn).toLocaleString()}
-                </span>
-              </div>
-              {activeQuote.planSavingsNgn > 0 && (
-                <div className="flex items-center justify-between text-emerald-400">
-                  <span>Multi-Month Plan Savings</span>
-                  <span className="font-semibold">
-                    -₦{Number(activeQuote.planSavingsNgn).toLocaleString()}
-                  </span>
-                </div>
-              )}
-              {activeQuote.multiAccountDiscountPct > 0 && (
-                <div className="flex items-center justify-between text-sky-400">
-                  <span>
-                    Linked Account #{activeQuote.accountSequence} Discount ({activeQuote.multiAccountDiscountPct}%)
-                  </span>
-                  <span className="font-semibold">
-                    -₦{Number(activeQuote.multiAccountDiscountNgn).toLocaleString()}
-                  </span>
-                </div>
-              )}
-              <div className="pt-2 border-t border-slate-800 flex items-center justify-between text-sm font-bold">
-                <span className="text-white">Exact Bank Transfer Amount</span>
-                <span className="text-rose-400 text-base">
-                  ₦{Number(activeQuote.payableAmountNgn).toLocaleString()}
-                </span>
+                <span className="text-slate-400">Notification Email</span>
+                <span className="font-semibold text-white">{user?.email || awaitingApproval}</span>
               </div>
             </div>
 
-            {/* Manual Bank Transfer Payment Details Card */}
-            <div className="p-4 sm:p-5 rounded-2xl bg-gradient-to-br from-slate-950 via-[#0E1322] to-slate-950 border border-slate-800 space-y-3.5">
-              <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-amber-400">
-                <Building2 className="w-4 h-4" />
-                <span>Manual Bank Transfer Payment Details</span>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                <div className="p-3 rounded-xl bg-slate-900/70 border border-slate-800">
-                  <div className="text-[11px] text-slate-400">Bank Name</div>
-                  <div className="text-sm font-bold text-white mt-0.5">{bankConfig.bankName}</div>
-                </div>
-
-                <div className="p-3 rounded-xl bg-slate-900/70 border border-slate-800">
-                  <div className="text-[11px] text-slate-400">Account Name</div>
-                  <div className="text-sm font-bold text-white mt-0.5">{bankConfig.accountName}</div>
-                </div>
-
-                <div className="p-3 rounded-xl bg-slate-900/70 border border-slate-800 flex items-center justify-between gap-2">
-                  <div>
-                    <div className="text-[11px] text-slate-400">Account Number</div>
-                    <div className="text-base font-black tracking-wider font-mono text-emerald-300 mt-0.5">
-                      {bankConfig.accountNumber}
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={handleCopyAccountNumber}
-                    className="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-white inline-flex items-center gap-1 transition shrink-0"
-                  >
-                    {copiedAccount ? (
-                      <>
-                        <Check className="w-3.5 h-3.5 text-emerald-400" />
-                        <span>Copied</span>
-                      </>
-                    ) : (
-                      <>
-                        <Copy className="w-3.5 h-3.5" />
-                        <span>Copy</span>
-                      </>
-                    )}
-                  </button>
-                </div>
-              </div>
-
-              <p className="text-xs text-slate-300 leading-relaxed bg-slate-900/50 border border-slate-800/80 rounded-xl p-3">
-                {bankConfig.instructions ||
-                  'Make payment to the bank account displayed above. After completing your transfer, upload a screenshot of your successful payment for verification.'}
-              </p>
-            </div>
-
-            {/* Rejected Receipt Alert + Resubmission Notice */}
-            {latestSubmission?.verification_status === 'REJECTED' && (
-              <div className="p-4 rounded-xl bg-rose-500/12 border border-rose-500/35 text-xs text-rose-200 space-y-1.5">
-                <div className="font-bold flex items-center gap-1.5 text-rose-300">
-                  <AlertTriangle className="w-4 h-4 shrink-0" />
-                  <span>Previous Payment Screenshot Rejected</span>
-                </div>
-                <p>
-                  Reason:{' '}
-                  <span className="font-semibold text-white">
-                    {latestSubmission.rejection_reason || 'Unclear transfer receipt'}
-                  </span>
-                </p>
-                <p className="text-rose-300/90">
-                  Please upload a clear screenshot of your successful bank transfer below for verification.
-                </p>
-              </div>
-            )}
-
-            {/* Upload Payment Proof / Screenshot */}
-            {!hasValidReceiptSubmitted ? (
-              <div className="p-4 rounded-2xl bg-slate-950/75 border border-slate-800 space-y-4">
-                <div>
-                  <label className="block text-xs font-bold text-white mb-1">
-                    Upload Payment Screenshot (JPG, JPEG, PNG, or WebP · Max 5 MB) *
-                  </label>
-                  <p className="text-[11px] text-slate-400 mb-3">
-                    Uploading proof does not automatically activate your subscription. You can complete onboarding immediately while our Founder team verifies your transfer.
-                  </p>
-                  <label className="flex flex-col items-center justify-center border-2 border-dashed border-slate-700 hover:border-rose-500/70 rounded-xl p-5 cursor-pointer bg-slate-900/40 transition">
-                    <Upload className="w-6 h-6 text-rose-400 mb-2" />
-                    <span className="text-xs font-semibold text-slate-200">
-                      {receiptFile ? receiptFile.name : 'Click to choose your bank transfer screenshot'}
-                    </span>
-                    <span className="text-[11px] text-slate-500 mt-1">
-                      Supported: JPG, JPEG, PNG, WebP (up to 5 MB)
-                    </span>
-                    <input
-                      type="file"
-                      accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp"
-                      onChange={handleSelectReceiptFile}
-                      className="hidden"
-                    />
-                  </label>
-                </div>
-
-                {receiptPreviewUrl && (
-                  <div className="space-y-2">
-                    <div className="text-xs font-semibold text-slate-300">
-                      Payment Screenshot Preview:
-                    </div>
-                    <div className="rounded-xl overflow-hidden border border-slate-800 bg-black/60 max-h-72 flex items-center justify-center p-2">
-                      <img
-                        src={receiptPreviewUrl}
-                        alt="Payment receipt preview"
-                        className="max-h-64 w-auto object-contain rounded-lg"
-                      />
-                    </div>
-                  </div>
-                )}
-
-                <button
-                  type="button"
-                  disabled={!receiptDataUrl || uploadingReceipt}
-                  onClick={handleUploadReceipt}
-                  className="w-full py-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white keep-white text-sm font-bold transition"
-                >
-                  {uploadingReceipt
-                    ? 'Uploading Payment Screenshot…'
-                    : `Submit Payment Screenshot (${activeQuote.plan.toggleLabel} · ₦${Number(activeQuote.payableAmountNgn).toLocaleString()})`}
-                </button>
-              </div>
-            ) : (
-              <div className="p-4 rounded-xl bg-amber-500/12 border border-amber-500/35 text-xs text-amber-200 space-y-1.5">
-                <div className="font-bold flex items-center gap-2 text-amber-300">
-                  {isMembershipWaivedOrActive ? (
-                    <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
-                  ) : (
-                    <Clock className="w-4 h-4 text-amber-400 shrink-0" />
-                  )}
-                  <span>
-                    {isMembershipWaivedOrActive
-                      ? 'Subscription Verified & Active'
-                      : `Payment Receipt Uploaded (${latestSubmission?.plan_label || activeQuote.plan.label}) — Pending Verification`}
-                  </span>
-                </div>
-                {!isMembershipWaivedOrActive && (
-                  <p className="text-slate-300 leading-relaxed">
-                    Your screenshot has been securely received. Proceed through Steps 2–4 to finish your onboarding profile while your payment awaits Founder verification.
-                  </p>
-                )}
-              </div>
-            )}
+            <p className="text-xs text-slate-400 leading-relaxed">
+              A welcome email confirming your setup — and the awaiting-approval notice — has been sent to the email address above.
+              Once a Founder approves your payment, login access is granted automatically and you will receive a confirmation email.
+              You can safely close this page and return to sign in once approved.
+            </p>
 
             <button
               type="button"
-              disabled={!hasValidReceiptSubmitted || loading}
-              onClick={handleCompleteStep1}
-              className="w-full py-3 rounded-xl bg-rose-600 hover:bg-rose-500 disabled:opacity-40 text-white keep-white text-sm font-bold transition"
+              onClick={() => setAwaitingApproval('')}
+              className="w-full py-3 rounded-xl bg-slate-800 hover:bg-slate-700 text-white keep-white text-sm font-bold transition"
             >
-              {loading
-                ? 'Saving Step 1…'
-                : 'Continue to Step 2 (Google & YouTube Verification)'}
+              Back to Step 5 Details
             </button>
           </div>
         )}
 
-        {/* STEP 2: Real Google Account & YouTube Channel Ownership Verification */}
-        {step === 2 && (
+        {/* STEP 1: Creator Profile & Content Niches */}
+        {step === 1 && !awaitingApproval && (
           <form
-            onSubmit={handleCompleteStep2}
+            onSubmit={handleCompleteStep1}
             className="p-6 rounded-2xl border border-slate-800 bg-[#11131C] space-y-5 studio-surface"
           >
             <div>
-              <h2 className="text-lg font-bold">Step 2: Google Account &amp; YouTube Channel Verification</h2>
+              <h2 className="text-lg font-bold">Step 1: Creator Profile &amp; Content Niches</h2>
               <p className="text-xs text-slate-400 mt-0.5">
-                Verify your Google identity and link your YouTube channel so GEN V can track authentic subscriber growth.
-              </p>
-            </div>
-
-            <div className="p-4 rounded-xl bg-slate-950/80 border border-slate-800 space-y-2.5 text-xs">
-              <div className="flex items-center justify-between">
-                <span className="text-slate-400">Authenticated Google Email</span>
-                <span className="font-semibold text-white">{user?.email || '—'}</span>
-              </div>
-              <div className="flex items-center justify-between">
-                <span className="text-slate-400">Google OAuth Identity</span>
-                <span className={`font-bold ${isGoogleVerified ? 'text-emerald-400' : 'text-rose-400'}`}>
-                  {isGoogleVerified ? 'VERIFIED VIA GOOGLE OAUTH 2.0' : 'GOOGLE SIGN-IN REQUIRED'}
-                </span>
-              </div>
-              <div className="flex items-center justify-between">
-                <span className="text-slate-400">YouTube Data API v3 Ownership</span>
-                <span
-                  className={`font-bold ${
-                    isYoutubeOAuthVerified ? 'text-emerald-400' : 'text-amber-400'
-                  }`}
-                >
-                  {isYoutubeOAuthVerified
-                    ? `VERIFIED (${user.youtube_channel_id})`
-                    : 'AWAITING YOUTUBE CHANNEL VERIFICATION'}
-                </span>
-              </div>
-            </div>
-
-            {/* Separate YouTube Channel Ownership Verification via Google OAuth (youtube.readonly) */}
-            <div className="p-4 rounded-xl bg-slate-950/60 border border-slate-800 space-y-3">
-              <div className="flex items-start gap-2.5">
-                <Video className="w-4 h-4 text-rose-400 mt-0.5 shrink-0" />
-                <div className="text-xs text-slate-300 leading-relaxed">
-                  <span className="font-bold text-white block mb-0.5">
-                    Mandatory YouTube Channel Ownership Verification
-                  </span>
-                  Authorize read-only YouTube Data API v3 access (<code className="text-sky-300">youtube.readonly</code>) to verify ownership of your YouTube channel and store your verified Channel ID, handle, and subscriber count.
-                </div>
-              </div>
-
-              <GoogleAuthButton
-                intent="verify_youtube"
-                labelOverride={
-                  isYoutubeOAuthVerified
-                    ? 'Re-verify YouTube Channel with Google'
-                    : 'Verify YouTube Channel with Google'
-                }
-                variant="light"
-                onError={(msg) => setError(msg)}
-              />
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2 border-t border-slate-800/80">
-              <div className="sm:col-span-2">
-                <label className="block text-xs font-semibold text-slate-300 mb-1">
-                  YouTube Channel URL or @Handle *
-                </label>
-                <div className="flex gap-2">
-                  <input
-                    type="text"
-                    required
-                    value={channelUrl}
-                    onChange={(e) => setChannelUrl(e.target.value)}
-                    placeholder="https://www.youtube.com/@YourChannel"
-                    className="flex-1 px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-sm"
-                  />
-                  <button
-                    type="button"
-                    disabled={lookupBusy}
-                    onClick={handleChannelLookup}
-                    className="px-3.5 py-2 rounded-xl border border-slate-700 hover:border-slate-600 text-xs font-semibold inline-flex items-center gap-1.5"
-                  >
-                    <Search className="w-3.5 h-3.5" />
-                    {lookupBusy ? 'Checking…' : 'Lookup'}
-                  </button>
-                </div>
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-slate-300 mb-1">
-                  YouTube Channel Name *
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={channelName}
-                  onChange={(e) => setChannelName(e.target.value)}
-                  placeholder="Your YouTube Channel Title"
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-sm"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-slate-300 mb-1">
-                  Channel @Handle
-                </label>
-                <input
-                  type="text"
-                  value={channelHandle}
-                  onChange={(e) => setChannelHandle(e.target.value)}
-                  placeholder="@YourChannel"
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-sm"
-                />
-              </div>
-            </div>
-
-            {!isGoogleVerified && (
-              <div className="p-3.5 rounded-xl bg-rose-500/12 border border-rose-500/35 text-xs text-rose-300">
-                Real Google authentication is required to proceed past this step. Please sign in with Google first.
-              </div>
-            )}
-
-            <button
-              type="submit"
-              disabled={!isGoogleVerified || !isYoutubeOAuthVerified || loading}
-              className="w-full py-3 rounded-xl bg-rose-600 hover:bg-rose-500 disabled:opacity-40 text-white keep-white text-sm font-bold transition"
-            >
-              {loading ? 'Saving Step 2…' : 'Save & Continue to Step 3 (Creator Profile)'}
-            </button>
-          </form>
-        )}
-
-        {/* STEP 3: Creator Profile & Content Niches (Max 5 Niches; NO age checkbox) */}
-        {step === 3 && (
-          <form
-            onSubmit={handleCompleteStep3}
-            className="p-6 rounded-2xl border border-slate-800 bg-[#11131C] space-y-5 studio-surface"
-          >
-            <div>
-              <h2 className="text-lg font-bold">Step 3: Complete Your Creator Profile &amp; Niches</h2>
-              <p className="text-xs text-slate-400 mt-0.5">
-                Provide your creator profile details and choose 1 to 5 content niches for optimal Pod placement.
+                Set up your creator profile and pick 1 to 5 content niches so GEN V can place you in the right Pod.
               </p>
             </div>
 
@@ -1117,21 +833,416 @@ export function OnboardingWizard({
               disabled={loading}
               className="w-full py-3 rounded-xl bg-rose-600 hover:bg-rose-500 text-white keep-white text-sm font-bold transition"
             >
-              {loading ? 'Saving Step 3…' : 'Save & Continue to Step 4 (Baseline & Goal)'}
+              {loading ? 'Saving Step 1…' : 'Save & Continue to Step 2 (Plan & Payment)'}
             </button>
           </form>
         )}
 
-        {/* STEP 4: Starting Baseline & 360-Day Growth Goal */}
-        {step === 4 && (
+        {/* STEP 2: Subscription Plan & Payment Receipt */}
+        {step === 2 && !awaitingApproval && (
+          <div className="p-6 rounded-2xl border border-slate-800 bg-[#11131C] space-y-5 studio-surface">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div>
+                <h2 className="text-lg font-bold">Step 2: Subscription Plan &amp; Payment Receipt</h2>
+                <p className="text-xs text-slate-400 mt-0.5">
+                  Choose your GEN V subscription plan, complete your bank transfer, and upload your payment screenshot for verification.
+                </p>
+              </div>
+              <span
+                className={`px-3 py-1 rounded-full text-xs font-bold border self-start whitespace-nowrap ${
+                  submissionBadgeLabel === 'Approved'
+                    ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/35'
+                    : submissionBadgeLabel === 'Rejected'
+                    ? 'bg-rose-500/15 text-rose-300 border-rose-500/35'
+                    : 'bg-amber-500/15 text-amber-300 border-amber-500/35'
+                }`}
+              >
+                {submissionBadgeLabel}
+              </span>
+            </div>
+
+            {/* 4-Plan Duration Toggle (Existing Plans, Prices & Benefits Preserved) */}
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+              {quotes.map((q: any) => {
+                const selected = q.plan.code === selectedPlanCode;
+                const lockedByPending =
+                  latestSubmission?.verification_status === 'PENDING_VERIFICATION';
+                return (
+                  <button
+                    key={q.plan.code}
+                    type="button"
+                    disabled={lockedByPending}
+                    onClick={() => {
+                      if (q.plan.code !== selectedPlanCode) {
+                        setSelectedPlanCode(q.plan.code);
+                      }
+                    }}
+                    className={`p-3.5 rounded-xl border text-left transition flex flex-col justify-between ${
+                      selected
+                        ? 'border-rose-500 bg-rose-500/15 text-white'
+                        : 'border-slate-800 bg-slate-950/70 text-slate-300 hover:border-slate-700'
+                    } ${lockedByPending ? 'opacity-80 cursor-not-allowed' : ''}`}
+                  >
+                    <div>
+                      <div className="text-xs font-bold">{q.plan.toggleLabel}</div>
+                      <div className="text-lg font-black mt-1">
+                        ₦{Number(q.payableAmountNgn).toLocaleString()}
+                      </div>
+                    </div>
+                    {q.plan.savingsNgn > 0 ? (
+                      <div className="mt-2 inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-400">
+                        <Sparkles className="w-3 h-3" /> Save ₦{Number(q.plan.savingsNgn).toLocaleString()}
+                      </div>
+                    ) : (
+                      <div className="mt-2 text-[11px] text-slate-500">Standard monthly</div>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Selected Plan Breakdown */}
+            <div className="p-4 rounded-xl bg-slate-950/80 border border-slate-800 space-y-2 text-xs">
+              <div className="flex items-center justify-between">
+                <span className="text-slate-400">Selected Plan</span>
+                <span className="font-semibold text-white">
+                  {activeQuote.plan.label} ({activeQuote.plan.durationDays} days)
+                </span>
+              </div>
+              <div className="flex items-center justify-between">
+                <span className="text-slate-400">Regular Monthly Equivalent</span>
+                <span className="text-slate-300">
+                  ₦{Number(activeQuote.plan.regularAmountNgn).toLocaleString()}
+                </span>
+              </div>
+              {activeQuote.planSavingsNgn > 0 && (
+                <div className="flex items-center justify-between text-emerald-400">
+                  <span>Multi-Month Plan Savings</span>
+                  <span className="font-semibold">
+                    -₦{Number(activeQuote.planSavingsNgn).toLocaleString()}
+                  </span>
+                </div>
+              )}
+              {activeQuote.multiAccountDiscountPct > 0 && (
+                <div className="flex items-center justify-between text-sky-400">
+                  <span>
+                    Linked Account #{activeQuote.accountSequence} Discount ({activeQuote.multiAccountDiscountPct}%)
+                  </span>
+                  <span className="font-semibold">
+                    -₦{Number(activeQuote.multiAccountDiscountNgn).toLocaleString()}
+                  </span>
+                </div>
+              )}
+              <div className="pt-2 border-t border-slate-800 flex items-center justify-between text-sm font-bold">
+                <span className="text-white">Exact Bank Transfer Amount</span>
+                <span className="text-rose-400 text-base">
+                  ₦{Number(activeQuote.payableAmountNgn).toLocaleString()}
+                </span>
+              </div>
+            </div>
+
+            {/* Manual Bank Transfer Payment Details Card */}
+            <div className="p-4 sm:p-5 rounded-2xl bg-gradient-to-br from-slate-950 via-[#0E1322] to-slate-950 border border-slate-800 space-y-3.5">
+              <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-amber-400">
+                <Building2 className="w-4 h-4" />
+                <span>Manual Bank Transfer Payment Details</span>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div className="p-3 rounded-xl bg-slate-900/70 border border-slate-800">
+                  <div className="text-[11px] text-slate-400">Bank Name</div>
+                  <div className="text-sm font-bold text-white mt-0.5">{bankConfig.bankName}</div>
+                </div>
+
+                <div className="p-3 rounded-xl bg-slate-900/70 border border-slate-800">
+                  <div className="text-[11px] text-slate-400">Account Name</div>
+                  <div className="text-sm font-bold text-white mt-0.5">{bankConfig.accountName}</div>
+                </div>
+
+                <div className="p-3 rounded-xl bg-slate-900/70 border border-slate-800 flex items-center justify-between gap-2">
+                  <div>
+                    <div className="text-[11px] text-slate-400">Account Number</div>
+                    <div className="text-base font-black tracking-wider font-mono text-emerald-300 mt-0.5">
+                      {bankConfig.accountNumber}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleCopyAccountNumber}
+                    className="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-white inline-flex items-center gap-1 transition shrink-0"
+                  >
+                    {copiedAccount ? (
+                      <>
+                        <Check className="w-3.5 h-3.5 text-emerald-400" />
+                        <span>Copied</span>
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="w-3.5 h-3.5" />
+                        <span>Copy</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+              </div>
+
+              <p className="text-xs text-slate-300 leading-relaxed bg-slate-900/50 border border-slate-800/80 rounded-xl p-3">
+                {bankConfig.instructions ||
+                  'Make payment to the bank account displayed above. After completing your transfer, upload a screenshot of your successful payment for verification.'}
+              </p>
+            </div>
+
+            {/* Rejected Receipt Alert + Resubmission Notice */}
+            {latestSubmission?.verification_status === 'REJECTED' && (
+              <div className="p-4 rounded-xl bg-rose-500/12 border border-rose-500/35 text-xs text-rose-200 space-y-1.5">
+                <div className="font-bold flex items-center gap-1.5 text-rose-300">
+                  <AlertTriangle className="w-4 h-4 shrink-0" />
+                  <span>Previous Payment Screenshot Rejected</span>
+                </div>
+                <p>
+                  Reason:{' '}
+                  <span className="font-semibold text-white">
+                    {latestSubmission.rejection_reason || 'Unclear transfer receipt'}
+                  </span>
+                </p>
+                <p className="text-rose-300/90">
+                  Please upload a clear screenshot of your successful bank transfer below for verification.
+                </p>
+              </div>
+            )}
+
+            {/* Upload Payment Proof / Screenshot */}
+            {!hasValidReceiptSubmitted ? (
+              <div className="p-4 rounded-2xl bg-slate-950/75 border border-slate-800 space-y-4">
+                <div>
+                  <label className="block text-xs font-bold text-white mb-1">
+                    Upload Payment Screenshot (JPG, JPEG, PNG, or WebP · Max 5 MB) *
+                  </label>
+                  <p className="text-[11px] text-slate-400 mb-3">
+                    Uploading proof does not automatically activate your subscription. You can continue onboarding while our Founder team verifies your transfer.
+                  </p>
+                  <label className="flex flex-col items-center justify-center border-2 border-dashed border-slate-700 hover:border-rose-500/70 rounded-xl p-5 cursor-pointer bg-slate-900/40 transition">
+                    <Upload className="w-6 h-6 text-rose-400 mb-2" />
+                    <span className="text-xs font-semibold text-slate-200">
+                      {receiptFile ? receiptFile.name : 'Click to choose your bank transfer screenshot'}
+                    </span>
+                    <span className="text-[11px] text-slate-500 mt-1">
+                      Supported: JPG, JPEG, PNG, WebP (up to 5 MB)
+                    </span>
+                    <input
+                      type="file"
+                      accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp"
+                      onChange={handleSelectReceiptFile}
+                      className="hidden"
+                    />
+                  </label>
+                </div>
+
+                {receiptPreviewUrl && (
+                  <div className="space-y-2">
+                    <div className="text-xs font-semibold text-slate-300">
+                      Payment Screenshot Preview:
+                    </div>
+                    <div className="rounded-xl overflow-hidden border border-slate-800 bg-black/60 max-h-72 flex items-center justify-center p-2">
+                      <img
+                        src={receiptPreviewUrl}
+                        alt="Payment receipt preview"
+                        className="max-h-64 w-auto object-contain rounded-lg"
+                      />
+                    </div>
+                  </div>
+                )}
+
+                <button
+                  type="button"
+                  disabled={!receiptDataUrl || uploadingReceipt}
+                  onClick={handleUploadReceipt}
+                  className="w-full py-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white keep-white text-sm font-bold transition"
+                >
+                  {uploadingReceipt
+                    ? 'Uploading Payment Screenshot…'
+                    : `Submit Payment Screenshot (${activeQuote.plan.toggleLabel} · ₦${Number(activeQuote.payableAmountNgn).toLocaleString()})`}
+                </button>
+              </div>
+            ) : (
+              <div className="p-4 rounded-xl bg-amber-500/12 border border-amber-500/35 text-xs text-amber-200 space-y-1.5">
+                <div className="font-bold flex items-center gap-2 text-amber-300">
+                  {isMembershipWaivedOrActive ? (
+                    <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+                  ) : (
+                    <Clock className="w-4 h-4 text-amber-400 shrink-0" />
+                  )}
+                  <span>
+                    {isMembershipWaivedOrActive
+                      ? 'Subscription Verified & Active'
+                      : `Payment Receipt Uploaded (${latestSubmission?.plan_label || activeQuote.plan.label}) — Pending Verification`}
+                  </span>
+                </div>
+                {!isMembershipWaivedOrActive && (
+                  <p className="text-slate-300 leading-relaxed">
+                    Your payment is awaiting approval. You can proceed to Step 3 and complete the rest of your setup while our Founder team verifies your transfer.
+                  </p>
+                )}
+              </div>
+            )}
+
+            <button
+              type="button"
+              disabled={!hasValidReceiptSubmitted || loading}
+              onClick={handleCompleteStep2}
+              className="w-full py-3 rounded-xl bg-rose-600 hover:bg-rose-500 disabled:opacity-40 text-white keep-white text-sm font-bold transition"
+            >
+              {loading
+                ? 'Saving Step 2…'
+                : hasValidReceiptSubmitted
+                ? 'Continue to Step 3 (YouTube Verification)'
+                : 'Upload Payment Receipt to Continue to Step 3'}
+            </button>
+          </div>
+        )}
+
+        {/* STEP 3: Real Google Account & YouTube Channel Ownership Verification */}
+        {step === 3 && !awaitingApproval && (
+          <form
+            onSubmit={handleCompleteStep3}
+            className="p-6 rounded-2xl border border-slate-800 bg-[#11131C] space-y-5 studio-surface"
+          >
+            <div>
+              <h2 className="text-lg font-bold">Step 3: YouTube Channel Verification</h2>
+              <p className="text-xs text-slate-400 mt-0.5">
+                Verify your Google identity and link your YouTube channel so GEN V can track authentic subscriber growth.
+              </p>
+            </div>
+
+            <div className="p-4 rounded-xl bg-slate-950/80 border border-slate-800 space-y-2.5 text-xs">
+              <div className="flex items-center justify-between">
+                <span className="text-slate-400">Authenticated Google Email</span>
+                <span className="font-semibold text-white">{user?.email || '—'}</span>
+              </div>
+              <div className="flex items-center justify-between">
+                <span className="text-slate-400">Google OAuth Identity</span>
+                <span className={`font-bold ${isGoogleVerified ? 'text-emerald-400' : 'text-rose-400'}`}>
+                  {isGoogleVerified ? 'VERIFIED VIA GOOGLE OAUTH 2.0' : 'GOOGLE SIGN-IN REQUIRED'}
+                </span>
+              </div>
+              <div className="flex items-center justify-between">
+                <span className="text-slate-400">YouTube Data API v3 Ownership</span>
+                <span
+                  className={`font-bold ${
+                    isYoutubeOAuthVerified ? 'text-emerald-400' : 'text-amber-400'
+                  }`}
+                >
+                  {isYoutubeOAuthVerified
+                    ? `VERIFIED (${user.youtube_channel_id})`
+                    : 'AWAITING YOUTUBE CHANNEL VERIFICATION'}
+                </span>
+              </div>
+            </div>
+
+            {/* Separate YouTube Channel Ownership Verification via Google OAuth (youtube.readonly) */}
+            <div className="p-4 rounded-xl bg-slate-950/60 border border-slate-800 space-y-3">
+              <div className="flex items-start gap-2.5">
+                <Video className="w-4 h-4 text-rose-400 mt-0.5 shrink-0" />
+                <div className="text-xs text-slate-300 leading-relaxed">
+                  <span className="font-bold text-white block mb-0.5">
+                    Mandatory YouTube Channel Ownership Verification
+                  </span>
+                  Authorize read-only YouTube Data API v3 access (<code className="text-sky-300">youtube.readonly</code>) to verify ownership of your YouTube channel and store your verified Channel ID, handle, and subscriber count.
+                </div>
+              </div>
+
+              <GoogleAuthButton
+                intent="verify_youtube"
+                labelOverride={
+                  isYoutubeOAuthVerified
+                    ? 'Re-verify YouTube Channel with Google'
+                    : 'Verify YouTube Channel with Google'
+                }
+                variant="light"
+                onError={(msg) => setError(msg)}
+              />
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2 border-t border-slate-800/80">
+              <div className="sm:col-span-2">
+                <label className="block text-xs font-semibold text-slate-300 mb-1">
+                  YouTube Channel URL or @Handle *
+                </label>
+                <div className="flex gap-2">
+                  <input
+                    type="text"
+                    required
+                    value={channelUrl}
+                    onChange={(e) => setChannelUrl(e.target.value)}
+                    placeholder="https://www.youtube.com/@YourChannel"
+                    className="flex-1 px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-sm"
+                  />
+                  <button
+                    type="button"
+                    disabled={lookupBusy}
+                    onClick={handleChannelLookup}
+                    className="px-3.5 py-2 rounded-xl border border-slate-700 hover:border-slate-600 text-xs font-semibold inline-flex items-center gap-1.5"
+                  >
+                    <Search className="w-3.5 h-3.5" />
+                    {lookupBusy ? 'Checking…' : 'Lookup'}
+                  </button>
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-300 mb-1">
+                  YouTube Channel Name *
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={channelName}
+                  onChange={(e) => setChannelName(e.target.value)}
+                  placeholder="Your YouTube Channel Title"
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-sm"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-300 mb-1">
+                  Channel @Handle
+                </label>
+                <input
+                  type="text"
+                  value={channelHandle}
+                  onChange={(e) => setChannelHandle(e.target.value)}
+                  placeholder="@YourChannel"
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-sm"
+                />
+              </div>
+            </div>
+
+            {!isGoogleVerified && (
+              <div className="p-3.5 rounded-xl bg-rose-500/12 border border-rose-500/35 text-xs text-rose-300">
+                Real Google authentication is required to proceed past this step. Please sign in with Google first.
+              </div>
+            )}
+
+            <button
+              type="submit"
+              disabled={!isGoogleVerified || !isYoutubeOAuthVerified || loading}
+              className="w-full py-3 rounded-xl bg-rose-600 hover:bg-rose-500 disabled:opacity-40 text-white keep-white text-sm font-bold transition"
+            >
+              {loading ? 'Saving Step 3…' : 'Save & Continue to Step 4 (Starting Baseline)'}
+            </button>
+          </form>
+        )}
+
+        {/* STEP 4: Starting Baseline */}
+        {step === 4 && !awaitingApproval && (
           <form
             onSubmit={handleCompleteStep4}
             className="p-6 rounded-2xl border border-slate-800 bg-[#11131C] space-y-5 studio-surface"
           >
             <div>
-              <h2 className="text-lg font-bold">Step 4: Starting Baseline &amp; 360-Day Growth Goal</h2>
+              <h2 className="text-lg font-bold">Step 4: Starting Baseline</h2>
               <p className="text-xs text-slate-400 mt-0.5">
-                Record your starting YouTube metrics and commit to your 360-day creator consistency target.
+                Record your starting YouTube subscriber and video metrics. These become your verified baseline.
               </p>
             </div>
 
@@ -1163,7 +1274,41 @@ export function OnboardingWizard({
                   className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-sm"
                 />
               </div>
+            </div>
 
+            {!isMembershipWaivedOrActive && (
+              <div className="p-4 rounded-xl bg-amber-500/12 border border-amber-500/35 text-xs text-amber-200 flex items-start gap-2.5">
+                <ShieldCheck className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+                <span>
+                  Your account is currently in <strong>Pending Verification</strong> until a Founder confirms your uploaded bank transfer screenshot. You can still complete the remaining setup steps.
+                </span>
+              </div>
+            )}
+
+            <button
+              type="submit"
+              disabled={loading}
+              className="w-full py-3 rounded-xl bg-rose-600 hover:bg-rose-500 text-white keep-white text-sm font-bold transition"
+            >
+              {loading ? 'Saving Step 4…' : 'Save & Continue to Step 5 (Growth Goal)'}
+            </button>
+          </form>
+        )}
+
+        {/* STEP 5: 360-Day Growth Goal & Finish */}
+        {step === 5 && !awaitingApproval && (
+          <form
+            onSubmit={handleCompleteStep5}
+            className="p-6 rounded-2xl border border-slate-800 bg-[#11131C] space-y-5 studio-surface"
+          >
+            <div>
+              <h2 className="text-lg font-bold">Step 5: 360-Day Growth Goal &amp; Finish</h2>
+              <p className="text-xs text-slate-400 mt-0.5">
+                Set your 360-day subscriber goal and monthly upload commitment to complete your GEN V onboarding.
+              </p>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
                 <label className="block text-xs font-semibold text-slate-300 mb-1">
                   360-Day Subscriber Goal (min 1,000) *
@@ -1197,9 +1342,9 @@ export function OnboardingWizard({
 
             {!isMembershipWaivedOrActive && (
               <div className="p-4 rounded-xl bg-amber-500/12 border border-amber-500/35 text-xs text-amber-200 flex items-start gap-2.5">
-                <ShieldCheck className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+                <Mail className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
                 <span>
-                  Once you finish onboarding, your account will enter <strong>Pending Verification</strong> until a Founder confirms your uploaded bank transfer screenshot.
+                  Once you finish, your payment will remain <strong>awaiting approval</strong> until a Founder confirms your bank transfer. Login access will be granted as soon as payment is approved, and you will be notified via the email provided.
                 </span>
               </div>
             )}
@@ -1213,7 +1358,7 @@ export function OnboardingWizard({
                 ? 'Completing Onboarding…'
                 : isMembershipWaivedOrActive
                 ? 'Complete Onboarding & Enter GEN V Dashboard'
-                : 'Complete Onboarding (Await Payment Verification)'}
+                : 'Complete Onboarding (Await Payment Approval)'}
             </button>
           </form>
         )}

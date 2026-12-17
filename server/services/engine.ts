@@ -55,9 +55,9 @@ export interface BankTransferConfig {
 }
 
 export const DEFAULT_BANK_TRANSFER_CONFIG: BankTransferConfig = {
-  accountName: 'GEN V TECHNOLOGIES',
-  bankName: 'Example Bank',
-  accountNumber: '0123456789',
+  accountName: 'House Of Creations Business Network',
+  bankName: 'Moniepoint',
+  accountNumber: '6289509752',
   instructions:
     'Make payment to the bank account displayed above. After completing your transfer, upload a screenshot of your successful payment for verification.',
 };
@@ -159,19 +159,21 @@ export async function getBankTransferConfig(): Promise<BankTransferConfig> {
   const stored = res.rows[0]?.value_json || {};
   return {
     accountName:
-      process.env.BANK_ACCOUNT_NAME?.trim() ||
       String(stored.accountName || '').trim() ||
+      process.env.BANK_ACCOUNT_NAME?.trim() ||
       DEFAULT_BANK_TRANSFER_CONFIG.accountName,
     bankName:
-      process.env.BANK_NAME?.trim() ||
       String(stored.bankName || '').trim() ||
+      process.env.BANK_NAME?.trim() ||
       DEFAULT_BANK_TRANSFER_CONFIG.bankName,
     accountNumber:
-      process.env.BANK_ACCOUNT_NUMBER?.trim() ||
       String(stored.accountNumber || '').trim() ||
+      process.env.BANK_ACCOUNT_NUMBER?.trim() ||
       DEFAULT_BANK_TRANSFER_CONFIG.accountNumber,
     instructions:
-      String(stored.instructions || '').trim() || DEFAULT_BANK_TRANSFER_CONFIG.instructions,
+      String(stored.instructions || '').trim() ||
+      process.env.BANK_TRANSFER_INSTRUCTIONS?.trim() ||
+      DEFAULT_BANK_TRANSFER_CONFIG.instructions,
   };
 }
 

@@ -137,6 +137,10 @@ async function buildSessionPayload(userId: string) {
        yc.verified_at AS youtube_verified_at,
        yc.subscribers_count,
        yc.videos_count,
+       cg.baseline_subscribers,
+       cg.baseline_videos_count,
+       cg.target_subscribers,
+       cg.monthly_upload_goal,
        pm.pod_id,
        pods.name AS pod_name,
        pods.pod_number,
@@ -166,6 +170,7 @@ async function buildSessionPayload(userId: string) {
      LEFT JOIN creator_profiles cp ON cp.user_id = u.id
      LEFT JOIN niches n ON n.id = cp.primary_niche_id
      LEFT JOIN youtube_channels yc ON yc.user_id = u.id
+     LEFT JOIN creator_goals cg ON cg.user_id = u.id
      LEFT JOIN pod_members pm ON pm.user_id = u.id
      LEFT JOIN pods ON pods.id = pm.pod_id
      WHERE u.id = $1`,
@@ -489,10 +494,10 @@ async function provisionOrAuthenticateGoogleUser(params: {
       [uid, youtubeChannel.subscribersCount, youtubeChannel.videosCount]
     );
 
-    // Advance onboarding step past YouTube verification (Step 2 -> Step 3)
+    // Advance onboarding step past YouTube verification (Step 3 -> Step 4) once Step 2 payment was already completed
     await query(
       `UPDATE profiles
-       SET onboarding_step = GREATEST(onboarding_step, 3),
+       SET onboarding_step = CASE WHEN onboarding_step >= 3 THEN GREATEST(onboarding_step, 4) ELSE onboarding_step END,
            updated_at = NOW()
        WHERE user_id = $1`,
       [uid]
@@ -781,6 +786,78 @@ authRouter.post('/auth/google/init', async (req, res) => {
   });
 });
 
+export function formatPaymentAwaitingApprovalMessage(email: string): string {
+  return `Your payment is awaiting approval. Access to login will be granted as soon as your payment is approved, and you will be notified via the email provided (${email}).`;
+}
+
+export async function checkPendingApprovalLoginGate(userId: string): Promise<{
+  blocked: boolean;
+  email: string;
+  message: string;
+}> {
+  const gateRes = await query<{
+    email: string;
+    onboarding_completed: boolean;
+    membership_status: string;
+    subscription_expires_at: string | null;
+    is_staff: boolean;
+    latest_payment_status: string | null;
+  }>(
+    `SELECT
+       u.email,
+       COALESCE(p.onboarding_completed, FALSE) AS onboarding_completed,
+       COALESCE(cp.membership_status, 'PENDING_VERIFICATION') AS membership_status,
+       cp.subscription_expires_at,
+       EXISTS (
+         SELECT 1 FROM user_roles ur
+         JOIN roles r ON r.id = ur.role_id
+         WHERE ur.user_id = u.id
+           AND r.slug IN ('founder', 'community_admin', 'admin_moderator')
+       ) AS is_staff,
+       (
+         SELECT ps.verification_status
+         FROM payment_submissions ps
+         WHERE ps.user_id = u.id
+         ORDER BY ps.submitted_at DESC
+         LIMIT 1
+       ) AS latest_payment_status
+     FROM users u
+     LEFT JOIN profiles p ON p.user_id = u.id
+     LEFT JOIN creator_profiles cp ON cp.user_id = u.id
+     WHERE u.id = $1`,
+    [userId]
+  );
+
+  const row = gateRes.rows[0];
+  if (!row) {
+    return { blocked: false, email: '', message: '' };
+  }
+
+  const isSubscriptionActive =
+    row.is_staff ||
+    row.membership_status === 'WAIVED' ||
+    (row.membership_status === 'ACTIVE' &&
+      (!row.subscription_expires_at || Date.parse(row.subscription_expires_at) > Date.now()));
+
+  // Allow users who haven't finished onboarding steps 1-5 to resume setup,
+  // and allow REJECTED users to sign in so they can re-upload a corrected receipt.
+  // Block sign-in with the awaiting-approval response once onboarding setup is complete and payment is still awaiting approval!
+  if (
+    row.onboarding_completed &&
+    !isSubscriptionActive &&
+    row.latest_payment_status !== 'REJECTED' &&
+    row.membership_status !== 'REJECTED'
+  ) {
+    return {
+      blocked: true,
+      email: row.email,
+      message: formatPaymentAwaitingApprovalMessage(row.email),
+    };
+  }
+
+  return { blocked: false, email: row.email, message: '' };
+}
+
 // Genuine Google OAuth 2.0 Redirect Callback
 authRouter.get('/auth/google/callback', async (req, res) => {
   const oauthError = String(req.query.error || '').trim();
@@ -837,6 +914,17 @@ authRouter.get('/auth/google/callback', async (req, res) => {
       youtubeChannel: exchanged.youtubeChannel,
       statePayload,
     });
+
+    if (statePayload.intent !== 'verify_youtube') {
+      const gate = await checkPendingApprovalLoginGate(userId);
+      if (gate.blocked) {
+        res.clearCookie('genv_session', { path: '/' });
+        res.redirect(
+          `/?payment_awaiting_approval=1&pending_email=${encodeURIComponent(gate.email)}`
+        );
+        return;
+      }
+    }
 
     const token = await issueFreshSessionToken(res, userId);
     const extra = statePayload.intent === 'verify_youtube' ? '&youtube_verified=1' : '';
@@ -929,6 +1017,20 @@ authRouter.post('/auth/supabase/exchange', async (req, res) => {
         currentUserId: statePayload.currentUserId || req.user?.id,
       },
     });
+
+    if (statePayload.intent !== 'verify_youtube') {
+      const gate = await checkPendingApprovalLoginGate(userId);
+      if (gate.blocked) {
+        res.clearCookie('genv_session', { path: '/' });
+        res.status(403).json({
+          code: 'PAYMENT_AWAITING_APPROVAL',
+          awaitingPaymentApproval: true,
+          email: gate.email,
+          error: gate.message,
+        });
+        return;
+      }
+    }
 
     const token = await issueFreshSessionToken(res, userId);
     const sessionUser = await buildSessionPayload(userId);

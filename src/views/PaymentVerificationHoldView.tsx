@@ -65,10 +65,11 @@ export function PaymentVerificationHoldView({
   const quotes: any[] = plansPayload?.quotes || [];
   const activeQuote = quotes.find((q) => q.plan.code === selectedPlanCode) || quotes[0];
 
+  // Reflect the live Founder-saved bank config (system_settings), not stale hardcoded defaults!
   const bankConfig = plansPayload?.bankTransferConfig || {
-    accountName: 'GEN V TECHNOLOGIES',
-    bankName: 'Example Bank',
-    accountNumber: '0123456789',
+    accountName: 'House Of Creations Business Network',
+    bankName: 'Moniepoint',
+    accountNumber: '6289509752',
     instructions:
       'Make payment to the bank account displayed above. After completing your transfer, upload a screenshot of your successful payment for verification.',
   };
@@ -186,13 +187,15 @@ export function PaymentVerificationHoldView({
                 </div>
                 <div>
                   <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-amber-500/15 text-amber-300 border border-amber-500/30 mb-2">
-                    Status: Pending Verification
+                    Status: Payment Awaiting Approval
                   </span>
                   <h1 className="text-xl sm:text-2xl font-extrabold text-white">
-                    Payment Under Verification
+                    Payment Awaiting Approval
                   </h1>
                   <p className="text-sm text-slate-300 mt-2 leading-relaxed">
-                    Your payment is still under verification. You will receive access to your Gen V account once your payment has been confirmed.
+                    Your payment is awaiting approval. Access to login will be granted as soon as your payment is
+                    approved, and you will be notified via the email provided (
+                    <strong className="text-white">{user?.email}</strong>).
                   </p>
                 </div>
               </div>
@@ -225,7 +228,7 @@ export function PaymentVerificationHoldView({
               <div className="p-4 rounded-2xl bg-slate-950/60 border border-slate-800/80 text-xs text-slate-400 flex items-start gap-2.5">
                 <ShieldCheck className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
                 <span>
-                  Your onboarding profile and YouTube channel details are saved. As soon as a Founder approves your payment receipt, your Pod placement, daily assignments, and Creator Dashboard unlock automatically.
+                  Your onboarding profile and YouTube channel details are saved. As soon as a Founder approves your payment receipt, your Pod placement, daily assignments, and Creator Dashboard unlock automatically — login access will be granted immediately and you will be notified via the email provided ({user?.email}).
                 </span>
               </div>
 

@@ -1,8 +1,22 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
+import ws from 'ws';
 import { isExternalDatabaseConfigured } from '../db/client.js';
 
 let cachedAdminClient: SupabaseClient | null = null;
 let cachedAnonClient: SupabaseClient | null = null;
+
+// Node.js < 22 lacks native WebSocket support, which @supabase/supabase-js
+// requires for its Realtime client. Provide the `ws` package as the transport
+// when running on Node 20 (local dev + Vercel serverless).
+function buildClientOptions(): Record<string, unknown> {
+  return {
+    auth: {
+      persistSession: false,
+      autoRefreshToken: false,
+    },
+    realtime: { transport: ws },
+  };
+}
 
 export function getSupabaseUrl(): string {
   return (
@@ -39,12 +53,7 @@ export function getSupabaseAdminClient(): SupabaseClient | null {
   const serviceKey = getSupabaseServiceRoleKey();
   if (!url || !serviceKey) return null;
   if (!cachedAdminClient) {
-    cachedAdminClient = createClient(url, serviceKey, {
-      auth: {
-        persistSession: false,
-        autoRefreshToken: false,
-      },
-    });
+    cachedAdminClient = createClient(url, serviceKey, buildClientOptions());
   }
   return cachedAdminClient;
 }
@@ -54,12 +63,7 @@ export function getSupabaseAnonClient(): SupabaseClient | null {
   const anonKey = getSupabaseAnonKey();
   if (!url || !anonKey) return null;
   if (!cachedAnonClient) {
-    cachedAnonClient = createClient(url, anonKey, {
-      auth: {
-        persistSession: false,
-        autoRefreshToken: false,
-      },
-    });
+    cachedAnonClient = createClient(url, anonKey, buildClientOptions());
   }
   return cachedAnonClient;
 }
