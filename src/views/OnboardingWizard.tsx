@@ -370,17 +370,17 @@ export function OnboardingWizard({
         method: 'POST',
         body: JSON.stringify({ channelInput: channelUrl.trim() }),
       });
-      if (res?.channel) {
-        if (res.channel.title) setChannelName(res.channel.title);
-        if (res.channel.customUrl) setChannelHandle(res.channel.customUrl);
-        if (res.channel.canonicalUrl) setChannelUrl(res.channel.canonicalUrl);
-        if (typeof res.channel.subscriberCount === 'number') {
-          setBaselineSubscribers(String(res.channel.subscriberCount));
+      if (res?.found) {
+        if (res.channelName) setChannelName(res.channelName);
+        if (res.channelHandle) setChannelHandle(res.channelHandle);
+        if (res.channelUrl) setChannelUrl(res.channelUrl);
+        if (typeof res.subscribersCount === 'number') {
+          setBaselineSubscribers(String(res.subscribersCount));
         }
-        if (typeof res.channel.videoCount === 'number') {
-          setBaselineVideosCount(String(res.channel.videoCount));
+        if (typeof res.videosCount === 'number') {
+          setBaselineVideosCount(String(res.videosCount));
         }
-        setNotice(`Found YouTube channel: ${res.channel.title}`);
+        setNotice(`Found YouTube channel: ${res.channelName}`);
       }
     } catch (err: any) {
       setError(err.message);
