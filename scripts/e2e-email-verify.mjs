@@ -30,12 +30,20 @@ import pg from 'pg';
 const BASE = (process.argv[2] || 'http://127.0.0.1:3000').replace(/\/$/, '');
 const FOUNDER_EMAIL = process.env.E2E_FOUNDER_EMAIL || 'olaniyipaul18@gmail.com';
 const FOUNDER_PASSWORD = process.env.E2E_FOUNDER_PASSWORD || '';
-const JWT_SECRET =
-  process.env.JWT_SECRET ||
-  'REMOVED_EXPOSED_JWT_SECRET';
-const DATABASE_URL =
-  process.env.DATABASE_URL ||
-  'REMOVED_EXPOSED_POSTGRES_URI';
+const JWT_SECRET = process.env.JWT_SECRET;
+if (!JWT_SECRET) {
+  console.error(
+    'Error: JWT_SECRET environment variable is required. Set it before running this script.'
+  );
+  process.exit(1);
+}
+const DATABASE_URL = process.env.DATABASE_URL;
+if (!DATABASE_URL) {
+  console.error(
+    'Error: DATABASE_URL environment variable is required (postgresql://user:password@host/db). Set it before running this script.'
+  );
+  process.exit(1);
+}
 
 const dbPool = new pg.Pool({ connectionString: DATABASE_URL, ssl: { rejectUnauthorized: false } });
 
