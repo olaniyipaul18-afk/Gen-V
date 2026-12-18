@@ -1,9 +1,7 @@
 import { query } from '../db/client.js';
-import { sendLeaderNotificationEmail } from './emailTemplates.js';
-import { resolveProductionOrigin } from './youtube.js';
 
 interface LeaderNotificationConfig {
-  /** Event types that leaders should be notified about by email. Empty/undefined = all. */
+  /** Event types that leaders should be notified about (in-app). Empty/undefined = all. */
   eventTypes: string[];
   /** Explicit recipient user IDs. Empty/undefined = all founders + admins. */
   recipientUserIds: string[];
@@ -43,7 +41,7 @@ export async function updateLeaderNotificationConfig(
   };
   await query(
     `INSERT INTO system_settings (key, value_json, description, updated_by, updated_at)
-     VALUES ($1, $2::jsonb, 'Configurable leadership email notification recipients and event types', $3, NOW())
+     VALUES ($1, $2::jsonb, 'Configurable leadership in-app notification recipients and event types', $3, NOW())
      ON CONFLICT (key) DO UPDATE SET
        value_json = EXCLUDED.value_json,
        updated_by = $3,
@@ -57,7 +55,7 @@ export async function getLeaderNotificationConfig(): Promise<LeaderNotificationC
   return readConfig();
 }
 
-/** Resolve the set of leadership user IDs that should receive a given event's email. */
+/** Resolve the set of leadership user IDs that should receive a given event's in-app notification. */
 export async function resolveLeaderRecipients(eventType: string): Promise<
   Array<{ user_id: string; email: string; display_name: string }>
 > {
@@ -89,7 +87,16 @@ export async function resolveLeaderRecipients(eventType: string): Promise<
   return res.rows;
 }
 
-/** Dispatch leader notification emails for an event. Safe to call from any workflow. */
+/**
+ * Dispatch leader notifications for an event.
+ *
+ * Leader/founder alerts are delivered as IN-APP notifications on the Founders
+ * Portal (bell drawer) — NOT via email. This keeps automated platform emails
+ * (waitlist confirmations, payment verification emails, etc.) reserved for the
+ * recipients who need them, avoiding unnecessary multi-recipient email bursts.
+ *
+ * Safe to call from any workflow.
+ */
 export async function notifyLeaders(params: {
   eventType: string;
   eventLabel: string;
@@ -105,18 +112,17 @@ export async function notifyLeaders(params: {
   }
 
   const recipients = await resolveLeaderRecipients(params.eventType);
-  const origin = resolveProductionOrigin(params.appOrigin || 'https://gen-v-nine.vercel.app');
   const results: Array<{ to: string; status: string }> = [];
 
   for (const r of recipients) {
-    const res = await sendLeaderNotificationEmail({
-      toEmail: r.email,
-      leaderName: r.display_name || r.email.split('@')[0],
-      eventLabel: params.eventLabel,
-      details: params.details,
-      appOrigin: origin,
-    });
-    results.push({ to: r.email, status: res.status });
+    // Leader alerts are in-app notifications only — no email is sent.
+    const actionTab = params.eventType.startsWith('payment') ? 'payments' : 'dashboard';
+    await query(
+      `INSERT INTO notifications (user_id, notif_type, title, body, action_tab)
+       VALUES ($1, 'LEADER_ALERT', $2, $3, $4)`,
+      [r.user_id, params.eventLabel, params.details, actionTab]
+    );
+    results.push({ to: r.email, status: 'IN_APP_NOTIFICATION' });
   }
 
   return results;

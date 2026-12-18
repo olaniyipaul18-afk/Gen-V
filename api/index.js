@@ -283,7 +283,7 @@ ALTER TABLE reports ADD CONSTRAINT reports_status_check
 
 ALTER TABLE notifications DROP CONSTRAINT IF EXISTS notifications_notif_type_check;
 ALTER TABLE notifications ADD CONSTRAINT notifications_notif_type_check
-  CHECK (notif_type IN ('DAILY_ASSIGNMENTS', 'DEADLINE_APPROACHING', 'MILESTONE_REACHED', 'WEEKLY_COMMITMENT', 'ACCOUNT_STATUS', 'ADMIN_MESSAGE', 'POD_ALERT', 'POD_ROTATION', 'REPORT_TAGGED', 'BROADCAST_APPROVAL', 'REFERRAL_REWARD', 'EVENT_REMINDER'));
+  CHECK (notif_type IN ('DAILY_ASSIGNMENTS', 'DEADLINE_APPROACHING', 'MILESTONE_REACHED', 'WEEKLY_COMMITMENT', 'ACCOUNT_STATUS', 'ADMIN_MESSAGE', 'POD_ALERT', 'POD_ROTATION', 'REPORT_TAGGED', 'BROADCAST_APPROVAL', 'REFERRAL_REWARD', 'EVENT_REMINDER', 'LEADER_ALERT'));
 
 ALTER TABLE messages ADD COLUMN IF NOT EXISTS approval_status TEXT NOT NULL DEFAULT 'PENDING_APPROVAL';
 ALTER TABLE messages ADD COLUMN IF NOT EXISTS approved_by_founder_id UUID REFERENCES users(id) ON DELETE SET NULL;
@@ -3554,49 +3554,6 @@ async function sendPasswordResetEmail(params) {
     relatedEntityId: params.userId
   });
 }
-async function sendLeaderNotificationEmail(params) {
-  const name = params.leaderName?.trim() || "Leader";
-  const origin = resolveProductionOrigin(params.appOrigin || DEFAULT_ORIGIN);
-  const subject = `GEN V Leadership Alert: ${params.eventLabel}`;
-  const text = [
-    `Hi ${name},`,
-    "",
-    `A new GEN V leadership notification: ${params.eventLabel}.`,
-    "",
-    params.details,
-    "",
-    `Open the dashboard to review: ${origin}`,
-    "",
-    "\u2014 The Gen V Team"
-  ].join("\n");
-  const bodyHtml = `
-    <p style="margin:0 0 14px;">Hi <strong style="color:#ffffff;">${escapeHtml2(name)}</strong>,</p>
-    <div style="padding:16px 18px;border-radius:14px;background-color:#1c1917;border:1px solid #f59e0b55;margin:14px 0 18px;">
-      <div style="font-size:12px;font-weight:800;text-transform:uppercase;letter-spacing:0.5px;color:#fbbf24;margin-bottom:6px;">
-        Leadership Notification
-      </div>
-      <div style="color:#fde68a;font-size:13.5px;line-height:1.6;">
-        <strong>${escapeHtml2(params.eventLabel)}</strong>
-      </div>
-    </div>
-    <p style="margin:0 0 14px;">${escapeHtml2(params.details)}</p>
-  `;
-  return sendTrackedEmail({
-    to: params.toEmail,
-    subject,
-    text,
-    html: wrapGenVEmailHtml({
-      badgeText: "Leadership",
-      badgeColor: "#d97706",
-      heading: `GEN V Leadership Alert: ${params.eventLabel}`,
-      bodyHtml,
-      ctaLabel: "Open Dashboard",
-      ctaUrl: origin
-    }),
-    template: "LEADER_NOTIFICATION",
-    idempotencyKey: buildIdempotencyKey("leader_notification", [params.toEmail, params.eventLabel, params.details])
-  });
-}
 async function sendBroadcastEmail(params) {
   const name = params.recipientName?.trim() || "Creator";
   const subject = `[GEN V Broadcast] ${params.subject}`;
@@ -4928,7 +4885,7 @@ async function updateLeaderNotificationConfig(patch, founderUserId) {
   };
   await query(
     `INSERT INTO system_settings (key, value_json, description, updated_by, updated_at)
-     VALUES ($1, $2::jsonb, 'Configurable leadership email notification recipients and event types', $3, NOW())
+     VALUES ($1, $2::jsonb, 'Configurable leadership in-app notification recipients and event types', $3, NOW())
      ON CONFLICT (key) DO UPDATE SET
        value_json = EXCLUDED.value_json,
        updated_by = $3,
@@ -4970,17 +4927,15 @@ async function notifyLeaders(params) {
     return [];
   }
   const recipients = await resolveLeaderRecipients(params.eventType);
-  const origin = resolveProductionOrigin(params.appOrigin || "https://gen-v-nine.vercel.app");
   const results = [];
   for (const r of recipients) {
-    const res = await sendLeaderNotificationEmail({
-      toEmail: r.email,
-      leaderName: r.display_name || r.email.split("@")[0],
-      eventLabel: params.eventLabel,
-      details: params.details,
-      appOrigin: origin
-    });
-    results.push({ to: r.email, status: res.status });
+    const actionTab = params.eventType.startsWith("payment") ? "payments" : "dashboard";
+    await query(
+      `INSERT INTO notifications (user_id, notif_type, title, body, action_tab)
+       VALUES ($1, 'LEADER_ALERT', $2, $3, $4)`,
+      [r.user_id, params.eventLabel, params.details, actionTab]
+    );
+    results.push({ to: r.email, status: "IN_APP_NOTIFICATION" });
   }
   return results;
 }
@@ -10073,12 +10028,44 @@ foundersRouter.put("/founders/config/leader-notifications", async (req, res) => 
     "UPDATE_LEADER_NOTIFICATION_CONFIG",
     null,
     "system_settings",
-    `Updated leadership email notification settings (${next.recipientUserIds.length} explicit recipients, ${next.eventTypes.length} event types)`
+    `Updated leadership in-app notification settings (${next.recipientUserIds.length} explicit recipients, ${next.eventTypes.length} event types)`
   );
   res.json({
     config: next,
-    message: "Leadership email notification settings saved."
+    message: "Leadership in-app notification settings saved."
   });
+});
+foundersRouter.get("/founders/notifications", async (req, res) => {
+  const founderId = req.founderUser.id;
+  const notifs = await query(
+    `SELECT id, notif_type, title, body, action_tab, is_read, created_at
+     FROM notifications
+     WHERE user_id = $1
+     ORDER BY created_at DESC
+     LIMIT 50`,
+    [founderId]
+  );
+  const unread = await query(
+    `SELECT COUNT(*)::text AS count FROM notifications WHERE user_id = $1 AND is_read = FALSE`,
+    [founderId]
+  );
+  res.json({
+    notifications: notifs.rows,
+    unreadCount: Number(unread.rows[0]?.count || 0)
+  });
+});
+foundersRouter.post("/founders/notifications/read-all", async (req, res) => {
+  const founderId = req.founderUser.id;
+  await query(`UPDATE notifications SET is_read = TRUE WHERE user_id = $1`, [founderId]);
+  res.json({ ok: true });
+});
+foundersRouter.post("/founders/notifications/:id/read", async (req, res) => {
+  const founderId = req.founderUser.id;
+  await query(`UPDATE notifications SET is_read = TRUE WHERE id = $1 AND user_id = $2`, [
+    req.params.id,
+    founderId
+  ]);
+  res.json({ ok: true });
 });
 foundersRouter.post("/founders/admins/create", async (req, res) => {
   const founderId = req.founderUser.id;

@@ -2197,13 +2197,50 @@ foundersRouter.put('/founders/config/leader-notifications', async (req, res) => 
     'UPDATE_LEADER_NOTIFICATION_CONFIG',
     null,
     'system_settings',
-    `Updated leadership email notification settings (${next.recipientUserIds.length} explicit recipients, ${next.eventTypes.length} event types)`
+    `Updated leadership in-app notification settings (${next.recipientUserIds.length} explicit recipients, ${next.eventTypes.length} event types)`
   );
 
   res.json({
     config: next,
-    message: 'Leadership email notification settings saved.',
+    message: 'Leadership in-app notification settings saved.',
   });
+});
+
+// In-App Leader Alerts — Founders Portal notification inbox
+// (Leader alerts are delivered in-app only; no email is sent to leaders.)
+foundersRouter.get('/founders/notifications', async (req, res) => {
+  const founderId = req.founderUser!.id;
+  const notifs = await query<any>(
+    `SELECT id, notif_type, title, body, action_tab, is_read, created_at
+     FROM notifications
+     WHERE user_id = $1
+     ORDER BY created_at DESC
+     LIMIT 50`,
+    [founderId]
+  );
+  const unread = await query<{ count: string }>(
+    `SELECT COUNT(*)::text AS count FROM notifications WHERE user_id = $1 AND is_read = FALSE`,
+    [founderId]
+  );
+  res.json({
+    notifications: notifs.rows,
+    unreadCount: Number(unread.rows[0]?.count || 0),
+  });
+});
+
+foundersRouter.post('/founders/notifications/read-all', async (req, res) => {
+  const founderId = req.founderUser!.id;
+  await query(`UPDATE notifications SET is_read = TRUE WHERE user_id = $1`, [founderId]);
+  res.json({ ok: true });
+});
+
+foundersRouter.post('/founders/notifications/:id/read', async (req, res) => {
+  const founderId = req.founderUser!.id;
+  await query(`UPDATE notifications SET is_read = TRUE WHERE id = $1 AND user_id = $2`, [
+    req.params.id,
+    founderId,
+  ]);
+  res.json({ ok: true });
 });
 
 // Create & Appoint New Admin Account (Part 5 — Pre-authorizes Google OAuth Email with Admin Role)

@@ -119,6 +119,12 @@ export function FoundersPortalView({ onExitPortal }: FoundersPortalProps) {
   const [leaderNotifyBusy, setLeaderNotifyBusy] = useState(false);
   const [leaderNotifyMsg, setLeaderNotifyMsg] = useState<string>('');
 
+  // In-App Leader Alerts (notification bell + drawer) — no leader alert emails
+  const [notifsOpen, setNotifsOpen] = useState(false);
+  const [notifsList, setNotifsList] = useState<any[]>([]);
+  const [notifUnreadCount, setNotifUnreadCount] = useState(0);
+  const [notifBusy, setNotifBusy] = useState(false);
+
   // Create / Appoint New Admin state
   const [newAdminName, setNewAdminName] = useState('');
   const [newAdminEmail, setNewAdminEmail] = useState('');
@@ -223,6 +229,29 @@ export function FoundersPortalView({ onExitPortal }: FoundersPortalProps) {
     }
   }
 
+  async function loadNotifications() {
+    try {
+      const res = await foundersApiFetch('/founders/notifications');
+      setNotifsList(res.notifications || []);
+      setNotifUnreadCount(Number(res.unreadCount || 0));
+    } catch {
+      // ignore — notifications are non-critical
+    }
+  }
+
+  async function handleMarkAllNotificationsRead() {
+    setNotifBusy(true);
+    try {
+      await foundersApiFetch('/founders/notifications/read-all', { method: 'POST' });
+      setNotifUnreadCount(0);
+      setNotifsList((prev) => prev.map((n) => ({ ...n, is_read: true })));
+    } catch {
+      // ignore
+    } finally {
+      setNotifBusy(false);
+    }
+  }
+
   async function refreshSetupStatus() {
     try {
       const st = await foundersApiFetch('/founders/auth/setup-status');
@@ -246,6 +275,7 @@ export function FoundersPortalView({ onExitPortal }: FoundersPortalProps) {
       .then(async (res) => {
         setFounder(res.founder);
         await loadOverview();
+        await loadNotifications();
       })
       .catch(() => {
         setStoredFoundersToken(null);
@@ -1068,7 +1098,26 @@ export function FoundersPortalView({ onExitPortal }: FoundersPortalProps) {
           </span>
           <button
             type="button"
-            onClick={loadOverview}
+            onClick={() => {
+              loadNotifications();
+              setNotifsOpen(true);
+            }}
+            className="p-2 rounded-lg border border-slate-800 text-slate-300 hover:text-white relative"
+            title="Notifications"
+          >
+            <Bell className="w-4 h-4" />
+            {notifUnreadCount > 0 && (
+              <span className="absolute -top-1 -right-1 min-w-[16px] h-4 px-1 rounded-full bg-rose-500 text-white text-[10px] font-bold flex items-center justify-center">
+                {notifUnreadCount > 9 ? '9+' : notifUnreadCount}
+              </span>
+            )}
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              loadOverview();
+              loadNotifications();
+            }}
             className="p-2 rounded-lg border border-slate-800 text-slate-300 hover:text-white"
             title="Refresh"
           >
@@ -2237,7 +2286,7 @@ export function FoundersPortalView({ onExitPortal }: FoundersPortalProps) {
               </div>
             </form>
 
-            {/* Founder/Admin Leader Notifications — internal alerts on platform activity */}
+            {/* Founder/Admin Leader Notifications — internal alerts delivered in-app on the Founders Portal */}
             <form
               onSubmit={handleSaveLeaderNotifications}
               className="p-6 rounded-2xl border border-amber-500/35 bg-[#11131C] space-y-4 studio-surface"
@@ -2247,7 +2296,8 @@ export function FoundersPortalView({ onExitPortal }: FoundersPortalProps) {
                   <Bell className="w-4 h-4 text-amber-400" /> Leader Notification Recipients
                 </h2>
                 <p className="text-xs text-slate-400 mt-0.5">
-                  Choose which platform events notify Founders and Admins by email, and which specific leaders receive them.
+                  Choose which platform events notify Founders and Admins in-app on the Founders Portal (bell alert), and which specific leaders receive them.
+                  No leader alert emails are sent — alerts appear on the portal notification bell only.
                   By default, Founders and Admin-tier accounts receive notifications for the events below.
                 </p>
               </div>
@@ -2620,6 +2670,71 @@ export function FoundersPortalView({ onExitPortal }: FoundersPortalProps) {
                 </div>
               </div>
             )}
+          </div>
+        </div>
+      )}
+
+      {/* In-App Leader Alerts drawer — leader notifications are delivered here, not via email */}
+      {notifsOpen && (
+        <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex justify-end">
+          <div className="w-full max-w-md bg-[#11131C] border-l border-slate-800 h-full flex flex-col studio-surface">
+            <div className="p-5 border-b border-slate-800 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Bell className="w-4 h-4 text-amber-400" />
+                <h2 className="text-base font-semibold">Leader Alerts</h2>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  onClick={handleMarkAllNotificationsRead}
+                  disabled={notifBusy || notifUnreadCount === 0}
+                  className="text-xs font-medium text-amber-400 hover:underline disabled:opacity-40"
+                >
+                  Mark all read
+                </button>
+                <button
+                  onClick={() => setNotifsOpen(false)}
+                  className="p-1.5 rounded-lg text-slate-400 hover:text-white"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-5 space-y-2.5">
+              {notifsList.length === 0 ? (
+                <div className="text-center text-xs text-slate-500 py-10">
+                  No notifications yet.
+                </div>
+              ) : (
+                notifsList.map((n: any) => (
+                  <div
+                    key={n.id}
+                    onClick={() => {
+                      if (n.action_tab && n.action_tab !== 'notifications') {
+                        const mappedTab =
+                          n.action_tab === 'payments' ? 'payments' : 'overview';
+                        setTab(mappedTab);
+                        setNotifsOpen(false);
+                      }
+                    }}
+                    className={`p-3.5 rounded-xl border text-xs cursor-pointer transition ${
+                      n.is_read
+                        ? 'border-slate-800 bg-slate-950/50 text-slate-400 studio-surface-muted'
+                        : 'border-amber-500/35 bg-amber-500/10 text-slate-100'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between mb-1">
+                      <span className="font-medium text-amber-400">{n.notif_type}</span>
+                      <span className="text-[10px] text-slate-500">
+                        {new Date(n.created_at).toLocaleString()}
+                      </span>
+                    </div>
+                    <div className="font-semibold text-sm">{n.title}</div>
+                    <div className="text-xs mt-0.5 leading-relaxed">{n.body}</div>
+                  </div>
+                ))
+              )}
+            </div>
           </div>
         </div>
       )}
