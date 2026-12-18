@@ -40,6 +40,16 @@ import { PodLeaderStudioView } from './views/PodLeaderStudioView';
 import { AdminDashboardView } from './views/AdminDashboardView';
 import { ProfileAndRulesView } from './views/ProfileAndRulesView';
 import { FoundersPortalView } from './views/FoundersPortalView';
+import { PrivacyPolicyView } from './views/PrivacyPolicyView';
+import { TermsOfServiceView } from './views/TermsOfServiceView';
+
+function isPrivacyPolicyRoutePath(): boolean {
+  return window.location.pathname.replace(/\/+$/, '').toLowerCase() === '/privacy-policy';
+}
+
+function isTermsRoutePath(): boolean {
+  return window.location.pathname.replace(/\/+$/, '').toLowerCase() === '/terms';
+}
 
 function isFoundersRoutePath(): boolean {
   const path = window.location.pathname.replace(/\/+$/, '');
@@ -125,6 +135,26 @@ export function App() {
       // ignore
     }
   }, [theme]);
+
+  // Update the document title for public legal pages (SEO)
+  useEffect(() => {
+    const setTitle = (title: string) => {
+      document.title = title;
+    };
+    if (isPrivacyPolicyRoutePath()) {
+      setTitle('Privacy Policy — Gen V');
+      return;
+    }
+    if (isTermsRoutePath()) {
+      setTitle('Terms of Service — Gen V');
+      return;
+    }
+    if (isFoundersRoutePath()) {
+      setTitle('Founders Portal — Gen V');
+      return;
+    }
+    setTitle('Gen V — YouTube Creator Community & Growth OS');
+  }, []);
 
   const loadPublicOverview = useCallback(async () => {
     try {
@@ -304,6 +334,24 @@ export function App() {
           window.history.replaceState({}, '', window.location.pathname + '#reality');
           setPasswordResetActive(false);
         }}
+      />
+    );
+  }
+
+  // Public legal pages — accessible with or without an account.
+  if (isPrivacyPolicyRoutePath()) {
+    return (
+      <PrivacyPolicyView
+        theme={theme}
+        onToggleTheme={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
+      />
+    );
+  }
+  if (isTermsRoutePath()) {
+    return (
+      <TermsOfServiceView
+        theme={theme}
+        onToggleTheme={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
       />
     );
   }

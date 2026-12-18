@@ -6939,6 +6939,25 @@ communityRouter.post("/community/threads/:id/like", requireActiveSubscription, a
   ]);
   res.json({ ok: true });
 });
+communityRouter.get("/public/terms", async (_req, res) => {
+  try {
+    const rulesRes = await query(
+      `SELECT id, version, section_code, title, body, published_at
+       FROM community_rules
+       WHERE is_active = TRUE
+       ORDER BY section_code ASC`
+    );
+    const rules = rulesRes.rows;
+    const versions = Array.from(new Set(rules.map((r) => r.version)));
+    res.json({
+      rules,
+      version: versions[0] || "v1.0",
+      lastUpdated: rules[0]?.published_at || null
+    });
+  } catch (err) {
+    res.status(500).json({ error: "Could not load Terms of Service content." });
+  }
+});
 
 // server/routes/podLeader.ts
 import { Router as Router5 } from "express";

@@ -209,3 +209,26 @@ communityRouter.post('/community/threads/:id/like', requireActiveSubscription, a
   ]);
   res.json({ ok: true });
 });
+
+// Public Terms of Service — serves the same community_rules as the dashboard
+// Rules drawer, so the public TOS and dashboard rules stay synchronized.
+communityRouter.get('/public/terms', async (_req, res) => {
+  try {
+    const rulesRes = await query<any>(
+      `SELECT id, version, section_code, title, body, published_at
+       FROM community_rules
+       WHERE is_active = TRUE
+       ORDER BY section_code ASC`
+    );
+    const rules = rulesRes.rows;
+    // Group by version for the public page
+    const versions = Array.from(new Set(rules.map((r) => r.version)));
+    res.json({
+      rules,
+      version: versions[0] || 'v1.0',
+      lastUpdated: rules[0]?.published_at || null,
+    });
+  } catch (err: any) {
+    res.status(500).json({ error: 'Could not load Terms of Service content.' });
+  }
+});
