@@ -3134,7 +3134,7 @@ function wrapGenVEmailHtml(params) {
 }
 async function sendWelcomeAwaitingApprovalEmail(params) {
   const name = params.creatorName?.trim() || "Creator";
-  const origin = resolveProductionOrigin(params.appOrigin || "https://gen-v-nine.vercel.app");
+  const origin = resolveProductionOrigin(params.appOrigin || "https://joingenv.com");
   const planSummary = params.planLabel && params.amountNgn ? `${params.planLabel} (\u20A6${Number(params.amountNgn).toLocaleString()})` : params.planLabel || "GEN V Membership";
   const subject = "Welcome to Gen V \u2014 Your Payment Is Awaiting Verification";
   const text = [
@@ -3187,7 +3187,7 @@ async function sendWelcomeAwaitingApprovalEmail(params) {
 }
 async function sendPaymentApprovedEmail(params) {
   const name = params.creatorName?.trim() || "Creator";
-  const origin = resolveProductionOrigin(params.appOrigin || "https://gen-v-nine.vercel.app");
+  const origin = resolveProductionOrigin(params.appOrigin || "https://joingenv.com");
   const formattedAmount = `\u20A6${Number(params.amountNgn || 0).toLocaleString()}`;
   const subject = "Your Gen V Payment Has Been Verified \u2014 You're In!";
   const text = [
@@ -3232,7 +3232,7 @@ async function sendPaymentApprovedEmail(params) {
   });
 }
 async function sendFounderTestEmail(params) {
-  const origin = resolveProductionOrigin(params.appOrigin || "https://gen-v-nine.vercel.app");
+  const origin = resolveProductionOrigin(params.appOrigin || "https://joingenv.com");
   const subject = "GEN V Email Notification Test \u2014 Connected Successfully";
   const text = `Your GEN V outbound email notifications are live and working properly on ${origin}. Creators will now automatically receive Welcome + Awaiting Approval and Payment Approved emails.`;
   const bodyHtml = `
@@ -3344,7 +3344,7 @@ async function sendTrackedEmail(params) {
 function escapeHtml2(raw) {
   return String(raw || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
 }
-var DEFAULT_ORIGIN = "https://gen-v-nine.vercel.app";
+var DEFAULT_ORIGIN = "https://joingenv.com";
 async function sendWaitlistConfirmationEmail(params) {
   const name = params.fullName?.trim() || "there";
   const origin = resolveProductionOrigin(params.appOrigin || DEFAULT_ORIGIN);
@@ -4583,7 +4583,7 @@ function hashResetToken(token) {
 }
 function resolveAppOrigin(req) {
   const proto = String(req.headers["x-forwarded-proto"] || req.protocol || "https").split(",")[0].trim();
-  const host = String(req.headers["x-forwarded-host"] || req.headers.host || "gen-v-nine.vercel.app").split(",")[0].trim();
+  const host = String(req.headers["x-forwarded-host"] || req.headers.host || "joingenv.com").split(",")[0].trim();
   return `${proto}://${host}`;
 }
 authRouter.post("/auth/password/forgot", async (req, res) => {
@@ -5615,7 +5615,7 @@ onboardingRouter.post("/onboarding/step", requireAuth, async (req, res) => {
       [userId]
     );
     const proto = String(req.headers["x-forwarded-proto"] || req.protocol || "https").split(",")[0].trim();
-    const host = String(req.headers["x-forwarded-host"] || req.headers.host || "gen-v-nine.vercel.app").split(",")[0].trim();
+    const host = String(req.headers["x-forwarded-host"] || req.headers.host || "joingenv.com").split(",")[0].trim();
     const appOrigin = resolveProductionOrigin(`${proto}://${host}`);
     const activitiesFrozen = await isActivitiesFrozen();
     const welcomeDispatch = await sendAccountWelcomeEmail({
@@ -9358,7 +9358,7 @@ foundersRouter.post("/founders/broadcasts/:id/decide", async (req, res) => {
   let broadcastEmailsFailed = 0;
   if (msg.email_delivery === "email" || msg.email_delivery === "both") {
     const origin = resolveProductionOrigin(
-      `${String(req.headers["x-forwarded-proto"] || req.protocol || "https").split(",")[0].trim()}://${String(req.headers["x-forwarded-host"] || req.headers.host || "gen-v-nine.vercel.app").split(",")[0].trim()}`
+      `${String(req.headers["x-forwarded-proto"] || req.protocol || "https").split(",")[0].trim()}://${String(req.headers["x-forwarded-host"] || req.headers.host || "joingenv.com").split(",")[0].trim()}`
     );
     const recipEmails = await query(
       `SELECT u.id AS user_id, u.email, p.display_name
@@ -9729,7 +9729,7 @@ foundersRouter.post("/founders/payments/:submissionId/approve", async (req, res)
       await recalculateLeaderboards();
     }
     const proto = String(req.headers["x-forwarded-proto"] || req.protocol || "https").split(",")[0].trim();
-    const host = String(req.headers["x-forwarded-host"] || req.headers.host || "gen-v-nine.vercel.app").split(",")[0].trim();
+    const host = String(req.headers["x-forwarded-host"] || req.headers.host || "joingenv.com").split(",")[0].trim();
     const appOrigin = resolveProductionOrigin(`${proto}://${host}`);
     const emailDispatch = await sendPaymentApprovedEmail({
       userId: outcome.submission.user_id,
@@ -9857,7 +9857,7 @@ foundersRouter.post("/founders/payments/:submissionId/reject", async (req, res) 
       { submissionId }
     );
     const rProto = String(req.headers["x-forwarded-proto"] || req.protocol || "https").split(",")[0].trim();
-    const rHost = String(req.headers["x-forwarded-host"] || req.headers.host || "gen-v-nine.vercel.app").split(",")[0].trim();
+    const rHost = String(req.headers["x-forwarded-host"] || req.headers.host || "joingenv.com").split(",")[0].trim();
     const rOrigin = resolveProductionOrigin(`${rProto}://${rHost}`);
     let rejectEmailDispatch = { status: "SKIPPED" };
     try {
@@ -9982,7 +9982,7 @@ foundersRouter.post("/founders/config/email-notifications/test", async (req, res
     return;
   }
   const proto = String(req.headers["x-forwarded-proto"] || req.protocol || "https").split(",")[0].trim();
-  const host = String(req.headers["x-forwarded-host"] || req.headers.host || "gen-v-nine.vercel.app").split(",")[0].trim();
+  const host = String(req.headers["x-forwarded-host"] || req.headers.host || "joingenv.com").split(",")[0].trim();
   const appOrigin = resolveProductionOrigin(`${proto}://${host}`);
   const dispatch = await sendFounderTestEmail({
     founderUserId: founderId,

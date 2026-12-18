@@ -547,7 +547,7 @@ export async function sendWelcomeAwaitingApprovalEmail(params: {
   appOrigin?: string;
 }): Promise<EmailDispatchResult> {
   const name = params.creatorName?.trim() || 'Creator';
-  const origin = resolveProductionOrigin(params.appOrigin || 'https://gen-v-nine.vercel.app');
+  const origin = resolveProductionOrigin(params.appOrigin || 'https://joingenv.com');
   const planSummary =
     params.planLabel && params.amountNgn
       ? `${params.planLabel} (₦${Number(params.amountNgn).toLocaleString()})`
@@ -618,7 +618,7 @@ export async function sendPaymentApprovedEmail(params: {
   appOrigin?: string;
 }): Promise<EmailDispatchResult> {
   const name = params.creatorName?.trim() || 'Creator';
-  const origin = resolveProductionOrigin(params.appOrigin || 'https://gen-v-nine.vercel.app');
+  const origin = resolveProductionOrigin(params.appOrigin || 'https://joingenv.com');
   const formattedAmount = `₦${Number(params.amountNgn || 0).toLocaleString()}`;
 
   const subject = 'Your Gen V Payment Has Been Verified — You\'re In!';
@@ -671,7 +671,7 @@ export async function sendFounderTestEmail(params: {
   toEmail: string;
   appOrigin?: string;
 }): Promise<EmailDispatchResult> {
-  const origin = resolveProductionOrigin(params.appOrigin || 'https://gen-v-nine.vercel.app');
+  const origin = resolveProductionOrigin(params.appOrigin || 'https://joingenv.com');
   const subject = 'GEN V Email Notification Test — Connected Successfully';
   const text = `Your GEN V outbound email notifications are live and working properly on ${origin}. Creators will now automatically receive Welcome + Awaiting Approval and Payment Approved emails.`;
   const bodyHtml = `

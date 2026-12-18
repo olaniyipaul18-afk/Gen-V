@@ -842,7 +842,7 @@ onboardingRouter.post('/onboarding/step', requireAuth, async (req, res) => {
     const proto = String(req.headers['x-forwarded-proto'] || req.protocol || 'https')
       .split(',')[0]
       .trim();
-    const host = String(req.headers['x-forwarded-host'] || req.headers.host || 'gen-v-nine.vercel.app')
+    const host = String(req.headers['x-forwarded-host'] || req.headers.host || 'joingenv.com')
       .split(',')[0]
       .trim();
     const appOrigin = resolveProductionOrigin(`${proto}://${host}`);

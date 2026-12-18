@@ -15,7 +15,7 @@ function escapeHtml(raw: string): string {
     .replace(/'/g, '&#39;');
 }
 
-const DEFAULT_ORIGIN = 'https://gen-v-nine.vercel.app';
+const DEFAULT_ORIGIN = 'https://joingenv.com';
 
 // ---------------------------------------------------------------------------
 // 1. Waitlist Registration Confirmation

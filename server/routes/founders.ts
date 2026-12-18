@@ -1399,7 +1399,7 @@ foundersRouter.post('/founders/broadcasts/:id/decide', async (req, res) => {
   let broadcastEmailsFailed = 0;
   if (msg.email_delivery === 'email' || msg.email_delivery === 'both') {
     const origin = resolveProductionOrigin(
-      `${String(req.headers['x-forwarded-proto'] || req.protocol || 'https').split(',')[0].trim()}://${String(req.headers['x-forwarded-host'] || req.headers.host || 'gen-v-nine.vercel.app').split(',')[0].trim()}`
+      `${String(req.headers['x-forwarded-proto'] || req.protocol || 'https').split(',')[0].trim()}://${String(req.headers['x-forwarded-host'] || req.headers.host || 'joingenv.com').split(',')[0].trim()}`
     );
     const recipEmails = await query<{ user_id: string; email: string; display_name: string }>(
       `SELECT u.id AS user_id, u.email, p.display_name
@@ -1832,7 +1832,7 @@ foundersRouter.post('/founders/payments/:submissionId/approve', async (req, res)
     const proto = String(req.headers['x-forwarded-proto'] || req.protocol || 'https')
       .split(',')[0]
       .trim();
-    const host = String(req.headers['x-forwarded-host'] || req.headers.host || 'gen-v-nine.vercel.app')
+    const host = String(req.headers['x-forwarded-host'] || req.headers.host || 'joingenv.com')
       .split(',')[0]
       .trim();
     const appOrigin = resolveProductionOrigin(`${proto}://${host}`);
@@ -1992,7 +1992,7 @@ foundersRouter.post('/founders/payments/:submissionId/reject', async (req, res) 
     const rProto = String(req.headers['x-forwarded-proto'] || req.protocol || 'https')
       .split(',')[0]
       .trim();
-    const rHost = String(req.headers['x-forwarded-host'] || req.headers.host || 'gen-v-nine.vercel.app')
+    const rHost = String(req.headers['x-forwarded-host'] || req.headers.host || 'joingenv.com')
       .split(',')[0]
       .trim();
     const rOrigin = resolveProductionOrigin(`${rProto}://${rHost}`);
@@ -2139,7 +2139,7 @@ foundersRouter.post('/founders/config/email-notifications/test', async (req, res
   const proto = String(req.headers['x-forwarded-proto'] || req.protocol || 'https')
     .split(',')[0]
     .trim();
-  const host = String(req.headers['x-forwarded-host'] || req.headers.host || 'gen-v-nine.vercel.app')
+  const host = String(req.headers['x-forwarded-host'] || req.headers.host || 'joingenv.com')
     .split(',')[0]
     .trim();
   const appOrigin = resolveProductionOrigin(`${proto}://${host}`);
