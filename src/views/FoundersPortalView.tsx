@@ -60,7 +60,7 @@ export function FoundersPortalView({ onExitPortal }: FoundersPortalProps) {
 
   // Executive tabs (includes dedicated Payment Verification Dashboard!)
   const [tab, setTab] = useState<
-    'payments' | 'overview' | 'broadcasts' | 'users' | 'admins_pods' | 'pricing' | 'logs'
+    'payments' | 'overview' | 'broadcasts' | 'users' | 'admins_pods' | 'pricing' | 'logs' | 'settings'
   >('payments');
   const [data, setData] = useState<any>(null);
   // Launch-hold flag from system_settings (founder-controlled activity freeze).
@@ -124,6 +124,13 @@ export function FoundersPortalView({ onExitPortal }: FoundersPortalProps) {
   const [notifsList, setNotifsList] = useState<any[]>([]);
   const [notifUnreadCount, setNotifUnreadCount] = useState(0);
   const [notifBusy, setNotifBusy] = useState(false);
+
+  // Account / Credentials settings (Founder self-service email + password update)
+  const [curPassword, setCurPassword] = useState('');
+  const [newEmail, setNewEmail] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [credBusy, setCredBusy] = useState(false);
+  const [credMsg, setCredMsg] = useState<string>('');
 
   // Create / Appoint New Admin state
   const [newAdminName, setNewAdminName] = useState('');
@@ -786,6 +793,35 @@ export function FoundersPortalView({ onExitPortal }: FoundersPortalProps) {
     }
   }
 
+  async function handleUpdateCredentials(e: React.FormEvent) {
+    e.preventDefault();
+    setFeedback(null);
+    setErrorMsg(null);
+    setCredMsg('');
+    setCredBusy(true);
+    try {
+      const res = await foundersApiFetch('/founders/account/credentials', {
+        method: 'PUT',
+        body: JSON.stringify({
+          currentPassword: curPassword,
+          newEmail: newEmail || undefined,
+          newPassword: newPassword || undefined,
+        }),
+      });
+      setFeedback(res.message);
+      setCredMsg(res.message);
+      setCurPassword('');
+      setNewEmail('');
+      setNewPassword('');
+      await loadOverview();
+    } catch (e: any) {
+      setErrorMsg(e.message);
+      setCredMsg(e.message);
+    } finally {
+      setCredBusy(false);
+    }
+  }
+
   async function handleSendTestEmail() {
     setFeedback(null);
     setErrorMsg(null);
@@ -1161,6 +1197,7 @@ export function FoundersPortalView({ onExitPortal }: FoundersPortalProps) {
             { id: 'admins_pods', label: 'Admins & 90-Day Pods', icon: Layers },
             { id: 'pricing', label: 'Bank Account, Plans & Referrals', icon: Building2 },
             { id: 'logs', label: 'Founder-Only Escalation & Admin Logs', icon: ShieldAlert },
+            { id: 'settings', label: 'Settings', icon: KeyRound },
           ].map((t) => (
             <button
               key={t.id}
@@ -2673,6 +2710,91 @@ export function FoundersPortalView({ onExitPortal }: FoundersPortalProps) {
           </div>
         </div>
       )}
+
+        {/* TAB: SETTINGS — Founder account credentials (email & password) */}
+        {tab === 'settings' && (
+          <div className="space-y-6">
+            <div className="p-6 rounded-2xl border border-amber-500/35 bg-[#11131C] space-y-4 studio-surface">
+              <div>
+                <h2 className="text-base font-semibold inline-flex items-center gap-2">
+                  <KeyRound className="w-4 h-4 text-amber-400" /> Update Login Credentials
+                </h2>
+                <p className="text-xs text-slate-400 mt-0.5">
+                  Update your Founder Portal login email and/or password. Your current password
+                  is required to confirm the change. Leave a field blank to keep it unchanged.
+                </p>
+              </div>
+
+              <form onSubmit={handleUpdateCredentials} className="space-y-4">
+                <div className="grid sm:grid-cols-2 gap-4">
+                  <label className="block">
+                    <span className="block text-xs font-medium text-slate-300 mb-1.5">
+                      Current Password <span className="text-rose-400">*required</span>
+                    </span>
+                    <input
+                      type="password"
+                      value={curPassword}
+                      onChange={(e) => setCurPassword(e.target.value)}
+                      required
+                      autoComplete="current-password"
+                      className="w-full px-3 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-sm focus:outline-none focus:border-amber-500/60"
+                      placeholder="Enter your current Founder password"
+                    />
+                  </label>
+
+                  <label className="block">
+                    <span className="block text-xs font-medium text-slate-300 mb-1.5">
+                      New Email <span className="text-slate-500">(optional)</span>
+                    </span>
+                    <input
+                      type="email"
+                      value={newEmail}
+                      onChange={(e) => setNewEmail(e.target.value)}
+                      autoComplete="email"
+                      className="w-full px-3 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-sm focus:outline-none focus:border-amber-500/60"
+                      placeholder={founder?.email || 'new-email@example.com'}
+                    />
+                  </label>
+
+                  <label className="block">
+                    <span className="block text-xs font-medium text-slate-300 mb-1.5">
+                      New Password <span className="text-slate-500">(optional, min 10 chars)</span>
+                    </span>
+                    <input
+                      type="password"
+                      value={newPassword}
+                      onChange={(e) => setNewPassword(e.target.value)}
+                      autoComplete="new-password"
+                      className="w-full px-3 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-sm focus:outline-none focus:border-amber-500/60"
+                      placeholder="Leave blank to keep current password"
+                    />
+                  </label>
+                </div>
+
+                <div className="flex items-center gap-3">
+                  <button
+                    type="submit"
+                    disabled={credBusy}
+                    className="px-5 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 disabled:opacity-50 text-slate-950 text-sm font-bold"
+                  >
+                    {credBusy ? 'Saving…' : 'Update Credentials'}
+                  </button>
+                  {credMsg && (
+                    <span
+                      className={`text-xs ${
+                        credMsg.startsWith('Founder login')
+                          ? 'text-emerald-300'
+                          : 'text-rose-400'
+                      }`}
+                    >
+                      {credMsg}
+                    </span>
+                  )}
+                </div>
+              </form>
+            </div>
+          </div>
+        )}
 
       {/* In-App Leader Alerts drawer — leader notifications are delivered here, not via email */}
       {notifsOpen && (
