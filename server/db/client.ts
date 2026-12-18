@@ -349,6 +349,39 @@ ON CONFLICT (key) DO NOTHING;
 INSERT INTO system_settings (key, value_json, description)
 VALUES ('early_access_payment_limit', '{"value":50}', 'Maximum number of early-access creators allowed to pay before the waitlist payment window closes.')
 ON CONFLICT (key) DO NOTHING;
+
+-- Financial Records Archive (NDPA retention: payment/financial records retained
+-- for 6 years after account deletion, with personal identifiers minimized).
+-- This table intentionally has NO foreign key to users(id), so it survives the
+-- account-deletion cascade. Directly-identifying fields (email, bank account
+-- name/number, user_id) are NOT stored here — only the financial facts and the
+-- storage reference to the receipt image (the audit proof).
+CREATE TABLE IF NOT EXISTS financial_records_archive (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  record_kind TEXT NOT NULL CHECK (record_kind IN ('PAYMENT_SUBMISSION', 'SUBSCRIPTION_PAYMENT')),
+  source_table TEXT NOT NULL,
+  source_id UUID NOT NULL,
+  archived_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  plan_code TEXT,
+  plan_label TEXT,
+  duration_days INTEGER,
+  amount_ngn INTEGER,
+  currency TEXT,
+  provider TEXT,
+  reference TEXT,
+  verification_status TEXT,
+  rejection_reason TEXT,
+  submitted_at TIMESTAMPTZ,
+  reviewed_at TIMESTAMPTZ,
+  billing_period_start DATE,
+  billing_period_end DATE,
+  receipt_storage_bucket TEXT,
+  receipt_storage_path TEXT,
+  receipt_file_name TEXT,
+  receipt_mime_type TEXT,
+  receipt_size_bytes INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_financial_records_archive_archived_at ON financial_records_archive (archived_at);
 `;
 
 export async function initializeDatabase(): Promise<void> {

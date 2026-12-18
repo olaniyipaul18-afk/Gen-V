@@ -316,6 +316,39 @@ ON CONFLICT (key) DO NOTHING;
 INSERT INTO system_settings (key, value_json, description)
 VALUES ('early_access_payment_limit', '{"value":50}', 'Maximum number of early-access creators allowed to pay before the waitlist payment window closes.')
 ON CONFLICT (key) DO NOTHING;
+
+-- Financial Records Archive (NDPA retention: payment/financial records retained
+-- for 6 years after account deletion, with personal identifiers minimized).
+-- This table intentionally has NO foreign key to users(id), so it survives the
+-- account-deletion cascade. Directly-identifying fields (email, bank account
+-- name/number, user_id) are NOT stored here \u2014 only the financial facts and the
+-- storage reference to the receipt image (the audit proof).
+CREATE TABLE IF NOT EXISTS financial_records_archive (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  record_kind TEXT NOT NULL CHECK (record_kind IN ('PAYMENT_SUBMISSION', 'SUBSCRIPTION_PAYMENT')),
+  source_table TEXT NOT NULL,
+  source_id UUID NOT NULL,
+  archived_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  plan_code TEXT,
+  plan_label TEXT,
+  duration_days INTEGER,
+  amount_ngn INTEGER,
+  currency TEXT,
+  provider TEXT,
+  reference TEXT,
+  verification_status TEXT,
+  rejection_reason TEXT,
+  submitted_at TIMESTAMPTZ,
+  reviewed_at TIMESTAMPTZ,
+  billing_period_start DATE,
+  billing_period_end DATE,
+  receipt_storage_bucket TEXT,
+  receipt_storage_path TEXT,
+  receipt_file_name TEXT,
+  receipt_mime_type TEXT,
+  receipt_size_bytes INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_financial_records_archive_archived_at ON financial_records_archive (archived_at);
 `;
 async function initializeDatabase() {
   if (initPromise) return initPromise;
@@ -4940,6 +4973,40 @@ async function notifyLeaders(params) {
   return results;
 }
 
+// server/services/retention.ts
+async function archiveFinancialRecords(userId) {
+  let archived = 0;
+  const psResult = await query(
+    `INSERT INTO financial_records_archive
+       (record_kind, source_table, source_id, plan_code, plan_label, duration_days,
+        amount_ngn, currency, verification_status, rejection_reason, submitted_at,
+        reviewed_at, receipt_storage_bucket, receipt_storage_path, receipt_file_name,
+        receipt_mime_type, receipt_size_bytes)
+     SELECT
+       'PAYMENT_SUBMISSION', 'payment_submissions', id, plan_code, plan_label, duration_days,
+        amount_ngn, currency, verification_status, rejection_reason, submitted_at,
+        reviewed_at, receipt_storage_bucket, receipt_storage_path, receipt_file_name,
+        receipt_mime_type, receipt_size_bytes
+     FROM payment_submissions
+     WHERE user_id = $1`,
+    [userId]
+  );
+  archived += psResult.rowCount || 0;
+  const spResult = await query(
+    `INSERT INTO financial_records_archive
+       (record_kind, source_table, source_id, plan_code, duration_days,
+        amount_ngn, currency, provider, reference, billing_period_start, billing_period_end)
+     SELECT
+       'SUBSCRIPTION_PAYMENT', 'subscription_payments', id, plan_code, duration_days,
+        amount_ngn, currency, provider, reference, billing_period_start, billing_period_end
+     FROM subscription_payments
+     WHERE user_id = $1`,
+    [userId]
+  );
+  archived += spResult.rowCount || 0;
+  return archived;
+}
+
 // server/routes/onboarding.ts
 var onboardingRouter = Router2();
 async function computePlanQuote(userId, planCode) {
@@ -5811,9 +5878,16 @@ onboardingRouter.get("/profile/privacy-export", requireAuth, async (req, res) =>
 });
 onboardingRouter.delete("/profile/account", requireAuth, async (req, res) => {
   const userId = req.user.id;
+  try {
+    await archiveFinancialRecords(userId);
+  } catch (e) {
+    console.error("[Account Deletion] Financial record archival failed:", e);
+  }
   await query(`DELETE FROM users WHERE id = $1`, [userId]);
   res.clearCookie("genv_session", { path: "/" });
-  res.json({ message: "Your GEN V account and personal data have been permanently deleted." });
+  res.json({
+    message: "Your GEN V account and personal data have been permanently deleted. Payment and financial records have been retained for legal and accounting purposes in line with our retention policy."
+  });
 });
 
 // server/routes/creator.ts

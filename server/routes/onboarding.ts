@@ -26,6 +26,7 @@ import { sendWelcomeAwaitingApprovalEmail } from '../services/email.js';
 import { sendAccountWelcomeEmail } from '../services/emailTemplates.js';
 import { isActivitiesFrozen } from '../services/engine.js';
 import { notifyLeaders } from '../services/leaderNotifications.js';
+import { archiveFinancialRecords } from '../services/retention.js';
 import { isValidTimezone, validatePhoneNumber } from '../lib/validation.js';
 import { buildSessionPayload, resolveAndValidateReferrerPhone } from './auth.js';
 
@@ -1072,7 +1073,18 @@ onboardingRouter.get('/profile/privacy-export', requireAuth, async (req, res) =>
 
 onboardingRouter.delete('/profile/account', requireAuth, async (req, res) => {
   const userId = req.user!.id;
+  // Retain payment/financial records for the 6-year legal/accounting retention
+  // window, with personal identifiers minimized. Must run BEFORE the delete
+  // cascade removes the source rows from payment_submissions / subscription_payments.
+  try {
+    await archiveFinancialRecords(userId);
+  } catch (e) {
+    console.error('[Account Deletion] Financial record archival failed:', e);
+  }
   await query(`DELETE FROM users WHERE id = $1`, [userId]);
   res.clearCookie('genv_session', { path: '/' });
-  res.json({ message: 'Your GEN V account and personal data have been permanently deleted.' });
+  res.json({
+    message:
+      'Your GEN V account and personal data have been permanently deleted. Payment and financial records have been retained for legal and accounting purposes in line with our retention policy.',
+  });
 });

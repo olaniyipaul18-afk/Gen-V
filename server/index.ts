@@ -4,6 +4,7 @@ import express from 'express';
 import { createApiExpressApp, ensureBackendReady } from './app.js';
 import { closeDatabase } from './db/client.js';
 import { ensureAutonomousEngineTick } from './services/engine.js';
+import { runRetentionCleanup } from './services/retention.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT || 3000);
@@ -42,6 +43,32 @@ async function startServer() {
     }
   }, 5 * 60 * 1000);
 
+  // Retention cleanup: run once at startup, then once every 24 hours.
+  // Enforces the NDPA retention schedule (notifications 90d, waitlist 12mo,
+  // financial archive 6yr, audit logs 24mo).
+  const retentionScheduler = setInterval(async () => {
+    try {
+      const summary = await runRetentionCleanup();
+      if (Object.values(summary).some((n) => n > 0)) {
+        console.log('[GEN V Retention] Cleanup summary:', summary);
+      }
+    } catch (e) {
+      console.error('[GEN V Retention Error]:', e);
+    }
+  }, 24 * 60 * 60 * 1000);
+
+  // Run retention cleanup once on startup (after a short delay to let the DB init).
+  setTimeout(async () => {
+    try {
+      const summary = await runRetentionCleanup();
+      if (Object.values(summary).some((n) => n > 0)) {
+        console.log('[GEN V Retention] Startup cleanup summary:', summary);
+      }
+    } catch (e) {
+      console.error('[GEN V Retention Error]:', e);
+    }
+  }, 5 * 60 * 1000);
+
   const server = app.listen(PORT, '0.0.0.0', () => {
     console.log(`[GEN V] Platform running on http://0.0.0.0:${PORT}`);
   });
@@ -51,6 +78,7 @@ async function startServer() {
     if (shuttingDown) return;
     shuttingDown = true;
     clearInterval(scheduler);
+    clearInterval(retentionScheduler);
     server.close();
     try {
       await closeDatabase();

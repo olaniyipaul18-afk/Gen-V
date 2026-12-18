@@ -243,16 +243,44 @@ export function PrivacyPolicyView({ theme, onToggleTheme }: PrivacyPolicyProps) 
               and systems that require it to operate the platform.
             </p>
             <p>
-              <strong className="text-slate-100">Retention:</strong> We retain your information for
-              as long as your account is active. When you delete your account, your personal data is
-              permanently removed. See Section 11 for details on account and data deletion.
+              <strong className="text-slate-100">Retention:</strong> We retain your personal data
+              no longer than necessary for the purposes for which it was collected, in line with
+              the Nigeria Data Protection Act (NDPA). Our retention schedule is as follows:
             </p>
+            <ul className="list-disc list-inside space-y-1.5 text-sm text-slate-300">
+              <li>
+                <strong className="text-slate-100">Account, profile, YouTube-connection and
+                growth data</strong> — retained while your account is active and permanently
+                deleted when you delete your account.
+              </li>
+              <li>
+                <strong className="text-slate-100">In-app notifications</strong> — retained for{' '}
+                <strong>90 days</strong>, then automatically removed.
+              </li>
+              <li>
+                <strong className="text-slate-100">Waitlist submissions</strong> (pre-account
+                leads) — retained for <strong>12 months</strong>, then automatically removed if
+                they have not converted to an account.
+              </li>
+              <li>
+                <strong className="text-slate-100">Payment and financial records</strong> — retained
+                for <strong>6 years</strong> to satisfy legal and accounting obligations. These
+                records are retained after account deletion, but all directly-identifying personal
+                identifiers (such as your email and bank account details) are removed or minimized;
+                only the financial facts and the payment receipt are kept.
+              </li>
+              <li>
+                <strong className="text-slate-100">Security and audit logs</strong> — retained for{' '}
+                <strong>24 months</strong>, then automatically removed.
+              </li>
+              <li>
+                <strong className="text-slate-100">Backups</strong> — retained for
+                <strong> 30 days</strong> on a rolling basis, then automatically purged.
+              </li>
+            </ul>
             <p className="text-sm text-slate-400">
-              <em>
-                Note: A formal, defined data-retention schedule (specific retention periods for
-                different data categories) has not yet been defined. This is flagged for
-                confirmation and will be added to this policy once confirmed.
-              </em>
+              Automated cleanup processes run regularly to enforce these retention periods. See
+              Section 12 for details on account and data deletion.
             </p>
           </Section>
 
@@ -357,9 +385,15 @@ export function PrivacyPolicyView({ theme, onToggleTheme }: PrivacyPolicyProps) 
               "Data &amp; Privacy" section of your account settings. When you delete your account:
             </p>
             <ul className="list-disc list-inside space-y-1.5 text-sm text-slate-300">
-              <li>Your account record and all associated personal data are permanently removed.</li>
+              <li>Your account record and all associated personal data (profile, YouTube connection, growth records, community activity) are permanently removed.</li>
               <li>Your YouTube connection is no longer maintained, and GEN V will not be able to access your YouTube channel data.</li>
               <li>You will be logged out and will no longer be able to access your GEN V account.</li>
+              <li>
+                Your payment and financial records are retained for{' '}
+                <strong className="text-slate-100">6 years</strong> to satisfy legal and accounting
+                obligations, but all directly-identifying personal identifiers are removed or
+                minimized. See Section 8 for details.
+              </li>
             </ul>
             <p className="text-sm text-slate-400">
               Deletion is permanent and cannot be undone. If you have questions about deletion
