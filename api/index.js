@@ -5768,15 +5768,14 @@ onboardingRouter.post("/onboarding/step", requireAuth, async (req, res) => {
       });
       return;
     }
-    const cleanTargetSubs = 1e3;
     await query(
       `UPDATE creator_goals
        SET target_subscribers = 1000,
-           monthly_upload_goal = $3,
+           monthly_upload_goal = $2,
            target_date = CURRENT_DATE + INTERVAL '360 days',
            updated_at = NOW()
        WHERE user_id = $1`,
-      [userId, cleanTargetSubs, freq]
+      [userId, freq]
     );
     await query(
       `UPDATE creator_profiles
