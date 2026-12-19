@@ -224,7 +224,25 @@ ALTER TABLE creator_profiles ADD CONSTRAINT creator_profiles_membership_status_c
 
 ALTER TABLE youtube_channels ADD COLUMN IF NOT EXISTS google_oauth_verified BOOLEAN NOT NULL DEFAULT FALSE;
 ALTER TABLE youtube_channels ADD COLUMN IF NOT EXISTS verified_at TIMESTAMPTZ;
+ALTER TABLE youtube_channels ADD COLUMN IF NOT EXISTS baseline_subscribers INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE youtube_channels ADD COLUMN IF NOT EXISTS baseline_at TIMESTAMPTZ;
 CREATE UNIQUE INDEX IF NOT EXISTS idx_youtube_channels_channel_id ON youtube_channels(channel_id) WHERE channel_id IS NOT NULL;
+
+-- GEN V programme progress: track verified GEN V-attributed subscriber acquisitions separately
+-- from the creator's total YouTube channel subscriber count.
+ALTER TABLE creator_goals ADD COLUMN IF NOT EXISTS genv_subscribers_acquired INTEGER NOT NULL DEFAULT 0;
+
+-- Migrate existing accounts to the fixed 1,000-subscriber GEN V programme milestone.
+-- Existing YouTube subscriber counts must NOT be credited towards GEN V progress.
+UPDATE creator_goals SET target_subscribers = 1000 WHERE target_subscribers <> 1000;
+UPDATE creator_goals SET genv_subscribers_acquired = 0;
+
+-- Capture the initial YouTube subscriber baseline for existing connected channels
+-- (using the current stored count as the baseline for channels that never had one).
+UPDATE youtube_channels
+SET baseline_subscribers = subscribers_count,
+    baseline_at = COALESCE(baseline_at, verified_at, created_at, NOW())
+WHERE baseline_subscribers = 0;
 
 ALTER TABLE pods ADD COLUMN IF NOT EXISTS supervising_admin_id UUID REFERENCES users(id) ON DELETE SET NULL;
 ALTER TABLE pods ADD COLUMN IF NOT EXISTS next_policy_audit_due_at TIMESTAMPTZ DEFAULT (NOW() + INTERVAL '90 days');

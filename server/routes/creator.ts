@@ -15,6 +15,7 @@ import {
   MILESTONE_TIERS,
   recalculateLeaderboards,
   syncCreatorVideoCount,
+  syncGenVProgress,
 } from '../services/engine.js';
 import { verifyCentralYouTubeSubscription } from '../services/youtube.js';
 
@@ -35,6 +36,10 @@ creatorRouter.get('/dashboard', requireActiveSubscription, async (req, res) => {
 
   const weeklyVideoReviews = await ensureWeeklyVideoReviewsForMember(userId);
   const todayStr = new Date().toISOString().slice(0, 10);
+
+  // Sync GEN V programme progress (verified GEN V-attributed acquisitions only)
+  // and YouTube channel subscriber metrics (baseline + current + net growth).
+  await syncGenVProgress(userId);
 
   const payload = await withRlsContext(userId, rlsRole, async (q) => {
     const [
@@ -75,10 +80,13 @@ creatorRouter.get('/dashboard', requireActiveSubscription, async (req, res) => {
            yc.verification_mode,
            yc.google_oauth_verified,
            yc.subscribers_count,
+           yc.baseline_subscribers AS yt_baseline_subscribers,
+           yc.baseline_at AS yt_baseline_at,
            yc.videos_count,
            cg.baseline_subscribers,
            cg.baseline_videos_count,
            cg.target_subscribers,
+           cg.genv_subscribers_acquired,
            cg.monthly_upload_goal,
            cg.target_date,
            rk.consistency_score,
@@ -628,6 +636,7 @@ creatorRouter.delete('/videos/:id', requireActiveSubscription, async (req, res) 
 creatorRouter.get('/growth', requireActiveSubscription, async (req, res) => {
   const userId = req.user!.id;
   await syncCreatorVideoCount(userId);
+  await syncGenVProgress(userId);
 
   const [
     snapshotsRes,
@@ -706,7 +715,10 @@ creatorRouter.get('/growth', requireActiveSubscription, async (req, res) => {
     query<any>(
       `SELECT cp.current_rank, cp.referral_value_earned,
               yc.subscribers_count, yc.videos_count,
-              cg.baseline_subscribers, cg.baseline_videos_count, cg.target_subscribers, cg.target_date
+              yc.baseline_subscribers AS yt_baseline_subscribers,
+              yc.baseline_at AS yt_baseline_at,
+              cg.baseline_subscribers, cg.baseline_videos_count, cg.target_subscribers,
+              cg.genv_subscribers_acquired, cg.target_date
        FROM creator_profiles cp
        LEFT JOIN youtube_channels yc ON yc.user_id = cp.user_id
        LEFT JOIN creator_goals cg ON cg.user_id = cp.user_id

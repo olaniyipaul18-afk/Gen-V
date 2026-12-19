@@ -93,9 +93,11 @@ export function MyGrowthView({ userId }: { userId: string }) {
         <div>
           <h1 className="text-xl sm:text-2xl font-semibold tracking-tight">My Growth</h1>
           <p className="text-xs sm:text-sm text-slate-400 mt-1">
-            Started at <strong>{meta.baseline_subscribers || 0}</strong> subscribers · Current:{' '}
-            <strong className="text-emerald-400">{(meta.subscribers_count || 0).toLocaleString()}</strong> · Goal:{' '}
-            <strong>{(meta.target_subscribers || 1000).toLocaleString()}</strong>
+            GEN V Progress:{' '}
+            <strong className="text-emerald-400">{(meta.genv_subscribers_acquired || 0).toLocaleString()}</strong> /{' '}
+            <strong>{(meta.target_subscribers || 1000).toLocaleString()}</strong> · YouTube:{' '}
+            <strong>{(meta.subscribers_count || 0).toLocaleString()}</strong> (baseline{' '}
+            {(meta.yt_baseline_subscribers || 0).toLocaleString()})
           </p>
         </div>
         <RankBadge rank={meta.current_rank || 'Seed'} size="md" />
@@ -109,7 +111,7 @@ export function MyGrowthView({ userId }: { userId: string }) {
         <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
           {(data.milestoneTiers || []).map((tier: any) => {
             const unlocked =
-              achievedSet.has(tier.threshold) || (meta.subscribers_count || 0) >= tier.threshold;
+              achievedSet.has(tier.threshold) || (meta.genv_subscribers_acquired || 0) >= tier.threshold;
             return (
               <div
                 key={tier.threshold}
@@ -139,7 +141,7 @@ export function MyGrowthView({ userId }: { userId: string }) {
         <div className="lg:col-span-8 p-5 rounded-2xl border border-slate-800 bg-[#11131C] studio-surface">
           <div className="flex items-center justify-between mb-3">
             <h2 className="text-sm font-semibold inline-flex items-center gap-1.5">
-              <TrendingUp className="w-4 h-4 text-rose-400" /> Subscriber Progress
+              <TrendingUp className="w-4 h-4 text-sky-400" /> YouTube Channel Subscribers
             </h2>
             <span className="text-xs text-slate-400">
               {meta.videos_count || 0} published videos
@@ -168,7 +170,7 @@ export function MyGrowthView({ userId }: { userId: string }) {
               })}
               <polyline
                 fill="none"
-                stroke="#F43F5E"
+                stroke="#0EA5E9"
                 strokeWidth="2.5"
                 strokeLinecap="round"
                 strokeLinejoin="round"

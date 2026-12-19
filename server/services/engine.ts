@@ -517,6 +517,87 @@ export async function syncCreatorVideoCount(userId: string): Promise<{
 }
 
 /**
+ * GEN V Programme Progress — Single Source of Truth.
+ * The GEN V progress bar is driven ONLY by verified GEN V-attributed subscriber
+ * acquisitions. Existing, external, and organic YouTube subscribers do NOT
+ * contribute. The fixed milestone is 1,000.
+ *
+ * Returns the current GEN V-attributed acquisition count.
+ */
+export async function syncGenVProgress(userId: string): Promise<number> {
+  const res = await query<{ genv_subscribers_acquired: number; target_subscribers: number }>(
+    `SELECT genv_subscribers_acquired, target_subscribers FROM creator_goals WHERE user_id = $1`,
+    [userId]
+  );
+  const acquired = Math.max(0, Number(res.rows[0]?.genv_subscribers_acquired ?? 0));
+  // Ensure the target is the fixed 1,000 programme milestone.
+  await query(
+    `UPDATE creator_goals SET target_subscribers = 1000 WHERE user_id = $1 AND target_subscribers <> 1000`,
+    [userId]
+  );
+  return acquired;
+}
+
+/**
+ * Records verified GEN V-attributed subscriber acquisitions for a creator.
+ * This is the ONLY mechanism that advances the GEN V progress bar.
+ * It does NOT inflate the YouTube channel subscriber count — that is synced
+ * separately from the YouTube API and reflects ALL subscriber sources.
+ *
+ * @param userId The creator who received verified GEN V-attributed subscribers.
+ * @param count  Number of verified acquisitions to add (defaults to 1).
+ */
+export async function recordGenVAcquiredSubscribers(
+  userId: string,
+  count = 1
+): Promise<{ genvAcquired: number; targetSubs: number }> {
+  const added = Math.max(0, Math.floor(count) || 1);
+  const res = await query<{ genv_subscribers_acquired: number; target_subscribers: number }>(
+    `UPDATE creator_goals
+       SET genv_subscribers_acquired = GREATEST(0, COALESCE(genv_subscribers_acquired, 0) + $2),
+           target_subscribers = 1000,
+           updated_at = NOW()
+     WHERE user_id = $1
+     RETURNING genv_subscribers_acquired, target_subscribers`,
+    [userId, added]
+  );
+  const row = res.rows[0];
+  const genvAcquired = Math.max(0, Number(row?.genv_subscribers_acquired ?? 0));
+  const targetSubs = Math.max(0, Number(row?.target_subscribers ?? 1000));
+
+  // Re-evaluate rank + milestones based on GEN V progress (1,000 is the Icon tier).
+  await syncMilestonesAndRank(userId, genvAcquired);
+
+  return { genvAcquired, targetSubs };
+}
+
+/**
+ * Syncs the YouTube channel's current subscriber count from the stored
+ * youtube_channels.subscribers_count (updated by OAuth / admin override / API
+ * sync). The initial baseline is NEVER overwritten — net growth is computed as
+ * current count minus the fixed baseline.
+ *
+ * Returns the current count, baseline, and net growth.
+ */
+export async function syncYouTubeSubscriberCount(userId: string): Promise<{
+  currentCount: number;
+  baseline: number;
+  netGrowth: number;
+}> {
+  const res = await query<{
+    subscribers_count: number;
+    baseline_subscribers: number;
+  }>(
+    `SELECT subscribers_count, baseline_subscribers FROM youtube_channels WHERE user_id = $1`,
+    [userId]
+  );
+  const currentCount = Math.max(0, Number(res.rows[0]?.subscribers_count ?? 0));
+  const baseline = Math.max(0, Number(res.rows[0]?.baseline_subscribers ?? 0));
+  const netGrowth = currentCount - baseline;
+  return { currentCount, baseline, netGrowth };
+}
+
+/**
  * Qualifies a pending Referral (1 successful referral = 1 value) ONLY when the referred user
  * has completed onboarding, verified payment, and verified Google OAuth channel ownership.
  */
@@ -1362,6 +1443,12 @@ export async function finalizeVerifiedAssignment(
     `UPDATE assignments SET status = 'VERIFIED', completed_at = COALESCE(completed_at, NOW()) WHERE id = $1`,
     [assignmentId]
   );
+
+  // Record a verified GEN V-attributed subscriber acquisition for the TARGET creator.
+  // This is the only mechanism that advances the GEN V progress bar. It does NOT
+  // inflate the YouTube channel subscriber count — that reflects the real API count
+  // and is synced separately. Existing/external/organic subs never contribute here.
+  await recordGenVAcquiredSubscribers(assignment.target_user_id, 1);
 
   const subProf = await query<{ member_status: string }>(
     `SELECT member_status FROM creator_profiles WHERE user_id = $1`,

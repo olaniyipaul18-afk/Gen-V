@@ -122,11 +122,8 @@ export function OnboardingWizard({
   );
 
   // Step 5 — 360-Day Growth Goal
-  const [targetSubscribers, setTargetSubscribers] = useState<string>(
-    user?.target_subscribers !== undefined
-      ? String(user.target_subscribers)
-      : String(Math.max(1000, Number(baselineSubscribers || 0) + 1000))
-  );
+  // The 1,000-subscriber goal is a fixed GEN V programme milestone, NOT user-configurable.
+  const [targetSubscribers, setTargetSubscribers] = useState<string>('1000');
   const [postingFrequencyMonthly, setPostingFrequencyMonthly] = useState<string>('4');
 
   useEffect(() => {
@@ -468,7 +465,7 @@ export function OnboardingWizard({
         method: 'POST',
         body: JSON.stringify({
           step: 5,
-          targetSubscribers: Number(targetSubscribers || 1000),
+          targetSubscribers: 1000,
           postingFrequencyMonthly: Number(postingFrequencyMonthly || 4),
         }),
       });
@@ -1333,16 +1330,18 @@ export function OnboardingWizard({
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
                 <label className="block text-xs font-semibold text-slate-300 mb-1">
-                  360-Day Subscriber Goal (min 1,000) *
+                  360-Day Subscriber Goal
                 </label>
                 <input
                   type="number"
-                  min={1000}
-                  required
-                  value={targetSubscribers}
-                  onChange={(e) => setTargetSubscribers(e.target.value)}
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-sm"
+                  value={1000}
+                  disabled
+                  readOnly
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950/60 border border-slate-800 text-sm text-slate-400 cursor-not-allowed"
                 />
+                <p className="text-[11px] text-slate-500 mt-1">
+                  1,000 is a fixed GEN V programme milestone and cannot be changed.
+                </p>
               </div>
 
               <div>

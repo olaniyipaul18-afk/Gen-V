@@ -12,6 +12,8 @@ import {
   Trash2,
   Plus,
   CreditCard,
+  Sparkles,
+  Play,
 } from 'lucide-react';
 import { RankBadge, StatusBadge } from '../components/BrandLogo';
 import { apiFetch } from '../lib/api';
@@ -54,9 +56,17 @@ export function CreatorDashboard({ dashboard, onNavigate, onRefresh }: CreatorDa
 
   if (!creator) return null;
 
-  const subs = Number(creator.subscribers_count || 0);
-  const targetSubs = Number(creator.target_subscribers || 1000);
-  const pctToTarget = Math.min(100, Math.round((subs / Math.max(1, targetSubs)) * 100));
+  // GEN V programme progress — driven ONLY by verified GEN V-attributed acquisitions.
+  // Existing / external / organic YouTube subs do NOT contribute. Fixed milestone: 1,000.
+  const genvAcquired = Number(creator.genv_subscribers_acquired || 0);
+  const genvTarget = Number(creator.target_subscribers || 1000);
+  const genvPct = Math.min(100, Math.round((genvAcquired / Math.max(1, genvTarget)) * 100));
+
+  // YouTube channel progress — total subscribers from the connected channel (all sources).
+  // Reflects the real API count, net growth since joining, and subscriber losses.
+  const ytSubs = Number(creator.subscribers_count || 0);
+  const ytBaseline = Number(creator.yt_baseline_subscribers || 0);
+  const ytNetGrowth = ytSubs - ytBaseline;
   const completedToday = assignments.filter((a: any) => a.status === 'VERIFIED').length;
   const totalVideoCount = Number(creator.videos_count ?? 0);
   const baselineVideos = Number(creator.baseline_videos_count ?? 0);
@@ -270,21 +280,51 @@ export function CreatorDashboard({ dashboard, onNavigate, onRefresh }: CreatorDa
           </button>
         </div>
 
-        {/* Clean Progress Bar */}
-        <div className="p-4 rounded-xl bg-slate-950/70 border border-slate-800/80 studio-surface-muted">
+        {/* Two independent progress bars, in order: GEN V Progress FIRST, YouTube Channel Progress SECOND */}
+        {/* GEN V Progress — fixed 1,000 milestone; only verified GEN V-attributed acquisitions count */}
+        <div className="p-4 rounded-xl bg-slate-950/70 border border-slate-800/80 studio-surface-muted mb-3">
           <div className="flex items-center justify-between text-xs mb-2">
-            <span className="text-slate-400">
-              Progress to {targetSubs.toLocaleString()} Subscribers
+            <span className="text-slate-300 font-semibold inline-flex items-center gap-1.5">
+              <Sparkles className="w-3.5 h-3.5 text-rose-400" />
+              GEN V Progress
             </span>
             <span className="font-semibold text-slate-100">
-              {subs.toLocaleString()} / {targetSubs.toLocaleString()} ({pctToTarget}%)
+              {genvAcquired.toLocaleString()} / {genvTarget.toLocaleString()} ({genvPct}%)
             </span>
           </div>
           <div className="h-2.5 rounded-full bg-slate-900 overflow-hidden">
             <div
               className="h-full rounded-full bg-gradient-to-r from-rose-500 to-emerald-400 transition-all duration-500"
-              style={{ width: `${Math.max(2, pctToTarget)}%` }}
+              style={{ width: `${Math.max(2, genvPct)}%` }}
             />
+          </div>
+          <div className="text-[11px] text-slate-500 mt-1.5">
+            Daily target: 3 new subscribers · Only verified GEN V-attributed acquisitions count toward this milestone.
+          </div>
+        </div>
+
+        {/* YouTube Channel Progress — total subscribers from connected channel (all sources) */}
+        <div className="p-4 rounded-xl bg-slate-950/70 border border-slate-800/80 studio-surface-muted">
+          <div className="flex items-center justify-between text-xs mb-2">
+            <span className="text-slate-300 font-semibold inline-flex items-center gap-1.5">
+              <Play className="w-3.5 h-3.5 text-rose-400" />
+              YouTube Channel Progress
+            </span>
+            <span className="font-semibold text-slate-100">
+              {ytSubs.toLocaleString()} total · baseline {ytBaseline.toLocaleString()}
+            </span>
+          </div>
+          <div className="h-2.5 rounded-full bg-slate-900 overflow-hidden">
+            <div
+              className="h-full rounded-full bg-gradient-to-r from-sky-500 to-blue-400 transition-all duration-500"
+              style={{ width: `${Math.max(2, Math.min(100, Math.round((ytSubs / Math.max(1, Math.max(ytSubs, ytBaseline))) * 100)))}%` }}
+            />
+          </div>
+          <div className="text-[11px] text-slate-500 mt-1.5">
+            Net growth since joining GEN V:{' '}
+            <span className={ytNetGrowth >= 0 ? 'text-emerald-400' : 'text-amber-400'}>
+              {ytNetGrowth >= 0 ? '+' : ''}{ytNetGrowth.toLocaleString()}
+            </span>
           </div>
         </div>
       </div>

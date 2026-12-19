@@ -138,10 +138,13 @@ async function buildSessionPayload(userId: string) {
        yc.google_oauth_verified,
        yc.verified_at AS youtube_verified_at,
        yc.subscribers_count,
+       yc.baseline_subscribers AS yt_baseline_subscribers,
+       yc.baseline_at AS yt_baseline_at,
        yc.videos_count,
        cg.baseline_subscribers,
        cg.baseline_videos_count,
        cg.target_subscribers,
+       cg.genv_subscribers_acquired,
        cg.monthly_upload_goal,
        pm.pod_id,
        pods.name AS pod_name,
@@ -486,14 +489,33 @@ async function provisionOrAuthenticateGoogleUser(params: {
       ]
     );
 
-    // Pre-populate baseline subscribers & video counts in creator_goals from verified YouTube API stats
+    // Pre-populate baseline subscribers & video counts in creator_goals from verified YouTube API stats.
+    // The 1,000-subscriber goal is a fixed GEN V programme milestone, NOT derived from the
+    // existing YouTube count. Existing YouTube subscribers are recorded as the channel baseline
+    // but do NOT contribute to GEN V progress (genv_subscribers_acquired starts at 0).
     await query(
-      `INSERT INTO creator_goals (user_id, baseline_subscribers, baseline_videos_count, target_subscribers)
-       VALUES ($1, $2, $3, GREATEST(1000, $2 + 1000))
+      `INSERT INTO creator_goals (user_id, baseline_subscribers, baseline_videos_count, target_subscribers, genv_subscribers_acquired)
+       VALUES ($1, $2, $3, 1000, 0)
        ON CONFLICT (user_id) DO UPDATE SET
          baseline_subscribers = EXCLUDED.baseline_subscribers,
-         baseline_videos_count = EXCLUDED.baseline_videos_count`,
+         baseline_videos_count = EXCLUDED.baseline_videos_count,
+         target_subscribers = 1000,
+         genv_subscribers_acquired = 0`,
       [uid, youtubeChannel.subscribersCount, youtubeChannel.videosCount]
+    );
+
+    // Capture the initial YouTube subscriber baseline on first OAuth connection.
+    // This baseline is never overwritten on later refreshes — it anchors "net growth since joining".
+    // We re-read the freshly-stored subscribers_count to capture it as the baseline only when none exists.
+    await query(
+      `UPDATE youtube_channels
+       SET baseline_subscribers = CASE
+             WHEN baseline_subscribers = 0 THEN subscribers_count
+             ELSE youtube_channels.baseline_subscribers
+           END,
+           baseline_at = COALESCE(baseline_at, NOW())
+       WHERE user_id = $1`,
+      [uid]
     );
 
     // Advance onboarding step past YouTube verification (Step 3 -> Step 4) once Step 2 payment was already completed

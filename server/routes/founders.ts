@@ -27,6 +27,7 @@ import {
   runAccountabilityStatusEngine,
   runDailyAssignmentCycleForAll,
   runQuarterlyPodRotation,
+  syncGenVProgress,
   updateAutomationControllerState,
   updateBankTransferConfig,
   updatePodRotationConfig,
@@ -887,7 +888,8 @@ foundersRouter.post('/founders/users/:userId/subscribers', async (req, res) => {
     return;
   }
   const previousSubscribers = Number(prevRes.rows[0].subscribers_count || 0);
-  const newRank = computeRankFromSubscribers(nextSubs);
+  // Rank is driven by GEN V-attributed progress, NOT YouTube subs. The YouTube
+  // subscriber count is a separate channel metric. Do not set rank here.
 
   await query(
     `UPDATE youtube_channels
@@ -896,22 +898,32 @@ foundersRouter.post('/founders/users/:userId/subscribers', async (req, res) => {
     [targetUserId, nextSubs]
   );
 
+  // Analytics: net growth since joining = current YouTube count - initial baseline.
+  // Use the youtube_channels baseline column (never overwritten on refresh).
+  await query(
+    `UPDATE analytics
+     SET subscribers_gained_total = GREATEST(
+       0,
+       $2 - COALESCE((SELECT baseline_subscribers FROM youtube_channels WHERE user_id = $1), 0)
+     ),
+     updated_at = NOW()
+     WHERE user_id = $1`,
+    [targetUserId, nextSubs]
+  );
+
+  // Re-evaluate rank + milestones based on GEN V progress (not YouTube subs).
+  await syncGenVProgress(targetUserId);
+  const genvRes = await query<{ genv_subscribers_acquired: number }>(
+    `SELECT genv_subscribers_acquired FROM creator_goals WHERE user_id = $1`,
+    [targetUserId]
+  );
+  const newRank = computeRankFromSubscribers(Number(genvRes.rows[0]?.genv_subscribers_acquired ?? 0));
+
   await query(
     `UPDATE creator_profiles
      SET current_rank = $2, updated_at = NOW()
      WHERE user_id = $1`,
     [targetUserId, newRank]
-  );
-
-  await query(
-    `UPDATE analytics
-     SET subscribers_gained_total = GREATEST(
-       0,
-       $2 - COALESCE((SELECT baseline_subscribers FROM creator_goals WHERE user_id = $1), 0)
-     ),
-     updated_at = NOW()
-     WHERE user_id = $1`,
-    [targetUserId, nextSubs]
   );
 
   await recordFounderAction(

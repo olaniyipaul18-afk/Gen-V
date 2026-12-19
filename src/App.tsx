@@ -595,7 +595,7 @@ export function App() {
                 (user.pod_number ? `Pod ${String(user.pod_number).padStart(2, '0')}` : 'Pod 01')}
             </div>
             <div className="text-[11px] text-slate-400">
-              {(dashboard?.creator?.subscribers_count ?? user.subscribers_count ?? 0).toLocaleString()} / 1,000 subscribers
+              GEN V Progress: {(dashboard?.creator?.genv_subscribers_acquired ?? user.genv_subscribers_acquired ?? 0).toLocaleString()} / 1,000
             </div>
 
             {linkedAccounts.length > 1 && (

@@ -758,17 +758,37 @@ onboardingRouter.post('/onboarding/step', requireAuth, async (req, res) => {
     const cleanSubs = Math.max(0, Math.floor(Number(baselineSubscribers) || 0));
     const cleanVids = Math.max(0, Math.floor(Number(baselineVideosCount) || 0));
 
+    // The 1,000-subscriber goal is a system-defined GEN V programme milestone,
+    // NOT user-configurable. Existing YouTube subscribers are stored as the
+    // channel baseline but do NOT contribute to GEN V progress.
     await query(
       `INSERT INTO creator_goals (
          user_id, baseline_subscribers, target_subscribers,
-         baseline_videos_count, monthly_upload_goal, target_date, updated_at
+         baseline_videos_count, genv_subscribers_acquired,
+         monthly_upload_goal, target_date, updated_at
        )
-       VALUES ($1, $2, GREATEST(1000, $2 + 1000), $3, 4, CURRENT_DATE + INTERVAL '360 days', NOW())
+       VALUES ($1, $2, 1000, $3, 0, 4, CURRENT_DATE + INTERVAL '360 days', NOW())
        ON CONFLICT (user_id) DO UPDATE SET
          baseline_subscribers = EXCLUDED.baseline_subscribers,
          baseline_videos_count = EXCLUDED.baseline_videos_count,
+         target_subscribers = 1000,
+         genv_subscribers_acquired = 0,
          updated_at = NOW()`,
       [userId, cleanSubs, cleanVids]
+    );
+
+    // Capture the YouTube channel baseline at Step 4 if it hasn't been captured yet.
+    // The baseline is the starting subscriber count for "net growth since joining"
+    // and is never overwritten on later refreshes.
+    await query(
+      `UPDATE youtube_channels
+       SET baseline_subscribers = CASE
+             WHEN baseline_subscribers = 0 THEN COALESCE(NULLIF(subscribers_count, 0), $2)
+             ELSE baseline_subscribers
+           END,
+           baseline_at = COALESCE(baseline_at, NOW())
+       WHERE user_id = $1`,
+      [userId, cleanSubs]
     );
 
     await query(
@@ -809,11 +829,22 @@ onboardingRouter.post('/onboarding/step', requireAuth, async (req, res) => {
       res.status(400).json({ error: 'Minimum upload commitment is 4 videos per month.' });
       return;
     }
-    const cleanTargetSubs = Math.max(100, Math.floor(Number(targetSubscribers) || 1000));
+
+    // The 1,000-subscriber goal is a system-defined GEN V programme milestone.
+    // Backend enforces it: reject any submitted value that is not exactly 1,000.
+    const requestedTarget = Math.floor(Number(targetSubscribers) || 1000);
+    if (requestedTarget !== 1000) {
+      res.status(400).json({
+        error:
+          'The 1,000-subscriber goal is a fixed GEN V programme milestone and cannot be changed.',
+      });
+      return;
+    }
+    const cleanTargetSubs = 1000;
 
     await query(
       `UPDATE creator_goals
-       SET target_subscribers = $2,
+       SET target_subscribers = 1000,
            monthly_upload_goal = $3,
            target_date = CURRENT_DATE + INTERVAL '360 days',
            updated_at = NOW()
