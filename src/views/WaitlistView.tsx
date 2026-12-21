@@ -121,6 +121,11 @@ export function WaitlistView({ theme, onToggleTheme, onBack }: WaitlistViewProps
               </span>{' '}
               Drop your details below and we'll notify you the moment we launch!
             </p>
+            <p className="mt-3 text-xs sm:text-sm text-slate-300 leading-relaxed max-w-lg bg-amber-500/10 border border-amber-500/25 rounded-xl px-4 py-3">
+              <span className="font-semibold text-amber-300">Monthly membership: ₦1,000.</span>{' '}
+              Once GEN V operations are live, membership is a simple ₦1,000 monthly subscription — no payment
+              required to join the waitlist today.
+            </p>
           </div>
 
           <form

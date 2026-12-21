@@ -1,4 +1,7 @@
 import React, { useEffect, useState } from 'react';
+import * as XLSX from 'xlsx';
+import { jsPDF } from 'jspdf';
+import autoTable from 'jspdf-autotable';
 import {
   Activity,
   ArrowLeft,
@@ -60,7 +63,7 @@ export function FoundersPortalView({ onExitPortal }: FoundersPortalProps) {
 
   // Executive tabs (includes dedicated Payment Verification Dashboard!)
   const [tab, setTab] = useState<
-    'payments' | 'overview' | 'broadcasts' | 'users' | 'admins_pods' | 'pricing' | 'logs' | 'settings'
+    'payments' | 'overview' | 'waitlist' | 'broadcasts' | 'users' | 'admins_pods' | 'pricing' | 'logs' | 'settings'
   >('payments');
   const [data, setData] = useState<any>(null);
   // Launch-hold flag from system_settings (founder-controlled activity freeze).
@@ -69,6 +72,12 @@ export function FoundersPortalView({ onExitPortal }: FoundersPortalProps) {
   const [loadingData, setLoadingData] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  // Waitlist Submissions table state
+  const [waitlistSubmissions, setWaitlistSubmissions] = useState<any[]>([]);
+  const [waitlistTotal, setWaitlistTotal] = useState(0);
+  const [waitlistLoading, setWaitlistLoading] = useState(false);
+  const [waitlistExportMsg, setWaitlistExportMsg] = useState<string | null>(null);
 
   // Payment Verification Dashboard state
   const [paymentStatusFilter, setPaymentStatusFilter] = useState<
@@ -236,6 +245,71 @@ export function FoundersPortalView({ onExitPortal }: FoundersPortalProps) {
     }
   }
 
+  async function loadWaitlist() {
+    setWaitlistLoading(true);
+    try {
+      const res = await foundersApiFetch('/founders/waitlist');
+      setWaitlistSubmissions(res.submissions || []);
+      setWaitlistTotal(Number(res.total || 0));
+    } catch {
+      // ignore — table will show empty state
+    } finally {
+      setWaitlistLoading(false);
+    }
+  }
+
+  function downloadWaitlist(format: 'csv' | 'excel' | 'pdf') {
+    if (waitlistSubmissions.length === 0) return;
+
+    const rows = waitlistSubmissions.map((r: any) => ({
+      Name: r.full_name,
+      Email: r.email,
+      WhatsApp: r.whatsapp_number,
+      'Referral Source': r.referral_source,
+      Joined: new Date(r.created_at).toLocaleString(),
+    }));
+
+    if (format === 'csv') {
+      const csv = XLSX.utils.sheet_to_csv(XLSX.utils.json_to_sheet(rows));
+      const blob = new Blob(['﻿' + csv], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `gen-v-waitlist-${Date.now()}.csv`;
+      a.click();
+      URL.revokeObjectURL(url);
+      setWaitlistExportMsg('CSV export downloaded.');
+    } else if (format === 'excel') {
+      const wb = XLSX.utils.book_new();
+      const ws = XLSX.utils.json_to_sheet(rows);
+      XLSX.utils.book_append_sheet(wb, ws, 'Waitlist');
+      XLSX.writeFile(wb, `gen-v-waitlist-${Date.now()}.xlsx`);
+      setWaitlistExportMsg('Excel file downloaded.');
+    } else {
+      const doc = new jsPDF({ orientation: 'landscape' });
+      doc.setFontSize(14);
+      doc.setTextColor(20, 20, 20);
+      doc.text('GEN V — Waitlist Registrations', 14, 16);
+      autoTable(doc, {
+        startY: 22,
+        head: [['Name', 'Email', 'WhatsApp', 'Referral Source', 'Joined']],
+        body: waitlistSubmissions.map((r: any) => [
+          r.full_name,
+          r.email,
+          r.whatsapp_number,
+          r.referral_source,
+          new Date(r.created_at).toLocaleString(),
+        ]),
+        styles: { fontSize: 8, cellPadding: 2 },
+        headStyles: { fillColor: [30, 41, 59] },
+      });
+      doc.save(`gen-v-waitlist-${Date.now()}.pdf`);
+      setWaitlistExportMsg('PDF export downloaded.');
+    }
+
+    setTimeout(() => setWaitlistExportMsg(null), 4000);
+  }
+
   async function loadNotifications() {
     try {
       const res = await foundersApiFetch('/founders/notifications');
@@ -282,6 +356,7 @@ export function FoundersPortalView({ onExitPortal }: FoundersPortalProps) {
       .then(async (res) => {
         setFounder(res.founder);
         await loadOverview();
+        await loadWaitlist();
         await loadNotifications();
       })
       .catch(() => {
@@ -1189,6 +1264,11 @@ export function FoundersPortalView({ onExitPortal }: FoundersPortalProps) {
             },
             { id: 'overview', label: 'Executive Overview', icon: Activity },
             {
+              id: 'waitlist',
+              label: `Waitlist${waitlistTotal > 0 ? ` (${waitlistTotal})` : ''}`,
+              icon: Mail,
+            },
+            {
               id: 'broadcasts',
               label: `Broadcast Approvals${pendingBroadcastCount > 0 ? ` (${pendingBroadcastCount})` : ''}`,
               icon: Megaphone,
@@ -1474,6 +1554,114 @@ export function FoundersPortalView({ onExitPortal }: FoundersPortalProps) {
                     </div>
                   ))
                 )}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* TAB: WAITLIST SUBMISSIONS (table + CSV / Excel / PDF export) */}
+        {tab === 'waitlist' && (
+          <div className="space-y-6">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h2 className="text-lg font-bold text-white flex items-center gap-2">
+                  <Mail className="w-5 h-5 text-amber-400" />
+                  Waitlist Registrations
+                </h2>
+                <p className="text-xs text-slate-400 mt-1">
+                  Everyone who joins the GEN V waitlist. Export the list as CSV, Excel, or PDF.
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  onClick={() => downloadWaitlist('csv')}
+                  disabled={waitlistSubmissions.length === 0}
+                  className="px-3 py-2 rounded-lg text-xs font-semibold border border-slate-700 bg-[#11131C] text-slate-200 hover:border-slate-500 transition disabled:opacity-40 disabled:cursor-not-allowed studio-surface"
+                >
+                  Export CSV
+                </button>
+                <button
+                  onClick={() => downloadWaitlist('excel')}
+                  disabled={waitlistSubmissions.length === 0}
+                  className="px-3 py-2 rounded-lg text-xs font-semibold border border-slate-700 bg-[#11131C] text-slate-200 hover:border-slate-500 transition disabled:opacity-40 disabled:cursor-not-allowed studio-surface"
+                >
+                  Export Excel
+                </button>
+                <button
+                  onClick={() => downloadWaitlist('pdf')}
+                  disabled={waitlistSubmissions.length === 0}
+                  className="px-3 py-2 rounded-lg text-xs font-semibold border border-slate-700 bg-[#11131C] text-slate-200 hover:border-slate-500 transition disabled:opacity-40 disabled:cursor-not-allowed studio-surface"
+                >
+                  Export PDF
+                </button>
+                <button
+                  onClick={loadWaitlist}
+                  title="Refresh"
+                  className="p-2 rounded-lg text-xs border border-slate-700 bg-[#11131C] text-slate-300 hover:border-slate-500 transition studio-surface"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+
+            {waitlistExportMsg && (
+              <div className="p-3 rounded-xl bg-emerald-500/12 border border-emerald-500/30 text-xs text-emerald-300">
+                {waitlistExportMsg}
+              </div>
+            )}
+
+            <div className="rounded-2xl border border-slate-800 bg-[#11131C] overflow-hidden studio-surface">
+              <div className="overflow-x-auto">
+                <table className="w-full text-sm">
+                  <thead>
+                    <tr className="bg-slate-900/70 text-xs text-slate-300 uppercase tracking-wide">
+                      <th className="px-4 py-3 text-left font-semibold">Name</th>
+                      <th className="px-4 py-3 text-left font-semibold">Email</th>
+                      <th className="px-4 py-3 text-left font-semibold">WhatsApp</th>
+                      <th className="px-4 py-3 text-left font-semibold">Referral Source</th>
+                      <th className="px-4 py-3 text-left font-semibold">Joined</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-800">
+                    {waitlistLoading && waitlistSubmissions.length === 0 ? (
+                      <tr>
+                        <td colSpan={5} className="px-4 py-10 text-center text-slate-500 text-xs">
+                          Loading waitlist registrations…
+                        </td>
+                      </tr>
+                    ) : waitlistSubmissions.length === 0 ? (
+                      <tr>
+                        <td colSpan={5} className="px-4 py-10 text-center text-slate-500 text-xs">
+                          No waitlist registrations yet.
+                        </td>
+                      </tr>
+                    ) : (
+                      waitlistSubmissions.map((row: any) => (
+                        <tr key={row.id} className="hover:bg-slate-900/40 transition">
+                          <td className="px-4 py-3 text-white font-medium whitespace-nowrap">
+                            {row.full_name}
+                          </td>
+                          <td className="px-4 py-3 text-slate-300 whitespace-nowrap">{row.email}</td>
+                          <td className="px-4 py-3 text-slate-300 whitespace-nowrap">
+                            {row.whatsapp_number}
+                          </td>
+                          <td className="px-4 py-3 text-slate-300 whitespace-nowrap">
+                            {row.referral_source}
+                          </td>
+                          <td className="px-4 py-3 text-slate-400 whitespace-nowrap text-xs">
+                            {new Date(row.created_at).toLocaleString()}
+                          </td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
+              <div className="px-4 py-3 border-t border-slate-800 text-xs text-slate-500 flex items-center justify-between">
+                <span>
+                  {waitlistSubmissions.length} of {waitlistTotal} registrations shown
+                </span>
+                <span className="text-slate-600">GEN V Waitlist</span>
               </div>
             </div>
           </div>

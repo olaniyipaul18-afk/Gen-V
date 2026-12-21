@@ -9008,6 +9008,26 @@ foundersRouter.get("/founders/overview", async (_req, res) => {
     adminActions: actionsRes.rows
   });
 });
+foundersRouter.get("/founders/waitlist", async (_req, res) => {
+  const waitlistRes = await query(
+    `SELECT
+       id,
+       full_name,
+       email,
+       whatsapp_number,
+       referral_source,
+       payment_intent,
+       created_at
+     FROM waitlist_submissions
+     ORDER BY created_at DESC
+     LIMIT 1000`
+  );
+  const totalRes = await query(`SELECT COUNT(*)::int AS total FROM waitlist_submissions`);
+  res.json({
+    submissions: waitlistRes.rows,
+    total: totalRes.rows[0]?.total ?? waitlistRes.rows.length
+  });
+});
 foundersRouter.post("/founders/roles", async (req, res) => {
   const founderId = req.founderUser.id;
   const { name, slug, permissionTier = "admin_moderator", description, assignToUserId } = req.body || {};
