@@ -10443,16 +10443,8 @@ var REFERRAL_SOURCES = [
   "Other"
 ];
 waitlistRouter.get("/waitlist/options", async (_req, res) => {
-  const cfg = await getSystemConfig();
-  const spotsRes = await query(
-    `SELECT COUNT(*)::int AS cnt FROM payment_submissions WHERE verification_status = 'APPROVED'`
-  );
-  const spotsTaken = Math.min(spotsRes.rows[0]?.cnt || 0, cfg.earlyAccessPaymentLimit);
   res.json({
-    referralSources: REFERRAL_SOURCES,
-    earlyAccessPaymentLimit: cfg.earlyAccessPaymentLimit,
-    earlyAccessSpotsTaken: spotsTaken,
-    earlyAccessSpotsRemaining: Math.max(0, cfg.earlyAccessPaymentLimit - spotsTaken)
+    referralSources: REFERRAL_SOURCES
   });
 });
 waitlistRouter.post("/waitlist/join", async (req, res) => {
@@ -10462,10 +10454,8 @@ waitlistRouter.post("/waitlist/join", async (req, res) => {
     whatsappPhone,
     whatsappNumber,
     phone,
-    referralSource,
-    paymentIntent
+    referralSource
   } = req.body || {};
-  const cleanIntent = paymentIntent === "pay_now" ? "PAY_NOW" : "SKIP";
   const cleanFullName = typeof fullName === "string" ? fullName.trim() : "";
   if (!cleanFullName || cleanFullName.length < 2) {
     res.status(400).json({ error: "Please enter your full name." });
@@ -10495,43 +10485,33 @@ waitlistRouter.post("/waitlist/join", async (req, res) => {
   }
   try {
     const existing = await query(
-      `SELECT id, payment_intent FROM waitlist_submissions WHERE lower(email) = lower($1)`,
+      `SELECT id FROM waitlist_submissions WHERE lower(email) = lower($1)`,
       [cleanEmail]
     );
     if (existing.rows.length > 0) {
-      if (cleanIntent === "PAY_NOW" && existing.rows[0].payment_intent !== "PAY_NOW") {
-        await query(
-          `UPDATE waitlist_submissions SET payment_intent = 'PAY_NOW' WHERE id = $1`,
-          [existing.rows[0].id]
-        );
-      } else {
-        res.status(409).json({
-          error: "This email address is already on the waitlist. We will notify you as soon as spots open up."
-        });
-        return;
-      }
-    } else {
-      await query(
-        `INSERT INTO waitlist_submissions (full_name, email, whatsapp_number, referral_source, payment_intent)
-         VALUES ($1, $2, $3, $4, $5)`,
-        [cleanFullName, cleanEmail, phoneCheck.formatted, cleanSource, cleanIntent]
-      );
+      res.status(409).json({
+        error: "This email address is already on the waitlist. We will notify you as soon as spots open up."
+      });
+      return;
     }
+    await query(
+      `INSERT INTO waitlist_submissions (full_name, email, whatsapp_number, referral_source, payment_intent)
+       VALUES ($1, $2, $3, $4, 'SKIP')`,
+      [cleanFullName, cleanEmail, phoneCheck.formatted, cleanSource]
+    );
     const existingSubmission = await query(
       `SELECT id, created_at FROM waitlist_submissions WHERE lower(email) = lower($1)`,
       [cleanEmail]
     );
-    let emailDispatch = { status: cleanIntent === "PAY_NOW" ? "DEFERRED" : "SKIPPED" };
-    if (cleanIntent !== "PAY_NOW") {
-      try {
-        emailDispatch = await sendWaitlistConfirmationEmail({
-          toEmail: cleanEmail,
-          fullName: cleanFullName
-        });
-      } catch (emailErr) {
-        console.error("[waitlist] confirmation email failed:", emailErr?.message || emailErr);
-        emailDispatch = { status: "FAILED", error: emailErr?.message || "Email dispatch error" };
-      }
+    let emailDispatch;
+    try {
+      emailDispatch = await sendWaitlistConfirmationEmail({
+        toEmail: cleanEmail,
+        fullName: cleanFullName
+      });
+    } catch (emailErr) {
+      console.error("[waitlist] confirmation email failed:", emailErr?.message || emailErr);
+      emailDispatch = { status: "FAILED", error: emailErr?.message || "Email dispatch error" };
     }
     try {
       await notifyLeaders({
@@ -10544,10 +10524,8 @@ waitlistRouter.post("/waitlist/join", async (req, res) => {
     }
     res.status(201).json({
       success: true,
-      // PAY_NOW: next step is to create the account (Google OAuth) and make payment.
-      nextAction: cleanIntent === "PAY_NOW" ? "create_account" : "joined_waitlist",
-      paymentIntent: cleanIntent,
-      message: cleanIntent === "PAY_NOW" ? "Your details have been saved. Continue to create your account and complete payment to secure your spot." : "You are on the GEN V waitlist! We appreciate your interest and will reach out to you at the email address provided as soon as spots open up.",
+      nextAction: "joined_waitlist",
+      message: "You are on the GEN V waitlist! We appreciate your interest and will reach out to you at the email address provided as soon as spots open up.",
       submission: {
         id: existingSubmission.rows[0].id,
         email: cleanEmail,
