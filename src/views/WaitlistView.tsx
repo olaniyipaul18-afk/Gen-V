@@ -122,7 +122,8 @@ export function WaitlistView({ theme, onToggleTheme, onBack }: WaitlistViewProps
               Drop your details below and we'll notify you the moment we launch!
             </p>
             <p className="mt-3 text-xs sm:text-sm text-slate-300 leading-relaxed max-w-lg bg-amber-500/10 border border-amber-500/25 rounded-xl px-4 py-3">
-              <span className="font-semibold text-amber-300">Monthly Membership: N1000</span>{' '}
+              <span className="font-semibold text-amber-300">Monthly Membership: N1000</span>
+              <br />
               Registration portal opens soon.
             </p>
           </div>
