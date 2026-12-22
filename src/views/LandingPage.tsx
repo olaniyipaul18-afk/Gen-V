@@ -137,7 +137,7 @@ export function LandingPage({
             <h1 className="text-3xl sm:text-5xl md:text-6xl font-black tracking-tight leading-[1.09] mb-3.5 sm:mb-4">
               <span className="block text-white keep-white">3 New YouTube Subscribers Every Day.</span>
               <span className="block mt-1.5 sm:mt-2 bg-gradient-to-r from-rose-500 via-amber-400 to-emerald-400 bg-clip-text text-transparent">
-                1,000 in 360 Days.
+                1,000 in 365 Days.
               </span>
             </h1>
 
