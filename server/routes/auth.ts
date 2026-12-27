@@ -626,12 +626,19 @@ async function provisionOrAuthenticateGoogleUser(params: {
     }
   }
 
+  // §5 Race-safe insert: concurrent sign-in requests for the same account can both
+  // pass the "existing user" SELECT above and then race on INSERT. A plain INSERT
+  // throws an uncaught unique-constraint violation (email/google_id/supabase_auth_id),
+  // producing an intermittent HTTP 500. ON CONFLICT DO NOTHING makes the insert
+  // idempotent; if no row is returned, a concurrent request already created the
+  // account, so we authenticate the existing record instead of failing.
   const insUser = await query<{ id: string }>(
     `INSERT INTO users (
        email, password_hash, google_id, supabase_auth_id,
        primary_account_id, account_sequence, email_verified, is_demo, last_login_at
      )
      VALUES ($1, $2, $3, $4, $5, $6, TRUE, FALSE, NOW())
+     ON CONFLICT DO NOTHING
      RETURNING id`,
     [
       normalizedEmail,
@@ -642,6 +649,52 @@ async function provisionOrAuthenticateGoogleUser(params: {
       accountSequence,
     ]
   );
+
+  if (insUser.rows.length === 0) {
+    // Concurrent registration already created this account — authenticate it.
+    const raced = await query<{ id: string }>(
+      `SELECT id FROM users
+       WHERE google_id = $1
+          OR ($2::uuid IS NOT NULL AND supabase_auth_id = $2)
+          OR email = $3
+       LIMIT 1`,
+      [googleId, supabaseAuthId || null, normalizedEmail]
+    );
+    const existingId = raced.rows[0]?.id;
+    if (existingId) {
+      await query(
+        `UPDATE users
+         SET google_id = COALESCE(google_id, $2),
+             supabase_auth_id = COALESCE(supabase_auth_id, $3),
+             email_verified = TRUE,
+             last_login_at = NOW(),
+             updated_at = NOW()
+         WHERE id = $1`,
+        [existingId, googleId, supabaseAuthId || null]
+      );
+      await query(
+        `INSERT INTO google_identities (user_id, google_sub, email, email_verified, full_name, avatar_url, scopes_granted, last_authenticated_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, NOW())
+         ON CONFLICT (user_id) DO UPDATE SET
+           google_sub = EXCLUDED.google_sub,
+           email = EXCLUDED.email,
+           email_verified = EXCLUDED.email_verified,
+           avatar_url = COALESCE(EXCLUDED.avatar_url, google_identities.avatar_url),
+           last_authenticated_at = NOW()`,
+        [existingId, googleId, normalizedEmail, emailVerified, fullName, avatarUrl || null, scopesGranted]
+      );
+      if (avatarUrl) {
+        await query(
+          `UPDATE profiles SET avatar_url = COALESCE(avatar_url, $2) WHERE user_id = $1`,
+          [existingId, avatarUrl]
+        );
+      }
+      await logActivity(existingId, 'USER_LOGIN', { method: 'google_oidc' });
+      return { userId: existingId, isNewUser: false };
+    }
+    throw new Error('Unable to provision your account. Please try signing in again.');
+  }
+
   const newUserId = insUser.rows[0].id;
 
   const memberRoleRes = await query<{ id: number }>(`SELECT id FROM roles WHERE slug = 'creator'`);
@@ -1051,15 +1104,25 @@ authRouter.post('/auth/supabase/exchange', async (req, res) => {
     return;
   }
 
-  const { data, error } = await verifierClient.auth.getUser(accessToken);
-  if (error || !data?.user) {
-    res.status(401).json({ error: 'Failed to verify Supabase Google authentication token.' });
+  // §5: getUser() can throw (network/Supabase transient failures) — previously
+  // uncaught, causing intermittent HTTP 500 on sign-in. Wrap it for a clean error.
+  let userData: any = null;
+  try {
+    const result = await verifierClient.auth.getUser(accessToken);
+    userData = result.data;
+    if (result.error || !userData?.user) {
+      res.status(401).json({ error: 'Failed to verify Supabase Google authentication token.' });
+      return;
+    }
+  } catch {
+    res.status(503).json({
+      error: 'Sign-in service is temporarily unavailable. Please try again in a moment.',
+    });
     return;
   }
-
-  const sbUser = data.user;
+  const sbUser = userData.user;
   const email = String(sbUser.email || '').trim().toLowerCase();
-  const googleIdentity = (sbUser.identities || []).find((i) => i.provider === 'google');
+  const googleIdentity = (sbUser.identities || []).find((i: any) => i.provider === 'google');
   const googleSub = String(
     googleIdentity?.id || sbUser.user_metadata?.provider_id || sbUser.user_metadata?.sub || sbUser.id
   );

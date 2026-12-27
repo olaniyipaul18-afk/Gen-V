@@ -335,6 +335,7 @@ foundersRouter.post('/founders/auth/login', async (req, res) => {
     return;
   }
 
+  try {
   const uRes = await query<{
     id: string;
     email: string;
@@ -397,6 +398,12 @@ foundersRouter.post('/founders/auth/login', async (req, res) => {
       roles: row.roles,
     },
   });
+  } catch (err: any) {
+    console.error('[Founders Login Error]:', err?.message || err);
+    res.status(503).json({
+      error: 'Sign-in is temporarily unavailable. Please try again in a moment.',
+    });
+  }
 });
 
 foundersRouter.post('/founders/auth/logout', (_req, res) => {
