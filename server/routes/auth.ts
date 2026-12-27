@@ -158,6 +158,12 @@ async function buildSessionPayload(userId: string) {
        ) AS selected_niche_ids,
        COALESCE(
          ARRAY(
+           SELECT cn.niche_id FROM creator_niches cn WHERE cn.user_id = u.id AND cn.is_primary = FALSE ORDER BY cn.niche_id ASC
+         ),
+         ARRAY[]::int[]
+       ) AS additional_niche_ids,
+       COALESCE(
+         ARRAY(
            SELECT sp.pod_number FROM pods sp WHERE sp.supervising_admin_id = u.id ORDER BY sp.pod_number ASC
          ),
          ARRAY[]::int[]

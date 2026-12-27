@@ -707,6 +707,7 @@ export function App() {
           {activeTab === 'profile' && (
             <ProfileAndRulesView
               user={user}
+              niches={publicOverview?.niches || []}
               onUpdatedUser={(u) => setUser(u)}
               onStartAddAccount={handleStartAddAccount}
               onSwitchLinkedAccount={handleSwitchLinkedAccount}

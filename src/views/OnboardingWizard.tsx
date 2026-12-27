@@ -82,11 +82,16 @@ export function OnboardingWizard({
   const [phoneCountry, setPhoneCountry] = useState('NG');
   const [referrerPhone, setReferrerPhone] = useState(user?.referred_by_phone || '');
   const [bio, setBio] = useState(user?.bio || '');
-  const [selectedNicheIds, setSelectedNicheIds] = useState<number[]>(() =>
-    Array.isArray(user?.selected_niche_ids) && user.selected_niche_ids.length > 0
-      ? user.selected_niche_ids.slice(0, 5)
-      : []
+  // §4 Niche selection: exactly ONE primary (compulsory) + up to FOUR additional (optional).
+  const [primaryNicheId, setPrimaryNicheId] = useState<number | null>(() =>
+    Number(user?.primary_niche_id) > 0 ? Number(user?.primary_niche_id) : null
   );
+  const [additionalNicheIds, setAdditionalNicheIds] = useState<number[]>(() => {
+    if (Array.isArray(user?.additional_niche_ids)) return user.additional_niche_ids.slice(0, 4);
+    if (Array.isArray(user?.selected_niche_ids) && user.selected_niche_ids.length > 1)
+      return user.selected_niche_ids.slice(1, 5);
+    return [];
+  });
   const [ndpaConsent, setNdpaConsent] = useState(true);
   const [termsAccepted, setTermsAccepted] = useState(true);
 
@@ -323,8 +328,8 @@ export function OnboardingWizard({
     e.preventDefault();
     setError('');
     setNotice('');
-    if (selectedNicheIds.length < 1) {
-      setError('Please select at least 1 content niche (up to 5).');
+    if (primaryNicheId === null) {
+      setError('Please select a primary content niche (exactly one required).');
       return;
     }
     setLoading(true);
@@ -342,7 +347,8 @@ export function OnboardingWizard({
           altPhone: altPhone.trim(),
           referrerPhone: referrerPhone.trim(),
           bio: bio.trim(),
-          selectedNicheIds,
+          primaryNicheId,
+          additionalNicheIds,
           ndpaConsent,
           termsAccepted,
         }),
@@ -495,17 +501,28 @@ export function OnboardingWizard({
     }
   }
 
-  function toggleNiche(nicheId: number) {
+  function setPrimaryNiche(nicheId: number) {
     setError('');
-    if (selectedNicheIds.includes(nicheId)) {
-      setSelectedNicheIds(selectedNicheIds.filter((id) => id !== nicheId));
+    setPrimaryNicheId(nicheId);
+    // Removing a primary from additional if it was there
+    setAdditionalNicheIds((prev) => prev.filter((id) => id !== nicheId));
+  }
+
+  function toggleAdditionalNiche(nicheId: number) {
+    setError('');
+    if (nicheId === primaryNicheId) {
+      setError('This niche is your primary — choose a different one as an additional niche.');
       return;
     }
-    if (selectedNicheIds.length >= 5) {
-      setError('Maximum of 5 content niches allowed.');
+    if (additionalNicheIds.includes(nicheId)) {
+      setAdditionalNicheIds(additionalNicheIds.filter((id) => id !== nicheId));
       return;
     }
-    setSelectedNicheIds([...selectedNicheIds, nicheId]);
+    if (additionalNicheIds.length >= 4) {
+      setError('Maximum of 4 additional content niches allowed.');
+      return;
+    }
+    setAdditionalNicheIds([...additionalNicheIds, nicheId]);
   }
 
   const linkedAccounts = Array.isArray(user?.linked_accounts) ? user?.linked_accounts : [];
@@ -801,28 +818,70 @@ export function OnboardingWizard({
               </div>
             </div>
 
-            {/* Content Niches — 1 to 5 Niches */}
+            {/* SECTION 1: YOUR PRIMARY NICHE (compulsory, exactly one) */}
             <div>
               <div className="flex items-center justify-between mb-2">
                 <label className="text-xs font-semibold text-slate-300">
-                  Select Content Niches (1 to 5 max) *
+                  SECTION 1: YOUR PRIMARY NICHE *
                 </label>
-                <span className="text-xs font-bold text-rose-400">
-                  {selectedNicheIds.length} / 5 selected
+                <span className="text-xs font-bold text-emerald-400">
+                  {primaryNicheId ? '1 selected' : 'Required'}
                 </span>
               </div>
-              <div className="max-h-52 overflow-y-auto p-3 rounded-xl bg-slate-950 border border-slate-800 flex flex-wrap gap-1.5">
+              <p className="text-xs text-slate-500 mb-2">
+                Choose exactly one niche that best represents your channel. This is used for your
+                public-facing identity on the dashboard and profile.
+              </p>
+              <div className="max-h-40 overflow-y-auto p-3 rounded-xl bg-slate-950 border border-slate-800 flex flex-wrap gap-1.5">
                 {niches.map((n: any) => {
-                  const active = selectedNicheIds.includes(n.id);
+                  const active = primaryNicheId === n.id;
                   return (
                     <button
                       key={n.id}
                       type="button"
-                      onClick={() => toggleNiche(n.id)}
+                      onClick={() => setPrimaryNiche(n.id)}
                       className={`px-2.5 py-1 rounded-lg text-xs font-medium border transition ${
                         active
-                          ? 'bg-rose-600 text-white keep-white border-rose-500'
+                          ? 'bg-emerald-600 text-white keep-white border-emerald-500'
                           : 'bg-slate-900/70 text-slate-300 border-slate-800 hover:border-slate-700'
+                      }`}
+                    >
+                      {n.name}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* SECTION 2: OTHER NICHES (OPTIONAL, up to four) */}
+            <div className="mt-5">
+              <div className="flex items-center justify-between mb-2">
+                <label className="text-xs font-semibold text-slate-300">
+                  SECTION 2: OTHER NICHES (OPTIONAL)
+                </label>
+                <span className="text-xs font-bold text-sky-400">
+                  {additionalNicheIds.length} / 4 selected
+                </span>
+              </div>
+              <p className="text-xs text-slate-500 mb-2">
+                Add up to four additional niches that your channel also touches. Zero is allowed.
+              </p>
+              <div className="max-h-40 overflow-y-auto p-3 rounded-xl bg-slate-950 border border-slate-800 flex flex-wrap gap-1.5">
+                {niches.map((n: any) => {
+                  const active = additionalNicheIds.includes(n.id);
+                  const isPrimary = primaryNicheId === n.id;
+                  return (
+                    <button
+                      key={n.id}
+                      type="button"
+                      disabled={isPrimary}
+                      onClick={() => toggleAdditionalNiche(n.id)}
+                      className={`px-2.5 py-1 rounded-lg text-xs font-medium border transition ${
+                        isPrimary
+                          ? 'opacity-40 cursor-not-allowed bg-slate-900/40 text-slate-600 border-slate-800'
+                          : active
+                            ? 'bg-sky-600 text-white keep-white border-sky-500'
+                            : 'bg-slate-900/70 text-slate-300 border-slate-800 hover:border-slate-700'
                       }`}
                     >
                       {n.name}

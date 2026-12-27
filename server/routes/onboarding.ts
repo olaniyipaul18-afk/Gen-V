@@ -510,6 +510,8 @@ onboardingRouter.post('/onboarding/step', requireAuth, async (req, res) => {
       altPhone,
       referrerPhone,
       selectedNicheIds,
+      primaryNicheId,
+      additionalNicheIds,
       ndpaConsent,
       termsAccepted,
       countryCode,
@@ -571,16 +573,37 @@ onboardingRouter.post('/onboarding/step', requireAuth, async (req, res) => {
       return;
     }
 
-    const rawNiches = Array.isArray(selectedNicheIds)
-      ? Array.from(new Set(selectedNicheIds.map((x: any) => Number(x)).filter((x) => x > 0)))
-      : [];
-    if (rawNiches.length === 0) {
-      res.status(400).json({ error: 'Please select at least 1 content niche.' });
+    // §4 Niche selection: exactly ONE primary (compulsory) + up to FOUR additional (optional).
+    // Support the new primary/additional payload; fall back to legacy selectedNicheIds.
+    let primaryNiche: number | null = null;
+    let additionalNiches: number[] = [];
+    if (primaryNicheId !== undefined && primaryNicheId !== null && Number(primaryNicheId) > 0) {
+      primaryNiche = Number(primaryNicheId);
+      additionalNiches = Array.isArray(additionalNicheIds)
+        ? Array.from(
+            new Set(
+              additionalNicheIds
+                .map((x: any) => Number(x))
+                .filter((x) => x > 0 && x !== primaryNiche)
+            )
+          )
+        : [];
+    } else if (Array.isArray(selectedNicheIds) && selectedNicheIds.length > 0) {
+      // Legacy fallback: first niche becomes the primary, the rest are additional.
+      const legacy = Array.from(
+        new Set(selectedNicheIds.map((x: any) => Number(x)).filter((x) => x > 0))
+      );
+      primaryNiche = legacy[0];
+      additionalNiches = legacy.slice(1);
+    }
+
+    if (!primaryNiche) {
+      res.status(400).json({ error: 'Please select a primary content niche (exactly one required).' });
       return;
     }
-    if (rawNiches.length > 5) {
+    if (additionalNiches.length > 4) {
       res.status(400).json({
-        error: 'You may select a maximum of 5 content niches.',
+        error: 'You may select a maximum of 4 additional content niches.',
       });
       return;
     }
@@ -656,16 +679,18 @@ onboardingRouter.post('/onboarding/step', requireAuth, async (req, res) => {
 
     await query(
       `UPDATE creator_profiles SET primary_niche_id = $2, updated_at = NOW() WHERE user_id = $1`,
-      [userId, rawNiches[0]]
+      [userId, primaryNiche]
     );
 
+    // §4: primary is stored separately in primary_niche_id. creator_niches holds
+    // only the ADDITIONAL niches (is_primary = FALSE), max 4.
     await query(`DELETE FROM creator_niches WHERE user_id = $1`, [userId]);
-    for (let i = 0; i < rawNiches.length; i++) {
+    for (const nicheId of additionalNiches) {
       await query(
         `INSERT INTO creator_niches (user_id, niche_id, is_primary)
-         VALUES ($1, $2, $3)
+         VALUES ($1, $2, FALSE)
          ON CONFLICT DO NOTHING`,
-        [userId, rawNiches[i], i === 0]
+        [userId, nicheId]
       );
     }
 
@@ -977,6 +1002,8 @@ onboardingRouter.put('/profile', requireAuth, async (req, res) => {
     altPhone,
     postingFrequencyMonthly,
     countryCode,
+    primaryNicheId,
+    additionalNicheIds,
   } = req.body || {};
 
   if (!displayName || String(displayName).trim().length < 2) {
@@ -1051,6 +1078,54 @@ onboardingRouter.put('/profile', requireAuth, async (req, res) => {
       `UPDATE creator_profiles SET posting_frequency_monthly = $2, updated_at = NOW() WHERE user_id = $1`,
       [userId, freq]
     );
+  }
+
+  // §4 Edit Profile: allow changing the primary niche and managing additional niches.
+  if (primaryNicheId !== undefined || additionalNicheIds !== undefined) {
+    const newPrimary =
+      primaryNicheId !== undefined && primaryNicheId !== null && Number(primaryNicheId) > 0
+        ? Number(primaryNicheId)
+        : null;
+    if (primaryNicheId !== undefined && !newPrimary) {
+      res.status(400).json({ error: 'A valid primary content niche is required.' });
+      return;
+    }
+    let newAdditional: number[] = [];
+    if (additionalNicheIds !== undefined) {
+      if (!Array.isArray(additionalNicheIds)) {
+        res.status(400).json({ error: 'Additional niches must be a list of niche IDs.' });
+        return;
+      }
+      newAdditional = Array.from(
+        new Set(
+          additionalNicheIds
+            .map((x: any) => Number(x))
+            .filter((x) => x > 0 && x !== newPrimary)
+        )
+      );
+      if (newAdditional.length > 4) {
+        res.status(400).json({ error: 'You may select a maximum of 4 additional content niches.' });
+        return;
+      }
+    }
+    if (newPrimary !== null) {
+      await query(
+        `UPDATE creator_profiles SET primary_niche_id = $2, updated_at = NOW() WHERE user_id = $1`,
+        [userId, newPrimary]
+      );
+    }
+    // Rebuild additional niches only when both fields are provided (full sync from Edit Profile).
+    if (primaryNicheId !== undefined && additionalNicheIds !== undefined) {
+      await query(`DELETE FROM creator_niches WHERE user_id = $1`, [userId]);
+      for (const nicheId of newAdditional) {
+        await query(
+          `INSERT INTO creator_niches (user_id, niche_id, is_primary)
+           VALUES ($1, $2, FALSE)
+           ON CONFLICT DO NOTHING`,
+          [userId, nicheId]
+        );
+      }
+    }
   }
 
   const freshToken = await issueFreshSessionToken(res, userId);

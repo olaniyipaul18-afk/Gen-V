@@ -21,6 +21,7 @@ import { COUNTRY_OPTIONS_UNIQUE, getDialCode, validateClientPhone } from '../lib
 
 interface ProfileProps {
   user: any;
+  niches?: any[];
   onUpdatedUser: (u: any) => void;
   onStartAddAccount?: () => void;
   onSwitchLinkedAccount?: (targetUserId: string) => void;
@@ -29,6 +30,7 @@ interface ProfileProps {
 
 export function ProfileAndRulesView({
   user,
+  niches = [],
   onUpdatedUser,
   onStartAddAccount,
   onSwitchLinkedAccount,
@@ -59,6 +61,14 @@ export function ProfileAndRulesView({
   const [bio, setBio] = useState(user?.bio || '');
   const [postingFreq, setPostingFreq] = useState(user?.posting_frequency_monthly || 4);
 
+  // §4 Niche selection state (primary compulsory + up to 4 additional)
+  const [primaryNicheId, setPrimaryNicheId] = useState<number | null>(
+    Number(user?.primary_niche_id) > 0 ? Number(user?.primary_niche_id) : null
+  );
+  const [additionalNicheIds, setAdditionalNicheIds] = useState<number[]>(
+    Array.isArray(user?.additional_niche_ids) ? user.additional_niche_ids.slice(0, 4) : []
+  );
+
   async function loadAll() {
     try {
       const [acc, plans] = await Promise.all([
@@ -80,6 +90,24 @@ export function ProfileAndRulesView({
   useEffect(() => {
     loadAll();
   }, [user?.id]);
+
+  function setPrimaryNiche(nicheId: number) {
+    setPrimaryNicheId(nicheId);
+    setAdditionalNicheIds((prev) => prev.filter((id) => id !== nicheId));
+  }
+
+  function toggleAdditionalNiche(nicheId: number) {
+    if (nicheId === primaryNicheId) return;
+    if (additionalNicheIds.includes(nicheId)) {
+      setAdditionalNicheIds(additionalNicheIds.filter((id) => id !== nicheId));
+      return;
+    }
+    if (additionalNicheIds.length >= 4) {
+      setErr('Maximum of 4 additional content niches allowed.');
+      return;
+    }
+    setAdditionalNicheIds([...additionalNicheIds, nicheId]);
+  }
 
   async function handleSaveProfile(e: React.FormEvent) {
     e.preventDefault();
@@ -110,6 +138,8 @@ export function ProfileAndRulesView({
           countryCode: phoneCountry,
           bio,
           postingFrequencyMonthly: postingFreq,
+          primaryNicheId,
+          additionalNicheIds,
         }),
       });
       setFeedback(res.message);
@@ -380,6 +410,81 @@ export function ProfileAndRulesView({
                 className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs leading-relaxed"
               />
             </div>
+
+            {/* §4 Niche selection — Primary (compulsory) + Additional (optional, max 4) */}
+            {niches.length > 0 && (
+              <div className="pt-2 border-t border-slate-800/80 space-y-5">
+                <div>
+                  <div className="flex items-center justify-between mb-2">
+                    <label className="text-xs font-semibold text-slate-300">
+                      SECTION 1: YOUR PRIMARY NICHE *
+                    </label>
+                    <span className="text-xs font-bold text-emerald-400">
+                      {primaryNicheId ? '1 selected' : 'Required'}
+                    </span>
+                  </div>
+                  <p className="text-xs text-slate-500 mb-2">
+                    Your primary niche is used for your public-facing identity.
+                  </p>
+                  <div className="p-3 rounded-xl bg-slate-950 border border-slate-800 flex flex-wrap gap-1.5">
+                    {niches.map((n: any) => {
+                      const active = primaryNicheId === n.id;
+                      return (
+                        <button
+                          key={n.id}
+                          type="button"
+                          onClick={() => setPrimaryNiche(n.id)}
+                          className={`px-2.5 py-1 rounded-lg text-xs font-medium border transition ${
+                            active
+                              ? 'bg-emerald-600 text-white keep-white border-emerald-500'
+                              : 'bg-slate-900/70 text-slate-300 border-slate-800 hover:border-slate-700'
+                          }`}
+                        >
+                          {n.name}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div>
+                  <div className="flex items-center justify-between mb-2">
+                    <label className="text-xs font-semibold text-slate-300">
+                      SECTION 2: OTHER NICHES (OPTIONAL)
+                    </label>
+                    <span className="text-xs font-bold text-sky-400">
+                      {additionalNicheIds.length} / 4 selected
+                    </span>
+                  </div>
+                  <p className="text-xs text-slate-500 mb-2">
+                    Add up to four additional niches (zero allowed).
+                  </p>
+                  <div className="p-3 rounded-xl bg-slate-950 border border-slate-800 flex flex-wrap gap-1.5">
+                    {niches.map((n: any) => {
+                      const active = additionalNicheIds.includes(n.id);
+                      const isPrimary = primaryNicheId === n.id;
+                      return (
+                        <button
+                          key={n.id}
+                          type="button"
+                          disabled={isPrimary}
+                          onClick={() => toggleAdditionalNiche(n.id)}
+                          className={`px-2.5 py-1 rounded-lg text-xs font-medium border transition ${
+                            isPrimary
+                              ? 'opacity-40 cursor-not-allowed bg-slate-900/40 text-slate-600 border-slate-800'
+                              : active
+                                ? 'bg-sky-600 text-white keep-white border-sky-500'
+                                : 'bg-slate-900/70 text-slate-300 border-slate-800 hover:border-slate-700'
+                          }`}
+                        >
+                          {n.name}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+            )}
 
             <button
               type="submit"
