@@ -95,6 +95,12 @@ export function LandingPage({
             >
               {theme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
             </button>
+            <a
+              href="/contact-us"
+              className="px-3 py-2 rounded-lg text-xs sm:text-sm font-semibold text-slate-200 hover:bg-slate-800/60 transition whitespace-nowrap"
+            >
+              Contact Us
+            </a>
             <button
               onClick={() => {
                 setAuthMode('login');

@@ -41,6 +41,7 @@ import { ProfileAndRulesView } from './views/ProfileAndRulesView';
 import { FoundersPortalView } from './views/FoundersPortalView';
 import { PrivacyPolicyView } from './views/PrivacyPolicyView';
 import { TermsOfServiceView } from './views/TermsOfServiceView';
+import { ContactUsView } from './views/ContactUsView';
 
 function isPrivacyPolicyRoutePath(): boolean {
   return window.location.pathname.replace(/\/+$/, '').toLowerCase() === '/privacy-policy';
@@ -48,6 +49,10 @@ function isPrivacyPolicyRoutePath(): boolean {
 
 function isTermsRoutePath(): boolean {
   return window.location.pathname.replace(/\/+$/, '').toLowerCase() === '/terms';
+}
+
+function isContactUsRoutePath(): boolean {
+  return window.location.pathname.replace(/\/+$/, '').toLowerCase() === '/contact-us';
 }
 
 function isFoundersRoutePath(): boolean {
@@ -142,6 +147,10 @@ export function App() {
     }
     if (isTermsRoutePath()) {
       setTitle('Terms of Service — Gen V');
+      return;
+    }
+    if (isContactUsRoutePath()) {
+      setTitle('Contact Us — Gen V');
       return;
     }
     if (isFoundersRoutePath()) {
@@ -345,6 +354,14 @@ export function App() {
   if (isTermsRoutePath()) {
     return (
       <TermsOfServiceView
+        theme={theme}
+        onToggleTheme={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
+      />
+    );
+  }
+  if (isContactUsRoutePath()) {
+    return (
+      <ContactUsView
         theme={theme}
         onToggleTheme={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
       />
