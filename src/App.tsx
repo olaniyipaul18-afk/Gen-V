@@ -539,7 +539,7 @@ export function App() {
             <div className="text-right">
               <div className="text-xs font-medium leading-tight">{user.display_name}</div>
               <div className="flex items-center justify-end gap-1 mt-0.5">
-                <RankBadge rank={user.current_rank || 'Seed'} />
+                <RankBadge rank={user.current_rank || 'New'} />
               </div>
             </div>
           </div>

@@ -82,7 +82,7 @@ export function StatusBadge({ status }: { status: string }) {
 
 export function RankBadge({ rank, size = 'sm' }: { rank: string; size?: 'sm' | 'md' }) {
   const colors: Record<string, string> = {
-    Seed: 'bg-slate-500/12 text-slate-300 border-slate-500/25',
+    New: 'bg-slate-500/12 text-slate-300 border-slate-500/25',
     Spark: 'bg-sky-500/12 text-sky-400 border-sky-500/25',
     Riser: 'bg-emerald-500/12 text-emerald-400 border-emerald-500/25',
     Builder: 'bg-violet-500/12 text-violet-400 border-violet-500/25',
@@ -93,7 +93,7 @@ export function RankBadge({ rank, size = 'sm' }: { rank: string; size?: 'sm' | '
   return (
     <span
       className={`inline-flex items-center gap-1 rounded-full font-medium border ${padding} ${
-        colors[rank] || colors.Seed
+        colors[rank] || colors.New
       }`}
     >
       {rank}

@@ -1907,7 +1907,7 @@ export function FoundersPortalView({ onExitPortal }: FoundersPortalProps) {
                             >
                               Save
                             </button>
-                            <RankBadge rank={u.current_rank || 'Seed'} />
+                            <RankBadge rank={u.current_rank || 'New'} />
                           </div>
                         </td>
 

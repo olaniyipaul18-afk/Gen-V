@@ -686,7 +686,7 @@ async function provisionOrAuthenticateGoogleUser(params: {
   await query(
     `INSERT INTO creator_profiles (
        user_id, member_status, membership_status, subscription_plan, current_rank
-     ) VALUES ($1, 'ACTIVE', 'PENDING_VERIFICATION', 'MONTHLY', 'Seed')`,
+     ) VALUES ($1, 'ACTIVE', 'PENDING_VERIFICATION', 'MONTHLY', 'New')`,
     [newUserId]
   );
 

@@ -308,7 +308,7 @@ export function PodAndDiscoveryView({ mode, niches, currentUserId }: PodDiscover
             className="px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs"
           >
             <option value="ALL">All Ranks</option>
-            {['Seed', 'Spark', 'Riser', 'Builder', 'Trailblazer', 'Icon'].map((r) => (
+            {['New', 'Spark', 'Riser', 'Builder', 'Trailblazer', 'Icon'].map((r) => (
               <option key={r} value={r}>
                 {r}
               </option>

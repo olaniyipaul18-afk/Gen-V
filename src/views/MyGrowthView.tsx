@@ -100,7 +100,7 @@ export function MyGrowthView({ userId }: { userId: string }) {
             {(meta.yt_baseline_subscribers || 0).toLocaleString()})
           </p>
         </div>
-        <RankBadge rank={meta.current_rank || 'Seed'} size="md" />
+        <RankBadge rank={meta.current_rank || 'New'} size="md" />
       </div>
 
       {/* Milestone Ladder */}

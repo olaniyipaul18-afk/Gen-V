@@ -1,6 +1,6 @@
 import { query } from '../db/client.js';
 
-export type RankName = 'Seed' | 'Spark' | 'Riser' | 'Builder' | 'Trailblazer' | 'Icon';
+export type RankName = 'New' | 'Spark' | 'Riser' | 'Builder' | 'Trailblazer' | 'Icon';
 
 /**
  * Resolves the root primary account id for a user. A user's root is its own
@@ -164,7 +164,7 @@ export function computeRankFromSubscribers(subscribers: number): RankName {
   if (subscribers >= 500) return 'Builder';
   if (subscribers >= 250) return 'Riser';
   if (subscribers >= 100) return 'Spark';
-  return 'Seed';
+  return 'New';
 }
 
 export async function getSystemConfig() {

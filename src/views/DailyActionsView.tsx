@@ -378,7 +378,7 @@ export function DailyActionsView({ dashboard, onRefresh }: DailyActionsProps) {
                     <span className="px-2 py-0.5 rounded-md bg-slate-800/80 text-slate-300 text-sm">
                       {a.target_niche || 'General'}
                     </span>
-                    <RankBadge rank={a.target_rank || 'Seed'} />
+                    <RankBadge rank={a.target_rank || 'New'} />
                   </div>
 
                   <h3 className="text-base sm:text-lg font-semibold text-slate-100 truncate">
