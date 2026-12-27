@@ -159,15 +159,54 @@ uncaught-throw path that produced the 500. Per the user's standing instruction, 
 not claimed as resolved based on a single successful login — the root-cause code path
 (uncaught unique-constraint throw on concurrent INSERT) has been removed.
 
-## 11. Remaining Issues — NONE OPEN
+## 11. Post-Deployment Incident: All-Endpoint 500 (FUNCTION_INVOCATION_FAILED) — ✅ RESOLVED
 
-All §1–§8 items are implemented, verified, and deployed. No outstanding issues.
+**Symptom:** After the §1 IN_PROGRESS migration was applied to the live DB, the Founder
+Portal login (and **every** `/api` endpoint) returned HTTP 500 with Vercel's
+`FUNCTION_INVOCATION_FAILED` — the serverless function failed to invoke entirely.
+
+**Root cause:** The app runs a startup upgrade SQL (`SAFE_MIGRATIONS_SQL` in
+`server/db/client.ts`) on every cold start. It contained:
+
+```sql
+ALTER TABLE creator_profiles DROP CONSTRAINT IF EXISTS creator_profiles_membership_status_check;
+ALTER TABLE creator_profiles ADD CONSTRAINT creator_profiles_membership_status_check
+  CHECK (membership_status IN ('PENDING', 'PENDING_VERIFICATION', 'REJECTED', 'ACTIVE', 'PAST_DUE', 'EXPIRED', 'WAIVED'));
+```
+
+This re-added the CHECK constraint **without `IN_PROGRESS`**. Because the live DB now had
+rows with `membership_status = 'IN_PROGRESS'`, the `ADD CONSTRAINT` failed with a CHECK
+violation (`ATRewriteTable`) during function initialization → the function crashed at boot
+→ `FUNCTION_INVOCATION_FAILED` on all endpoints. The §1 migration updated the live DB
+constraint, but this startup-upgrade SQL string was missed.
+
+**Fix:** Added `IN_PROGRESS` to the CHECK in all three schema sources:
+- `server/db/client.ts` — `SAFE_MIGRATIONS_SQL` (the ALTER that runs each startup — the crash source)
+- `server/db/sqlStrings.ts` — `SCHEMA_SQL`
+- `server/db/schema.sql` — also fixed a stale `'Seed'` → `'New'` rank CHECK
+
+**Verification:**
+- Local: server boots clean ("[GEN V] Platform running on http://0.0.0.0:3000");
+  `/api/health`, `/api/founders/auth/setup-status`, `/api/public/overview` all return 200.
+- Live (after push + Vercel auto-deploy): `/api/health` → 200,
+  `/api/founders/auth/setup-status` → 200 (`configuredFoundersCount: 2`),
+  `/api/public/overview` → 200.
+- Founder login endpoint: bad credentials → **401** `{"error":"Invalid Founder credentials."}`,
+  missing fields → **400** (no 500). The Founder can now sign in again.
+
+**Commit:** `195c2b9` (pushed).
+
+## 12. Remaining Issues — NONE OPEN
+
+All §1–§8 items are implemented, verified, and deployed. The post-deployment all-endpoint
+500 incident (§11) is resolved. No outstanding issues.
 
 **Deployed commits (this session):**
 - `8bd6a11` — §1 IN PROGRESS account status + dashboard override
 - `4770cf6` — §2/§3 Contact Us page + mailto links
 - `51a0e24` — §4 primary + additional niche selection
 - `534a4dc` — §5 auth 500 race-condition fix
+- `195c2b9` — §11 fix: startup CHECK constraint (resolved all-endpoint 500)
 
 **Migrations applied to live DB:**
 - `20261126000006_in_progress_account_status.sql`
