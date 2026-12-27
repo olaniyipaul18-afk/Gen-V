@@ -220,7 +220,7 @@ ALTER TABLE creator_profiles ADD COLUMN IF NOT EXISTS subscription_expires_at TI
 ALTER TABLE creator_profiles ALTER COLUMN membership_status SET DEFAULT 'PENDING_VERIFICATION';
 ALTER TABLE creator_profiles DROP CONSTRAINT IF EXISTS creator_profiles_membership_status_check;
 ALTER TABLE creator_profiles ADD CONSTRAINT creator_profiles_membership_status_check
-  CHECK (membership_status IN ('PENDING', 'PENDING_VERIFICATION', 'REJECTED', 'ACTIVE', 'PAST_DUE', 'EXPIRED', 'WAIVED'));
+  CHECK (membership_status IN ('PENDING', 'PENDING_VERIFICATION', 'REJECTED', 'ACTIVE', 'PAST_DUE', 'EXPIRED', 'WAIVED', 'IN_PROGRESS'));
 
 ALTER TABLE youtube_channels ADD COLUMN IF NOT EXISTS google_oauth_verified BOOLEAN NOT NULL DEFAULT FALSE;
 ALTER TABLE youtube_channels ADD COLUMN IF NOT EXISTS verified_at TIMESTAMPTZ;
