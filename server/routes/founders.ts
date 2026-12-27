@@ -449,6 +449,7 @@ foundersRouter.get('/founders/overview', async (_req, res) => {
     query<any>(
       `SELECT
          (SELECT COUNT(*)::int FROM users WHERE is_demo = FALSE) AS total_users,
+         (SELECT COUNT(*)::int FROM creator_profiles WHERE membership_status = 'IN_PROGRESS') AS in_progress_users,
          (SELECT COUNT(*)::int FROM creator_profiles WHERE member_status = 'ACTIVE' AND membership_status IN ('ACTIVE', 'WAIVED')) AS active_creators,
          (SELECT COUNT(*)::int FROM creator_profiles WHERE member_status = 'WARNING') AS warning_creators,
          (SELECT COUNT(*)::int FROM creator_profiles WHERE member_status = 'PAUSED') AS paused_creators,
@@ -495,6 +496,11 @@ foundersRouter.get('/founders/overview', async (_req, res) => {
          u.id AS user_id,
          u.email,
          (u.primary_account_id IS NULL) AS is_primary_account,
+         CASE
+           WHEN cp.membership_status = 'IN_PROGRESS' THEN 'IN_PROGRESS'
+           WHEN u.primary_account_id IS NULL THEN 'PRIMARY'
+           ELSE 'SECONARY'
+         END AS account_classification,
          u.primary_account_id,
          u.google_id AS google_oauth_sub,
          u.created_at,
@@ -952,6 +958,21 @@ foundersRouter.post('/founders/users/:userId/pod', async (req, res) => {
 
   if (!podId) {
     res.status(400).json({ error: 'Select a target Pod.' });
+    return;
+  }
+
+  // §1.7 Data integrity: IN PROGRESS accounts must not be assigned to pods.
+  const targetMembership = await query<{ membership_status: string | null }>(
+    `SELECT cp.membership_status
+     FROM users u
+     LEFT JOIN creator_profiles cp ON cp.user_id = u.id
+     WHERE u.id = $1`,
+    [targetUserId]
+  );
+  if (targetMembership.rows[0]?.membership_status === 'IN_PROGRESS') {
+    res.status(400).json({
+      error: 'This account is In Progress (registration not complete). It cannot be assigned to a Pod until registration and payment are verified.',
+    });
     return;
   }
 

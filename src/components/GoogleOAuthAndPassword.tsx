@@ -36,12 +36,24 @@ export function PasswordInput({
 export function PrimaryAccountBadge({
   isPrimaryAccount,
   accountSequence = 1,
+  accountClassification,
   className = '',
 }: {
   isPrimaryAccount?: boolean;
   accountSequence?: number;
+  accountClassification?: 'PRIMARY' | 'SECONARY' | 'IN_PROGRESS';
   className?: string;
 }) {
+  // §1.3–1.6: IN PROGRESS registrations are distinct from Primary/Secondary.
+  if (accountClassification === 'IN_PROGRESS') {
+    return (
+      <span
+        className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-sm font-medium border bg-amber-500/12 text-amber-300 border-amber-500/30 ${className}`}
+      >
+        In Progress
+      </span>
+    );
+  }
   const primary = isPrimaryAccount !== false && Number(accountSequence || 1) === 1;
   return (
     <span

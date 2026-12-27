@@ -32,6 +32,24 @@ export async function canPairAccounts(
       reason: 'These channels belong to the same primary account and cannot be paired together.',
     };
   }
+
+  // §1.7 Data integrity: only fully registered (ACTIVE/WAIVED) accounts may pair.
+  // IN PROGRESS and other non-activated registrations cannot participate in pairing.
+  const memberships = await query<{ user_id: string; membership_status: string | null }>(
+    `SELECT u.id::text AS user_id, cp.membership_status
+     FROM users u
+     LEFT JOIN creator_profiles cp ON cp.user_id = u.id
+     WHERE u.id = ANY($1::uuid[])`,
+    [[accountA, accountB]]
+  );
+  for (const m of memberships.rows) {
+    if (m.membership_status !== 'ACTIVE' && m.membership_status !== 'WAIVED') {
+      return {
+        allowed: false,
+        reason: 'This channel is not yet an active account (registration incomplete) and cannot be paired.',
+      };
+    }
+  }
   return { allowed: true };
 }
 

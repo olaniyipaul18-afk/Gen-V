@@ -138,6 +138,7 @@ export function FoundersPortalView({ onExitPortal }: FoundersPortalProps) {
   // User search & Founder-exclusive Subscriber Override / Pod Move
   const [userSearch, setUserSearch] = useState('');
   const [roleFilter, setRoleFilter] = useState('ALL');
+  const [accountStatusFilter, setAccountStatusFilter] = useState('ALL');
   const [subscriberInputs, setSubscriberInputs] = useState<Record<string, string>>({});
 
   // Broadcast review notes
@@ -1150,6 +1151,12 @@ export function FoundersPortalView({ onExitPortal }: FoundersPortalProps) {
       return false;
     }
     if (roleFilter === 'POD_LEADERS' && !u.roles?.includes('pod_leader')) return false;
+    // §1.6 Status filter: All Users / Primary Accounts / Secondary Accounts / In Progress
+    if (accountStatusFilter !== 'ALL') {
+      if (accountStatusFilter === 'PRIMARY' && u.account_classification !== 'PRIMARY') return false;
+      if (accountStatusFilter === 'SECONARY' && u.account_classification !== 'SECONARY') return false;
+      if (accountStatusFilter === 'IN_PROGRESS' && u.account_classification !== 'IN_PROGRESS') return false;
+    }
     if (userSearch.trim()) {
       const q = userSearch.trim().toLowerCase();
       return (
@@ -1815,6 +1822,18 @@ export function FoundersPortalView({ onExitPortal }: FoundersPortalProps) {
                   <option value="ADMINS">Admins (5)</option>
                   <option value="POD_LEADERS">Pod Leaders</option>
                 </select>
+                <select
+                  value={accountStatusFilter}
+                  onChange={(e) => setAccountStatusFilter(e.target.value)}
+                  className="px-3 py-1.5 rounded-xl bg-slate-950 border border-slate-800 text-xs"
+                >
+                  <option value="ALL">All Account Types</option>
+                  <option value="PRIMARY">Primary Accounts</option>
+                  <option value="SECONARY">Secondary Accounts</option>
+                  <option value="IN_PROGRESS">
+                    In Progress ({Number(metrics.in_progress_users || 0)})
+                  </option>
+                </select>
               </div>
             </div>
 
@@ -1844,6 +1863,7 @@ export function FoundersPortalView({ onExitPortal }: FoundersPortalProps) {
                             <PrimaryAccountBadge
                               isPrimaryAccount={u.is_primary_account}
                               accountSequence={1}
+                              accountClassification={u.account_classification}
                             />
                           </div>
                           <div className="text-sm text-slate-400">
@@ -1933,6 +1953,10 @@ export function FoundersPortalView({ onExitPortal }: FoundersPortalProps) {
                         <td className="py-3 pl-3 text-right">
                           {isFounderRole ? (
                             <StatusBadge status="ACTIVE" />
+                          ) : u.account_classification === 'IN_PROGRESS' ? (
+                            <span className="px-2 py-1 rounded bg-amber-500/15 border border-amber-500/30 text-amber-300 text-xs font-semibold">
+                              IN PROGRESS
+                            </span>
                           ) : (
                             <select
                               value={u.member_status || 'ACTIVE'}
