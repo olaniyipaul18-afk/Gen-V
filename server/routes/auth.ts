@@ -646,42 +646,8 @@ async function provisionOrAuthenticateGoogleUser(params: {
     );
   }
 
-  // --- Pay-now waitlist link: if this email joined the waitlist with a PAY_NOW
-  // intent, link the submission to the new account and pre-fill the profile from
-  // the saved waitlist details (so the user's details carry over, not re-typed).
-  let waitlistFullName: string | null = null;
-  let waitlistPhoneEncrypted: string | null = null;
-  let waitlistPhoneHash: string | null = null;
-  let waitlistSubmissionId: string | null = null;
-  try {
-    const wlRes = await query<{
-      id: string;
-      full_name: string;
-      whatsapp_number: string;
-      payment_intent: string;
-    }>(
-      `SELECT id, full_name, whatsapp_number, payment_intent
-       FROM waitlist_submissions
-       WHERE lower(email) = lower($1) AND payment_intent = 'PAY_NOW'
-       LIMIT 1`,
-      [normalizedEmail]
-    );
-    if (wlRes.rows.length > 0) {
-      const wl = wlRes.rows[0];
-      waitlistSubmissionId = wl.id;
-      waitlistFullName = wl.full_name;
-      const wlPhoneCheck = validatePhoneNumber(wl.whatsapp_number, {
-        required: false,
-        fieldLabel: 'WhatsApp Number',
-      });
-      if (wlPhoneCheck.valid && wlPhoneCheck.formatted) {
-        waitlistPhoneEncrypted = encryptAtRest(wlPhoneCheck.formatted);
-        waitlistPhoneHash = hashPhoneForLookup(wlPhoneCheck.formatted);
-      }
-    }
-  } catch (wlErr: any) {
-    console.error('[auth] waitlist link lookup failed:', wlErr?.message || wlErr);
-  }
+  // --- Waitlist pay-now link removed: waitlist is no longer part of the
+  // registration flow. New accounts are created directly with their own data.
 
   let validatedRefPhone: string | null = null;
   let referrerUserId: string | null = null;
@@ -700,8 +666,7 @@ async function provisionOrAuthenticateGoogleUser(params: {
     [newUserId, googleId, normalizedEmail, emailVerified, fullName, avatarUrl || null, scopesGranted]
   );
 
-  // Pre-fill the profile from the linked pay-now waitlist submission where available.
-  const profileFullName = waitlistFullName || fullName;
+  // Create the profile directly from the OAuth profile data.
   await query(
     `INSERT INTO profiles (
        user_id, full_name, display_name, avatar_url, phone_encrypted, phone_hash,
@@ -709,22 +674,14 @@ async function provisionOrAuthenticateGoogleUser(params: {
      ) VALUES ($1, $2, $3, $4, $5, $6, $7, 1, FALSE)`,
     [
       newUserId,
-      profileFullName,
-      profileFullName,
+      fullName,
+      fullName,
       avatarUrl || null,
-      waitlistPhoneEncrypted,
-      waitlistPhoneHash,
+      null,
+      null,
       validatedRefPhone,
     ]
   );
-
-  // Link the waitlist submission to the newly created account (preserves details).
-  if (waitlistSubmissionId) {
-    await query(
-      `UPDATE waitlist_submissions SET linked_user_id = $1 WHERE id = $2`,
-      [newUserId, waitlistSubmissionId]
-    ).catch(() => {});
-  }
 
   await query(
     `INSERT INTO creator_profiles (
@@ -783,6 +740,51 @@ authRouter.post('/auth/google/init', async (req, res) => {
   if (cleanIntent === 'verify_youtube' && !req.user) {
     res.status(401).json({ error: 'Sign in with Google before verifying your YouTube channel.' });
     return;
+  }
+
+  // §4.7: Add Account requires a valid authenticated primary account.
+  // Reject any add_account request without a valid owned primary.
+  if (cleanIntent === 'add_account') {
+    if (!req.user) {
+      res.status(401).json({ error: 'You must be signed in to add a linked account.' });
+      return;
+    }
+    if (!primaryAccountUserId) {
+      // If no explicit primaryAccountUserId, bind to the authenticated user's own root.
+      // Verify the authenticated user is a valid primary (or resolve to their root).
+      const selfRes = await query<{ id: string; primary_account_id: string | null }>(
+        `SELECT id, primary_account_id FROM users WHERE id = $1`,
+        [req.user.id]
+      );
+      if (selfRes.rows.length === 0) {
+        res.status(401).json({ error: 'Signed-in account not found.' });
+        return;
+      }
+    } else {
+      // An explicit primaryAccountUserId was provided — verify the caller owns it.
+      const ownedRes = await query<{ id: string; primary_account_id: string | null }>(
+        `SELECT id, primary_account_id FROM users WHERE id = $1`,
+        [String(primaryAccountUserId)]
+      );
+      if (ownedRes.rows.length === 0) {
+        res.status(400).json({ error: 'Invalid primary account reference.' });
+        return;
+      }
+      const requestedRoot = ownedRes.rows[0].primary_account_id || ownedRes.rows[0].id;
+      const callerRes = await query<{ id: string; primary_account_id: string | null }>(
+        `SELECT id, primary_account_id FROM users WHERE id = $1`,
+        [req.user.id]
+      );
+      if (callerRes.rows.length === 0) {
+        res.status(401).json({ error: 'Signed-in account not found.' });
+        return;
+      }
+      const callerRoot = callerRes.rows[0].primary_account_id || callerRes.rows[0].id;
+      if (requestedRoot !== callerRoot) {
+        res.status(403).json({ error: 'You can only add accounts under your own primary account.' });
+        return;
+      }
+    }
   }
 
   let cleanRefPhone: string | undefined;
@@ -866,7 +868,7 @@ authRouter.post('/auth/google/init', async (req, res) => {
 });
 
 export function formatPaymentAwaitingApprovalMessage(email: string): string {
-  return `Your payment is awaiting approval. Access to login will be granted as soon as your payment is approved, and you will be notified via the email provided (${email}).`;
+  return `Your payment is awaiting approval. You can proceed to Step 3 and complete the rest of your setup while your payment awaits verification.`;
 }
 
 export async function checkPendingApprovalLoginGate(userId: string): Promise<{

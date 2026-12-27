@@ -55,7 +55,7 @@ export function PaymentAwaitingApprovalView({
               <Mail className="w-6 h-6 text-amber-400" />
             </div>
             <div>
-              <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-amber-500/15 text-amber-300 border border-amber-500/30 mb-2">
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-sm font-bold bg-amber-500/15 text-amber-300 border border-amber-500/30 mb-2">
                 Status: Payment Awaiting Approval
               </span>
               <h1 className="text-xl sm:text-2xl font-extrabold text-white">
@@ -66,8 +66,8 @@ export function PaymentAwaitingApprovalView({
 
           <div className="p-4 rounded-xl bg-slate-950/80 border border-slate-800 text-sm text-slate-300 leading-relaxed space-y-2">
             <p>
-              Your payment is awaiting approval. Access to login will be granted as soon as your payment is
-              approved, and you will be notified via the email provided (<strong className="text-white">{email}</strong>).
+              Your payment is awaiting approval. You can proceed to Step 3 and complete the rest of your setup
+              while your payment awaits verification.
             </p>
             <p className="text-slate-400">
               Your onboarding setup is already complete. A Founder is reviewing your bank transfer screenshot —

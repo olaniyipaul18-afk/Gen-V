@@ -16,7 +16,8 @@ import {
 } from 'lucide-react';
 import { PrimaryAccountBadge } from '../components/GoogleOAuthAndPassword';
 import { apiFetch, setStoredToken } from '../lib/api';
-import { SUPPORTED_TIMEZONES, validateClientPhone } from '../lib/timezones';
+import { SUPPORTED_TIMEZONES } from '../lib/timezones';
+import { COUNTRY_OPTIONS_UNIQUE, getDialCode, validateClientPhone } from '../lib/phone';
 
 interface ProfileProps {
   user: any;
@@ -54,6 +55,7 @@ export function ProfileAndRulesView({
   const [timezone, setTimezone] = useState(user?.timezone || 'Africa/Lagos');
   const [whatsappPhone, setWhatsappPhone] = useState('');
   const [altPhone, setAltPhone] = useState('');
+  const [phoneCountry, setPhoneCountry] = useState('NG');
   const [bio, setBio] = useState(user?.bio || '');
   const [postingFreq, setPostingFreq] = useState(user?.posting_frequency_monthly || 4);
 
@@ -84,12 +86,12 @@ export function ProfileAndRulesView({
     setErr(null);
     setFeedback(null);
 
-    const wpCheck = validateClientPhone(whatsappPhone, true, 'WhatsApp Phone Number');
+    const wpCheck = validateClientPhone(whatsappPhone, true, 'WhatsApp Phone Number', phoneCountry);
     if (!wpCheck.valid) {
       setErr(wpCheck.error || 'Enter a valid WhatsApp Phone Number.');
       return;
     }
-    const altCheck = validateClientPhone(altPhone, false, 'Alternative Phone Number');
+    const altCheck = validateClientPhone(altPhone, false, 'Alternative Phone Number', phoneCountry);
     if (!altCheck.valid) {
       setErr(altCheck.error || 'Enter a valid Alternative Phone Number.');
       return;
@@ -105,6 +107,7 @@ export function ProfileAndRulesView({
           timezone,
           whatsappPhone,
           altPhone,
+          countryCode: phoneCountry,
           bio,
           postingFrequencyMonthly: postingFreq,
         }),
@@ -299,29 +302,55 @@ export function ProfileAndRulesView({
               </div>
               <div>
                 <label className="block text-xs font-medium text-slate-400 mb-1">
+                  Country / Dialing Code
+                </label>
+                <select
+                  value={phoneCountry}
+                  onChange={(e) => setPhoneCountry(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs"
+                >
+                  {COUNTRY_OPTIONS_UNIQUE.map((c) => (
+                    <option key={c.code} value={c.code}>
+                      {c.name} ({c.dialCode})
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-400 mb-1">
                   WhatsApp Phone Number (Also Your Referral Phone) *
                 </label>
-                <input
-                  type="tel"
-                  required
-                  value={whatsappPhone}
-                  onChange={(e) => setWhatsappPhone(e.target.value)}
-                  placeholder="+234 803 000 0000"
-                  className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs"
-                />
+                <div className="flex gap-2">
+                  <span className="inline-flex items-center px-3 rounded-xl bg-slate-900 border border-slate-800 text-slate-400 text-xs whitespace-nowrap">
+                    {phoneCountry ? getDialCode(phoneCountry) : '+'}
+                  </span>
+                  <input
+                    type="tel"
+                    required
+                    value={whatsappPhone}
+                    onChange={(e) => setWhatsappPhone(e.target.value)}
+                    placeholder={`${phoneCountry ? getDialCode(phoneCountry) : '+'} 803 000 0000`}
+                    className="flex-1 px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs"
+                  />
+                </div>
               </div>
               <div>
                 <label className="block text-xs font-medium text-slate-400 mb-1">
                   Alternative Phone Number{' '}
                   <span className="text-slate-500 font-normal">(Optional)</span>
                 </label>
-                <input
-                  type="tel"
-                  value={altPhone}
-                  onChange={(e) => setAltPhone(e.target.value)}
-                  placeholder="+234 809 000 0000"
-                  className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs"
-                />
+                <div className="flex gap-2">
+                  <span className="inline-flex items-center px-3 rounded-xl bg-slate-900 border border-slate-800 text-slate-400 text-xs whitespace-nowrap">
+                    {phoneCountry ? getDialCode(phoneCountry) : '+'}
+                  </span>
+                  <input
+                    type="tel"
+                    value={altPhone}
+                    onChange={(e) => setAltPhone(e.target.value)}
+                    placeholder={`${phoneCountry ? getDialCode(phoneCountry) : '+'} 809 000 0000`}
+                    className="flex-1 px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs"
+                  />
+                </div>
               </div>
               <div>
                 <label className="block text-xs font-medium text-slate-400 mb-1">
@@ -404,7 +433,7 @@ export function ProfileAndRulesView({
                           accountSequence={acc.account_sequence}
                         />
                       </div>
-                      <div className="text-[11px] text-slate-400 mt-0.5">{acc.email}</div>
+                      <div className="text-sm text-slate-400 mt-0.5">{acc.email}</div>
                     </div>
 
                     {isCurrent ? (
@@ -471,11 +500,11 @@ export function ProfileAndRulesView({
                       </div>
                     </div>
                     {q.plan.savingsNgn > 0 ? (
-                      <div className="mt-2 inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-400">
+                      <div className="mt-2 inline-flex items-center gap-1 text-sm font-semibold text-emerald-400">
                         <Sparkles className="w-3 h-3" /> Save ₦{Number(q.plan.savingsNgn).toLocaleString()}
                       </div>
                     ) : (
-                      <div className="mt-2 text-[11px] text-slate-500">30 days</div>
+                      <div className="mt-2 text-sm text-slate-500">30 days</div>
                     )}
                   </button>
                 );
@@ -513,22 +542,22 @@ export function ProfileAndRulesView({
                 };
                 return (
                   <div className="p-3.5 rounded-xl bg-slate-900/70 border border-slate-800 space-y-3">
-                    <div className="flex items-center gap-1.5 font-bold text-amber-400 uppercase tracking-wider text-[11px]">
+                    <div className="flex items-center gap-1.5 font-bold text-amber-400 uppercase tracking-wider text-sm">
                       <Building2 className="w-3.5 h-3.5" />
                       <span>Manual Bank Transfer Account</span>
                     </div>
                     <div className="grid sm:grid-cols-3 gap-2.5">
                       <div className="p-2.5 rounded-lg bg-slate-950 border border-slate-800">
-                        <div className="text-[10px] text-slate-400">Bank Name</div>
+                        <div className="text-sm text-slate-400">Bank Name</div>
                         <div className="font-bold text-white mt-0.5">{bank.bankName}</div>
                       </div>
                       <div className="p-2.5 rounded-lg bg-slate-950 border border-slate-800">
-                        <div className="text-[10px] text-slate-400">Account Name</div>
+                        <div className="text-sm text-slate-400">Account Name</div>
                         <div className="font-bold text-white mt-0.5">{bank.accountName}</div>
                       </div>
                       <div className="p-2.5 rounded-lg bg-slate-950 border border-slate-800 flex items-center justify-between gap-2">
                         <div>
-                          <div className="text-[10px] text-slate-400">Account Number</div>
+                          <div className="text-sm text-slate-400">Account Number</div>
                           <div className="font-black font-mono text-emerald-300 mt-0.5">
                             {bank.accountNumber}
                           </div>
@@ -544,7 +573,7 @@ export function ProfileAndRulesView({
                               // ignore
                             }
                           }}
-                          className="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-[11px] font-semibold text-white inline-flex items-center gap-1"
+                          className="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-sm font-semibold text-white inline-flex items-center gap-1"
                         >
                           {copiedAcct ? (
                             <>
@@ -558,7 +587,7 @@ export function ProfileAndRulesView({
                         </button>
                       </div>
                     </div>
-                    <p className="text-[11px] text-slate-300 leading-relaxed">{bank.instructions}</p>
+                    <p className="text-sm text-slate-300 leading-relaxed">{bank.instructions}</p>
 
                     <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 pt-1">
                       <label className="flex-1 px-3 py-2 rounded-xl border border-dashed border-slate-700 hover:border-rose-500/60 cursor-pointer flex items-center gap-2 text-slate-200">
@@ -611,7 +640,7 @@ export function ProfileAndRulesView({
                   <div className="font-medium text-slate-200">
                     ₦{Number(sub.amount_ngn || 1000).toLocaleString()} · {sub.plan_label} (Bank Transfer)
                   </div>
-                  <div className="text-[11px] text-slate-500">
+                  <div className="text-sm text-slate-500">
                     Submitted {new Date(sub.submitted_at).toLocaleString()}
                     {sub.rejection_reason ? ` · Reason: ${sub.rejection_reason}` : ''}
                   </div>

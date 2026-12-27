@@ -1,7 +1,4 @@
 import React, { useEffect, useState } from 'react';
-import * as XLSX from 'xlsx';
-import { jsPDF } from 'jspdf';
-import autoTable from 'jspdf-autotable';
 import {
   Activity,
   ArrowLeft,
@@ -63,7 +60,7 @@ export function FoundersPortalView({ onExitPortal }: FoundersPortalProps) {
 
   // Executive tabs (includes dedicated Payment Verification Dashboard!)
   const [tab, setTab] = useState<
-    'payments' | 'overview' | 'waitlist' | 'broadcasts' | 'users' | 'admins_pods' | 'pricing' | 'logs' | 'settings'
+    'payments' | 'overview' | 'broadcasts' | 'users' | 'admins_pods' | 'pricing' | 'logs' | 'settings'
   >('payments');
   const [data, setData] = useState<any>(null);
   // Launch-hold flag from system_settings (founder-controlled activity freeze).
@@ -72,12 +69,6 @@ export function FoundersPortalView({ onExitPortal }: FoundersPortalProps) {
   const [loadingData, setLoadingData] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-
-  // Waitlist Submissions table state
-  const [waitlistSubmissions, setWaitlistSubmissions] = useState<any[]>([]);
-  const [waitlistTotal, setWaitlistTotal] = useState(0);
-  const [waitlistLoading, setWaitlistLoading] = useState(false);
-  const [waitlistExportMsg, setWaitlistExportMsg] = useState<string | null>(null);
 
   // Payment Verification Dashboard state
   const [paymentStatusFilter, setPaymentStatusFilter] = useState<
@@ -119,7 +110,6 @@ export function FoundersPortalView({ onExitPortal }: FoundersPortalProps) {
 
   // Founder/Admin leader-notification recipient config
   const [leaderEventTypes, setLeaderEventTypes] = useState<string[]>([
-    'waitlist_registration',
     'payment_awaiting_verification',
     'payment_verified',
     'payment_rejected',
@@ -171,6 +161,11 @@ export function FoundersPortalView({ onExitPortal }: FoundersPortalProps) {
 
   // Admin 6-Pod assignment text inputs (comma-separated pod numbers)
   const [adminPodInputs, setAdminPodInputs] = useState<Record<string, string>>({});
+  // Pod rename / deploy / relocate state (§3)
+  const [podNameInputs, setPodNameInputs] = useState<Record<string, string>>({});
+  const [deployUserInputs, setDeployUserInputs] = useState<Record<string, string>>({});
+  const [relocateFrom, setRelocateFrom] = useState<{ userId: string; podName: string } | null>(null);
+  const [relocateTo, setRelocateTo] = useState('');
 
   async function loadOverview() {
     setLoadingData(true);
@@ -245,71 +240,6 @@ export function FoundersPortalView({ onExitPortal }: FoundersPortalProps) {
     }
   }
 
-  async function loadWaitlist() {
-    setWaitlistLoading(true);
-    try {
-      const res = await foundersApiFetch('/founders/waitlist');
-      setWaitlistSubmissions(res.submissions || []);
-      setWaitlistTotal(Number(res.total || 0));
-    } catch {
-      // ignore — table will show empty state
-    } finally {
-      setWaitlistLoading(false);
-    }
-  }
-
-  function downloadWaitlist(format: 'csv' | 'excel' | 'pdf') {
-    if (waitlistSubmissions.length === 0) return;
-
-    const rows = waitlistSubmissions.map((r: any) => ({
-      Name: r.full_name,
-      Email: r.email,
-      WhatsApp: r.whatsapp_number,
-      'Referral Source': r.referral_source,
-      Joined: new Date(r.created_at).toLocaleString(),
-    }));
-
-    if (format === 'csv') {
-      const csv = XLSX.utils.sheet_to_csv(XLSX.utils.json_to_sheet(rows));
-      const blob = new Blob(['﻿' + csv], { type: 'text/csv;charset=utf-8;' });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `gen-v-waitlist-${Date.now()}.csv`;
-      a.click();
-      URL.revokeObjectURL(url);
-      setWaitlistExportMsg('CSV export downloaded.');
-    } else if (format === 'excel') {
-      const wb = XLSX.utils.book_new();
-      const ws = XLSX.utils.json_to_sheet(rows);
-      XLSX.utils.book_append_sheet(wb, ws, 'Waitlist');
-      XLSX.writeFile(wb, `gen-v-waitlist-${Date.now()}.xlsx`);
-      setWaitlistExportMsg('Excel file downloaded.');
-    } else {
-      const doc = new jsPDF({ orientation: 'landscape' });
-      doc.setFontSize(14);
-      doc.setTextColor(20, 20, 20);
-      doc.text('GEN V — Waitlist Registrations', 14, 16);
-      autoTable(doc, {
-        startY: 22,
-        head: [['Name', 'Email', 'WhatsApp', 'Referral Source', 'Joined']],
-        body: waitlistSubmissions.map((r: any) => [
-          r.full_name,
-          r.email,
-          r.whatsapp_number,
-          r.referral_source,
-          new Date(r.created_at).toLocaleString(),
-        ]),
-        styles: { fontSize: 8, cellPadding: 2 },
-        headStyles: { fillColor: [30, 41, 59] },
-      });
-      doc.save(`gen-v-waitlist-${Date.now()}.pdf`);
-      setWaitlistExportMsg('PDF export downloaded.');
-    }
-
-    setTimeout(() => setWaitlistExportMsg(null), 4000);
-  }
-
   async function loadNotifications() {
     try {
       const res = await foundersApiFetch('/founders/notifications');
@@ -356,7 +286,6 @@ export function FoundersPortalView({ onExitPortal }: FoundersPortalProps) {
       .then(async (res) => {
         setFounder(res.founder);
         await loadOverview();
-        await loadWaitlist();
         await loadNotifications();
       })
       .catch(() => {
@@ -544,6 +473,67 @@ export function FoundersPortalView({ onExitPortal }: FoundersPortalProps) {
         body: JSON.stringify({ leaderUserId }),
       });
       setFeedback(res.message);
+      await loadOverview();
+    } catch (e: any) {
+      setErrorMsg(e.message);
+    }
+  }
+
+  async function handleRenamePod(podId: string) {
+    setFeedback(null);
+    setErrorMsg(null);
+    const newName = podNameInputs[podId];
+    if (!newName || !newName.trim()) return;
+    try {
+      const res = await foundersApiFetch(`/founders/pods/${podId}`, {
+        method: 'PUT',
+        body: JSON.stringify({ name: newName.trim() }),
+      });
+      setFeedback(res.message);
+      setPodNameInputs((prev) => ({ ...prev, [podId]: '' }));
+      await loadOverview();
+    } catch (e: any) {
+      setErrorMsg(e.message);
+    }
+  }
+
+  async function handleDeployCreator(podId: string) {
+    setFeedback(null);
+    setErrorMsg(null);
+    const userId = deployUserInputs[podId];
+    if (!userId) return;
+    try {
+      const res = await foundersApiFetch(`/founders/users/${userId}/pod`, {
+        method: 'POST',
+        body: JSON.stringify({ podId, makeLeader: false }),
+      });
+      setFeedback(res.message);
+      setDeployUserInputs((prev) => ({ ...prev, [podId]: '' }));
+      await loadOverview();
+    } catch (e: any) {
+      setErrorMsg(e.message);
+    }
+  }
+
+  function handleRelocateCreator(userId: string, podName: string) {
+    setFeedback(null);
+    setErrorMsg(null);
+    setRelocateFrom({ userId, podName });
+    setRelocateTo('');
+  }
+
+  async function handleConfirmRelocate() {
+    if (!relocateFrom || !relocateTo) return;
+    setFeedback(null);
+    setErrorMsg(null);
+    try {
+      const res = await foundersApiFetch(`/founders/users/${relocateFrom.userId}/pod`, {
+        method: 'POST',
+        body: JSON.stringify({ podId: relocateTo, makeLeader: false }),
+      });
+      setFeedback(res.message);
+      setRelocateFrom(null);
+      setRelocateTo('');
       await loadOverview();
     } catch (e: any) {
       setErrorMsg(e.message);
@@ -966,7 +956,7 @@ export function FoundersPortalView({ onExitPortal }: FoundersPortalProps) {
           </div>
 
           <div>
-            <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-amber-500/15 border border-amber-500/35 text-amber-300 text-[11px] font-bold mb-2">
+            <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-amber-500/15 border border-amber-500/35 text-amber-300 text-sm font-bold mb-2">
               <Crown className="w-3.5 h-3.5" /> Founders Executive Access
             </div>
             <h1 className="text-xl font-bold">Founders Control Portal</h1>
@@ -1198,7 +1188,7 @@ export function FoundersPortalView({ onExitPortal }: FoundersPortalProps) {
       <header className="sticky top-0 z-40 h-16 border-b border-amber-500/25 bg-[#0D0F17]/95 backdrop-blur-xl px-4 sm:px-6 flex items-center justify-between gap-3 studio-surface">
         <div className="flex items-center gap-3">
           <BrandLogo size="sm" />
-          <span className="px-2.5 py-0.5 rounded-full bg-amber-500/15 border border-amber-500/35 text-amber-300 text-[11px] font-bold inline-flex items-center gap-1">
+          <span className="px-2.5 py-0.5 rounded-full bg-amber-500/15 border border-amber-500/35 text-amber-300 text-sm font-bold inline-flex items-center gap-1">
             <Crown className="w-3.5 h-3.5" /> Founders
           </span>
         </div>
@@ -1218,7 +1208,7 @@ export function FoundersPortalView({ onExitPortal }: FoundersPortalProps) {
           >
             <Bell className="w-4 h-4" />
             {notifUnreadCount > 0 && (
-              <span className="absolute -top-1 -right-1 min-w-[16px] h-4 px-1 rounded-full bg-rose-500 text-white text-[10px] font-bold flex items-center justify-center">
+              <span className="absolute -top-1 -right-1 min-w-[16px] h-4 px-1 rounded-full bg-rose-500 text-white text-sm font-bold flex items-center justify-center">
                 {notifUnreadCount > 9 ? '9+' : notifUnreadCount}
               </span>
             )}
@@ -1264,11 +1254,6 @@ export function FoundersPortalView({ onExitPortal }: FoundersPortalProps) {
             },
             { id: 'overview', label: 'Executive Overview', icon: Activity },
             {
-              id: 'waitlist',
-              label: `Waitlist${waitlistTotal > 0 ? ` (${waitlistTotal})` : ''}`,
-              icon: Mail,
-            },
-            {
               id: 'broadcasts',
               label: `Broadcast Approvals${pendingBroadcastCount > 0 ? ` (${pendingBroadcastCount})` : ''}`,
               icon: Megaphone,
@@ -1313,28 +1298,28 @@ export function FoundersPortalView({ onExitPortal }: FoundersPortalProps) {
                 <div className="text-2xl font-bold text-amber-400 mt-1">
                   {pendingPaymentsCount}
                 </div>
-                <div className="text-[11px] text-slate-500 mt-0.5">Awaiting Founder review</div>
+                <div className="text-sm text-slate-500 mt-0.5">Awaiting Founder review</div>
               </div>
               <div className="p-4 rounded-xl border border-slate-800 bg-[#11131C] studio-surface">
                 <div className="text-xs text-slate-400">Approved Subscriptions</div>
                 <div className="text-2xl font-bold text-emerald-400 mt-1">
                   {metrics.paid_subscriptions_count || 0}
                 </div>
-                <div className="text-[11px] text-slate-500 mt-0.5">Active verified receipts</div>
+                <div className="text-sm text-slate-500 mt-0.5">Active verified receipts</div>
               </div>
               <div className="p-4 rounded-xl border border-slate-800 bg-[#11131C] studio-surface">
                 <div className="text-xs text-slate-400">Rejected Receipts</div>
                 <div className="text-2xl font-bold text-rose-400 mt-1">
                   {metrics.rejected_payments_count || 0}
                 </div>
-                <div className="text-[11px] text-slate-500 mt-0.5">Awaiting user resubmission</div>
+                <div className="text-sm text-slate-500 mt-0.5">Awaiting user resubmission</div>
               </div>
               <div className="p-4 rounded-xl border border-slate-800 bg-[#11131C] studio-surface">
                 <div className="text-xs text-slate-400">Verified Transfer Revenue</div>
                 <div className="text-2xl font-bold text-cyan-400 mt-1">
                   ₦{Number(metrics.total_revenue_ngn || 0).toLocaleString()}
                 </div>
-                <div className="text-[11px] text-slate-500 mt-0.5">Approved bank transfers</div>
+                <div className="text-sm text-slate-500 mt-0.5">Approved bank transfers</div>
               </div>
             </div>
 
@@ -1405,7 +1390,7 @@ export function FoundersPortalView({ onExitPortal }: FoundersPortalProps) {
                               </span>
                               <span className="text-slate-400">({sub.user_email})</span>
                               <span
-                                className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${
+                                className={`px-2 py-0.5 rounded-full text-sm font-bold border ${
                                   isPending
                                     ? 'bg-amber-500/15 text-amber-300 border-amber-500/30'
                                     : isApproved
@@ -1440,7 +1425,7 @@ export function FoundersPortalView({ onExitPortal }: FoundersPortalProps) {
                             </div>
 
                             {!isPending && (
-                              <div className="text-[11px] text-slate-400">
+                              <div className="text-sm text-slate-400">
                                 Reviewed by{' '}
                                 <strong className="text-slate-200">
                                   {sub.reviewed_by_founder_name || sub.reviewed_by_founder_email || 'Founder'}
@@ -1546,122 +1531,14 @@ export function FoundersPortalView({ onExitPortal }: FoundersPortalProps) {
                         {h.actor_name && (
                           <span className="text-slate-400 ml-2">· By {h.actor_name}</span>
                         )}
-                        {h.note && <div className="text-[11px] text-slate-400 mt-0.5">{h.note}</div>}
+                        {h.note && <div className="text-sm text-slate-400 mt-0.5">{h.note}</div>}
                       </div>
-                      <span className="text-[11px] text-slate-500 shrink-0">
+                      <span className="text-sm text-slate-500 shrink-0">
                         {new Date(h.created_at).toLocaleString()}
                       </span>
                     </div>
                   ))
                 )}
-              </div>
-            </div>
-          </div>
-        )}
-
-        {/* TAB: WAITLIST SUBMISSIONS (table + CSV / Excel / PDF export) */}
-        {tab === 'waitlist' && (
-          <div className="space-y-6">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div>
-                <h2 className="text-lg font-bold text-white flex items-center gap-2">
-                  <Mail className="w-5 h-5 text-amber-400" />
-                  Waitlist Registrations
-                </h2>
-                <p className="text-xs text-slate-400 mt-1">
-                  Everyone who joins the GEN V waitlist. Export the list as CSV, Excel, or PDF.
-                </p>
-              </div>
-              <div className="flex items-center gap-2">
-                <button
-                  onClick={() => downloadWaitlist('csv')}
-                  disabled={waitlistSubmissions.length === 0}
-                  className="px-3 py-2 rounded-lg text-xs font-semibold border border-slate-700 bg-[#11131C] text-slate-200 hover:border-slate-500 transition disabled:opacity-40 disabled:cursor-not-allowed studio-surface"
-                >
-                  Export CSV
-                </button>
-                <button
-                  onClick={() => downloadWaitlist('excel')}
-                  disabled={waitlistSubmissions.length === 0}
-                  className="px-3 py-2 rounded-lg text-xs font-semibold border border-slate-700 bg-[#11131C] text-slate-200 hover:border-slate-500 transition disabled:opacity-40 disabled:cursor-not-allowed studio-surface"
-                >
-                  Export Excel
-                </button>
-                <button
-                  onClick={() => downloadWaitlist('pdf')}
-                  disabled={waitlistSubmissions.length === 0}
-                  className="px-3 py-2 rounded-lg text-xs font-semibold border border-slate-700 bg-[#11131C] text-slate-200 hover:border-slate-500 transition disabled:opacity-40 disabled:cursor-not-allowed studio-surface"
-                >
-                  Export PDF
-                </button>
-                <button
-                  onClick={loadWaitlist}
-                  title="Refresh"
-                  className="p-2 rounded-lg text-xs border border-slate-700 bg-[#11131C] text-slate-300 hover:border-slate-500 transition studio-surface"
-                >
-                  <RefreshCw className="w-3.5 h-3.5" />
-                </button>
-              </div>
-            </div>
-
-            {waitlistExportMsg && (
-              <div className="p-3 rounded-xl bg-emerald-500/12 border border-emerald-500/30 text-xs text-emerald-300">
-                {waitlistExportMsg}
-              </div>
-            )}
-
-            <div className="rounded-2xl border border-slate-800 bg-[#11131C] overflow-hidden studio-surface">
-              <div className="overflow-x-auto">
-                <table className="w-full text-sm">
-                  <thead>
-                    <tr className="bg-slate-900/70 text-xs text-slate-300 uppercase tracking-wide">
-                      <th className="px-4 py-3 text-left font-semibold">Name</th>
-                      <th className="px-4 py-3 text-left font-semibold">Email</th>
-                      <th className="px-4 py-3 text-left font-semibold">WhatsApp</th>
-                      <th className="px-4 py-3 text-left font-semibold">Referral Source</th>
-                      <th className="px-4 py-3 text-left font-semibold">Joined</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-800">
-                    {waitlistLoading && waitlistSubmissions.length === 0 ? (
-                      <tr>
-                        <td colSpan={5} className="px-4 py-10 text-center text-slate-500 text-xs">
-                          Loading waitlist registrations…
-                        </td>
-                      </tr>
-                    ) : waitlistSubmissions.length === 0 ? (
-                      <tr>
-                        <td colSpan={5} className="px-4 py-10 text-center text-slate-500 text-xs">
-                          No waitlist registrations yet.
-                        </td>
-                      </tr>
-                    ) : (
-                      waitlistSubmissions.map((row: any) => (
-                        <tr key={row.id} className="hover:bg-slate-900/40 transition">
-                          <td className="px-4 py-3 text-white font-medium whitespace-nowrap">
-                            {row.full_name}
-                          </td>
-                          <td className="px-4 py-3 text-slate-300 whitespace-nowrap">{row.email}</td>
-                          <td className="px-4 py-3 text-slate-300 whitespace-nowrap">
-                            {row.whatsapp_number}
-                          </td>
-                          <td className="px-4 py-3 text-slate-300 whitespace-nowrap">
-                            {row.referral_source}
-                          </td>
-                          <td className="px-4 py-3 text-slate-400 whitespace-nowrap text-xs">
-                            {new Date(row.created_at).toLocaleString()}
-                          </td>
-                        </tr>
-                      ))
-                    )}
-                  </tbody>
-                </table>
-              </div>
-              <div className="px-4 py-3 border-t border-slate-800 text-xs text-slate-500 flex items-center justify-between">
-                <span>
-                  {waitlistSubmissions.length} of {waitlistTotal} registrations shown
-                </span>
-                <span className="text-slate-600">GEN V Waitlist</span>
               </div>
             </div>
           </div>
@@ -1676,7 +1553,7 @@ export function FoundersPortalView({ onExitPortal }: FoundersPortalProps) {
                 <div className="text-2xl font-bold text-emerald-400 mt-1">
                   {metrics.active_creators || 0}
                 </div>
-                <div className="text-[11px] text-slate-500 mt-0.5">
+                <div className="text-sm text-slate-500 mt-0.5">
                   {metrics.total_pod_leaders || 0} Pod Leaders
                 </div>
               </div>
@@ -1685,28 +1562,28 @@ export function FoundersPortalView({ onExitPortal }: FoundersPortalProps) {
                 <div className="text-2xl font-bold text-amber-400 mt-1">
                   {metrics.total_admins || 0}
                 </div>
-                <div className="text-[11px] text-slate-500 mt-0.5">5 Admins × 6 Pods</div>
+                <div className="text-sm text-slate-500 mt-0.5">5 Admins × 6 Pods</div>
               </div>
               <div className="p-4 rounded-xl border border-slate-800 bg-[#11131C] studio-surface">
                 <div className="text-xs text-slate-400">Active Pods</div>
                 <div className="text-2xl font-bold text-cyan-400 mt-1">
                   {metrics.active_pods || 0} / {metrics.total_pods || 30}
                 </div>
-                <div className="text-[11px] text-slate-500 mt-0.5">40 creators / Pod · 30 Pod Leaders</div>
+                <div className="text-sm text-slate-500 mt-0.5">40 creators / Pod · 30 Pod Leaders</div>
               </div>
               <div className="p-4 rounded-xl border border-slate-800 bg-[#11131C] studio-surface">
                 <div className="text-xs text-slate-400">Pending Broadcasts</div>
                 <div className="text-2xl font-bold text-rose-400 mt-1">
                   {metrics.pending_broadcasts || 0}
                 </div>
-                <div className="text-[11px] text-slate-500 mt-0.5">Require Founder approval</div>
+                <div className="text-sm text-slate-500 mt-0.5">Require Founder approval</div>
               </div>
               <div className="p-4 rounded-xl border border-slate-800 bg-[#11131C] studio-surface">
                 <div className="text-xs text-slate-400">Successful Referrals</div>
                 <div className="text-2xl font-bold text-sky-400 mt-1">
                   {metrics.successful_referrals || 0}
                 </div>
-                <div className="text-[11px] text-slate-500 mt-0.5">1 referral = 1 value</div>
+                <div className="text-sm text-slate-500 mt-0.5">1 referral = 1 value</div>
               </div>
             </div>
 
@@ -1787,7 +1664,7 @@ export function FoundersPortalView({ onExitPortal }: FoundersPortalProps) {
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
                   <span
-                    className={`px-2.5 py-1 rounded-full text-[10px] font-semibold ${
+                    className={`px-2.5 py-1 rounded-full text-sm font-semibold ${
                       activitiesFrozen
                         ? 'bg-rose-500/15 text-rose-300 border border-rose-500/30'
                         : 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30'
@@ -1854,7 +1731,7 @@ export function FoundersPortalView({ onExitPortal }: FoundersPortalProps) {
                         </span>
                       </div>
                       <span
-                        className={`px-2 py-0.5 rounded font-bold text-[10px] ${
+                        className={`px-2 py-0.5 rounded font-bold text-sm ${
                           m.approval_status === 'APPROVED'
                             ? 'bg-emerald-500/15 text-emerald-400'
                             : m.approval_status === 'REJECTED'
@@ -1896,7 +1773,7 @@ export function FoundersPortalView({ onExitPortal }: FoundersPortalProps) {
                         </button>
                       </div>
                     ) : (
-                      <div className="text-[11px] text-slate-400">
+                      <div className="text-sm text-slate-400">
                         Reviewed by {m.founder_name || 'Founder'} at{' '}
                         {m.approved_at ? new Date(m.approved_at).toLocaleString() : '—'}
                         {m.approval_status === 'APPROVED'
@@ -1969,7 +1846,7 @@ export function FoundersPortalView({ onExitPortal }: FoundersPortalProps) {
                               accountSequence={1}
                             />
                           </div>
-                          <div className="text-[11px] text-slate-400">
+                          <div className="text-sm text-slate-400">
                             {u.email} · {u.videos_count || 0} videos
                           </div>
                         </td>
@@ -1977,7 +1854,7 @@ export function FoundersPortalView({ onExitPortal }: FoundersPortalProps) {
                         <td className="py-3 px-3">
                           <div className="flex flex-wrap gap-1.5">
                             {isFounderRole ? (
-                              <span className="px-2 py-0.5 rounded bg-amber-500/20 text-amber-300 font-bold text-[10px]">
+                              <span className="px-2 py-0.5 rounded bg-amber-500/20 text-amber-300 font-bold text-sm">
                                 Founders
                               </span>
                             ) : (
@@ -1985,7 +1862,7 @@ export function FoundersPortalView({ onExitPortal }: FoundersPortalProps) {
                                 <button
                                   type="button"
                                   onClick={() => handleToggleUserRole(u, 'community_admin')}
-                                  className={`px-2 py-0.5 rounded border text-[10px] font-semibold ${
+                                  className={`px-2 py-0.5 rounded border text-sm font-semibold ${
                                     isAdminRole
                                       ? 'border-amber-500/50 bg-amber-500/15 text-amber-300'
                                       : 'border-slate-800 text-slate-400'
@@ -1996,7 +1873,7 @@ export function FoundersPortalView({ onExitPortal }: FoundersPortalProps) {
                                 <button
                                   type="button"
                                   onClick={() => handleToggleUserRole(u, 'pod_leader')}
-                                  className={`px-2 py-0.5 rounded border text-[10px] font-semibold ${
+                                  className={`px-2 py-0.5 rounded border text-sm font-semibold ${
                                     isPodLeaderRole
                                       ? 'border-cyan-500/50 bg-cyan-500/15 text-cyan-300'
                                       : 'border-slate-800 text-slate-400'
@@ -2026,7 +1903,7 @@ export function FoundersPortalView({ onExitPortal }: FoundersPortalProps) {
                             <button
                               type="button"
                               onClick={() => handleSaveSubscriberOverride(u.user_id)}
-                              className="px-2.5 py-1 rounded bg-amber-500 text-slate-950 font-bold text-[11px]"
+                              className="px-2.5 py-1 rounded bg-amber-500 text-slate-950 font-bold text-sm"
                             >
                               Save
                             </button>
@@ -2146,7 +2023,7 @@ export function FoundersPortalView({ onExitPortal }: FoundersPortalProps) {
                       <div className="font-semibold text-white">
                         {adm.display_name} ({adm.email})
                       </div>
-                      <div className="text-[11px] text-amber-300">
+                      <div className="text-sm text-amber-300">
                         Currently supervising {(adm.supervised_pod_numbers || []).length} Pod(s)
                       </div>
                     </div>
@@ -2246,7 +2123,7 @@ export function FoundersPortalView({ onExitPortal }: FoundersPortalProps) {
                   key={p.id}
                   className="p-4 rounded-xl border border-slate-800 bg-[#11131C] space-y-2 text-xs studio-surface"
                 >
-                  <div className="flex items-center justify-between">
+                  <div className="flex items-center justify-between gap-2">
                     <span className="font-bold text-cyan-400">
                       Pod {String(p.pod_number).padStart(2, '0')} · {p.name}
                     </span>
@@ -2254,9 +2131,31 @@ export function FoundersPortalView({ onExitPortal }: FoundersPortalProps) {
                       {p.member_count} / {Math.min(40, Number(p.capacity || 40))}
                     </span>
                   </div>
-                  <div className="text-[11px] text-slate-400">
+                  <div className="text-sm text-slate-400">
                     Supervising Admin: {p.supervising_admin_name || 'Unassigned'}
                   </div>
+
+                  {/* Pod Rename (§3.1) */}
+                  <div className="flex gap-1.5 items-center">
+                    <input
+                      type="text"
+                      value={podNameInputs[p.id] ?? p.name}
+                      onChange={(e) =>
+                        setPodNameInputs((prev) => ({ ...prev, [p.id]: e.target.value }))
+                      }
+                      placeholder="Pod name"
+                      className="flex-1 px-2 py-1 rounded-lg bg-slate-950 border border-slate-800 text-xs"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => handleRenamePod(p.id)}
+                      className="px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-white font-semibold whitespace-nowrap"
+                    >
+                      Rename
+                    </button>
+                  </div>
+
+                  {/* Pod Leader Assignment */}
                   <select
                     value={p.leader_user_id || ''}
                     onChange={(e) => handleAssignPodLeader(p.id, e.target.value)}
@@ -2271,8 +2170,101 @@ export function FoundersPortalView({ onExitPortal }: FoundersPortalProps) {
                         </option>
                       ))}
                   </select>
+
+                  {/* Creator Deploy / Redeploy (§3.2, §3.3) */}
+                  <div className="flex gap-1.5 items-center pt-1">
+                    <select
+                      value={deployUserInputs[p.id] ?? ''}
+                      onChange={(e) =>
+                        setDeployUserInputs((prev) => ({ ...prev, [p.id]: e.target.value }))
+                      }
+                      className="flex-1 px-2 py-1 rounded-lg bg-slate-950 border border-slate-800 text-xs"
+                    >
+                      <option value="">Select creator…</option>
+                      {users
+                        .filter((u) => !u.roles?.includes('founder'))
+                        .map((u) => (
+                          <option key={u.user_id} value={u.user_id}>
+                            {u.display_name}
+                          </option>
+                        ))}
+                    </select>
+                    <button
+                      type="button"
+                      onClick={() => handleDeployCreator(p.id)}
+                      className="px-2 py-1 rounded-lg bg-cyan-700 hover:bg-cyan-600 text-white font-semibold whitespace-nowrap"
+                    >
+                      Deploy
+                    </button>
+                  </div>
+
+                  {/* Creator Relocation (§3.3) — show current members with relocate option */}
+                  {(p.members || []).length > 0 && (
+                    <div className="pt-1 space-y-1">
+                      <div className="text-slate-500">Members: {p.members.length}</div>
+                      {p.members.slice(0, 3).map((m: any) => (
+                        <div key={m.user_id} className="flex items-center justify-between gap-1.5">
+                          <span className="text-xs text-slate-300 truncate">{m.display_name}</span>
+                          <button
+                            type="button"
+                            onClick={() => handleRelocateCreator(m.user_id, p.name)}
+                            className="text-[11px] text-amber-300 hover:text-amber-200 font-medium whitespace-nowrap"
+                          >
+                            Relocate →
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
               ))}
+            </div>
+          </div>
+        )}
+
+        {/* Relocation Confirmation Modal (§3.3) */}
+        {relocateFrom && (
+          <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+            <div className="w-full max-w-md rounded-2xl border border-amber-500/40 bg-[#11131C] p-6 studio-surface">
+              <h3 className="text-base font-bold text-amber-300 mb-2">Confirm Creator Relocation</h3>
+              <p className="text-sm text-slate-300 mb-4">
+                Relocate this creator from <strong className="text-white">{relocateFrom.podName}</strong> to a new Pod?
+                This removes their current pod membership, assigns them to the new pod, and preserves their history.
+              </p>
+              <div className="space-y-3">
+                <div>
+                  <label className="block text-xs font-medium text-slate-400 mb-1">Destination Pod</label>
+                  <select
+                    value={relocateTo}
+                    onChange={(e) => setRelocateTo(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-sm"
+                  >
+                    <option value="">Select destination Pod…</option>
+                    {pods.map((p: any) => (
+                      <option key={p.id} value={p.id}>
+                        Pod {String(p.pod_number).padStart(2, '0')} — {p.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="flex gap-2 justify-end">
+                  <button
+                    type="button"
+                    onClick={() => setRelocateFrom(null)}
+                    className="px-4 py-2 rounded-lg border border-slate-700 text-slate-300 hover:border-slate-500 text-sm"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleConfirmRelocate}
+                    disabled={!relocateTo}
+                    className="px-4 py-2 rounded-lg bg-amber-600 text-white font-semibold text-sm disabled:opacity-40 disabled:cursor-not-allowed"
+                  >
+                    Confirm Relocation
+                  </button>
+                </div>
+              </div>
             </div>
           </div>
         )}
@@ -2531,7 +2523,6 @@ export function FoundersPortalView({ onExitPortal }: FoundersPortalProps) {
                 <label className="block text-slate-300 font-semibold text-xs mb-2">Notify on these events</label>
                 <div className="flex flex-wrap gap-2">
                   {[
-                    { id: 'waitlist_registration', label: 'New waitlist registration' },
                     { id: 'payment_awaiting_verification', label: 'Payment awaiting verification' },
                     { id: 'payment_verified', label: 'Payment verified' },
                     { id: 'payment_rejected', label: 'Payment rejected' },
@@ -2557,7 +2548,7 @@ export function FoundersPortalView({ onExitPortal }: FoundersPortalProps) {
                 <label className="block text-slate-300 font-semibold text-xs mb-1">
                   Custom recipients <span className="text-slate-500 font-normal">(optional — leave empty for default)</span>
                 </label>
-                <p className="text-[11px] text-slate-500 mb-2">
+                <p className="text-sm text-slate-500 mb-2">
                   Enter specific user IDs to override the default (all Founders + Admins). Leave empty to notify every Founder and Admin-tier account.
                 </p>
                 <input
@@ -2608,10 +2599,10 @@ export function FoundersPortalView({ onExitPortal }: FoundersPortalProps) {
                   >
                     <div>
                       <div className="font-bold text-white">{pl.toggleLabel}</div>
-                      <div className="text-[11px] text-slate-400">{pl.durationDays} days</div>
+                      <div className="text-sm text-slate-400">{pl.durationDays} days</div>
                     </div>
                     <div>
-                      <label className="block text-[10px] text-slate-400 mb-0.5">Price (₦)</label>
+                      <label className="block text-sm text-slate-400 mb-0.5">Price (₦)</label>
                       <input
                         type="number"
                         min={0}
@@ -2650,7 +2641,7 @@ export function FoundersPortalView({ onExitPortal }: FoundersPortalProps) {
 
                 <div className="grid grid-cols-3 gap-3">
                   <div>
-                    <label className="block text-[11px] text-slate-400 mb-1">
+                    <label className="block text-sm text-slate-400 mb-1">
                       Account #2 Discount (%)
                     </label>
                     <input
@@ -2663,7 +2654,7 @@ export function FoundersPortalView({ onExitPortal }: FoundersPortalProps) {
                     />
                   </div>
                   <div>
-                    <label className="block text-[11px] text-slate-400 mb-1">
+                    <label className="block text-sm text-slate-400 mb-1">
                       Account #3 Discount (%)
                     </label>
                     <input
@@ -2676,7 +2667,7 @@ export function FoundersPortalView({ onExitPortal }: FoundersPortalProps) {
                     />
                   </div>
                   <div>
-                    <label className="block text-[11px] text-slate-400 mb-1">
+                    <label className="block text-sm text-slate-400 mb-1">
                       Account #4+ Discount (%)
                     </label>
                     <input
@@ -2768,7 +2759,7 @@ export function FoundersPortalView({ onExitPortal }: FoundersPortalProps) {
                     >
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <span className="font-mono font-bold text-amber-300">{r.action_type}</span>
-                        <span className="text-[11px] text-slate-500">
+                        <span className="text-sm text-slate-500">
                           {new Date(r.created_at).toLocaleString()}
                         </span>
                       </div>
@@ -2780,7 +2771,7 @@ export function FoundersPortalView({ onExitPortal }: FoundersPortalProps) {
                           {r.previous_status || 'NEW'} → {r.new_status || 'OPEN'}
                         </span>
                       </div>
-                      <div className="text-[11px] text-slate-400">
+                      <div className="text-sm text-slate-400">
                         {r.acting_admin_name ? `Admin: ${r.acting_admin_name} · ` : ''}
                         {r.target_pod_leader_name
                           ? `Target Pod Leader: ${r.target_pod_leader_name} · `
@@ -2806,9 +2797,9 @@ export function FoundersPortalView({ onExitPortal }: FoundersPortalProps) {
                     <div>
                       <span className="font-mono font-bold text-rose-400">{aa.action_type}</span>
                       <span className="text-slate-300 ml-2">by {aa.actor_name || 'System'}</span>
-                      <div className="text-[11px] text-slate-400 mt-0.5">{aa.reason}</div>
+                      <div className="text-sm text-slate-400 mt-0.5">{aa.reason}</div>
                     </div>
-                    <span className="text-[11px] text-slate-500 shrink-0">
+                    <span className="text-sm text-slate-500 shrink-0">
                       {new Date(aa.created_at).toLocaleString()}
                     </span>
                   </div>
@@ -3035,7 +3026,7 @@ export function FoundersPortalView({ onExitPortal }: FoundersPortalProps) {
                   >
                     <div className="flex items-center justify-between mb-1">
                       <span className="font-medium text-amber-400">{n.notif_type}</span>
-                      <span className="text-[10px] text-slate-500">
+                      <span className="text-sm text-slate-500">
                         {new Date(n.created_at).toLocaleString()}
                       </span>
                     </div>

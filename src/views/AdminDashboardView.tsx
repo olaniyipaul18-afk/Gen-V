@@ -353,14 +353,14 @@ export function AdminDashboardView({ currentUser, niches, onRefreshPublic }: Adm
               <div className="text-2xl font-bold text-cyan-400 mt-1">
                 {overview.cohort?.supervised_pods_count || (overview.supervisedPods || []).length}
               </div>
-              <div className="text-[11px] text-slate-500 mt-0.5">6 Pods per Admin standard</div>
+              <div className="text-sm text-slate-500 mt-0.5">6 Pods per Admin standard</div>
             </div>
             <div className="p-4 rounded-xl border border-slate-800 bg-[#11131C] studio-surface">
               <div className="text-xs text-slate-400">Today’s Discovery Rate</div>
               <div className="text-2xl font-bold text-emerald-400 mt-1">
                 {overview.dailyActivity?.completionRate ?? 100}%
               </div>
-              <div className="text-[11px] text-slate-500 mt-0.5">
+              <div className="text-sm text-slate-500 mt-0.5">
                 {overview.dailyActivity?.verified_today || 0} / {overview.dailyActivity?.total_today || 0} completed
               </div>
             </div>
@@ -369,7 +369,7 @@ export function AdminDashboardView({ currentUser, niches, onRefreshPublic }: Adm
               <div className="text-2xl font-bold text-amber-400 mt-1">
                 {overview.cohort?.open_reports || 0}
               </div>
-              <div className="text-[11px] text-slate-500 mt-0.5">
+              <div className="text-sm text-slate-500 mt-0.5">
                 {overview.cohort?.open_appeals || 0} open appeal(s)
               </div>
             </div>
@@ -378,7 +378,7 @@ export function AdminDashboardView({ currentUser, niches, onRefreshPublic }: Adm
               <div className="text-2xl font-bold text-rose-400 mt-1">
                 {overview.cohort?.my_pending_broadcasts || 0}
               </div>
-              <div className="text-[11px] text-slate-500 mt-0.5">Awaiting Founder review</div>
+              <div className="text-sm text-slate-500 mt-0.5">Awaiting Founder review</div>
             </div>
           </div>
 
@@ -395,7 +395,7 @@ export function AdminDashboardView({ currentUser, niches, onRefreshPublic }: Adm
                     <div className="text-xs font-bold text-cyan-400">
                       Pod {String(p.pod_number).padStart(2, '0')} · {p.name}
                     </div>
-                    <div className="text-[11px] text-slate-400 mt-0.5">
+                    <div className="text-sm text-slate-400 mt-0.5">
                       Leader: {p.leader_name || 'Assigned'}
                     </div>
                   </div>
@@ -432,7 +432,7 @@ export function AdminDashboardView({ currentUser, niches, onRefreshPublic }: Adm
                 </p>
               </div>
               <div className="space-y-2 pt-2 border-t border-slate-800/80">
-                <label className="block text-[11px] text-slate-400">Pod WhatsApp Invite Link</label>
+                <label className="block text-sm text-slate-400">Pod WhatsApp Invite Link</label>
                 <input
                   type="url"
                   value={podWhatsappEdits[p.id] ?? ''}
@@ -499,14 +499,14 @@ export function AdminDashboardView({ currentUser, niches, onRefreshPublic }: Adm
                           Reported Creator: <strong className="text-white">{r.target_name}</strong>
                         </span>
                       </div>
-                      <span className="text-[11px] text-slate-500">
+                      <span className="text-sm text-slate-500">
                         {new Date(r.created_at).toLocaleString()}
                       </span>
                     </div>
 
                     <div className="text-xs text-slate-300 leading-relaxed">{r.description}</div>
 
-                    <div className="flex flex-wrap items-center gap-3 text-[11px] text-slate-400">
+                    <div className="flex flex-wrap items-center gap-3 text-sm text-slate-400">
                       <span>
                         Current Pod:{' '}
                         <strong className="text-cyan-300">
@@ -786,14 +786,14 @@ export function AdminDashboardView({ currentUser, niches, onRefreshPublic }: Adm
                 <option value="email">Email only</option>
                 <option value="both">Both in-app + email</option>
               </select>
-              <p className="mt-1 text-[10px] text-slate-500">
+              <p className="mt-1 text-sm text-slate-500">
                 Email delivery happens when a Founder approves the broadcast. Recipients without a valid email receive the in-app notification only.
               </p>
             </div>
 
             {/* Live Message Preview (Part 11.1) */}
             <div className="p-4 rounded-xl bg-slate-950/80 border border-slate-800 space-y-1.5">
-              <div className="text-[10px] font-bold uppercase tracking-wider text-amber-400">
+              <div className="text-sm font-bold uppercase tracking-wider text-amber-400">
                 Message Preview · Audience: {scopeLabelMap[bScope]}
                 {selectedRecipientObj ? ` (${selectedRecipientObj.display_name})` : ''}
               </div>
@@ -833,7 +833,7 @@ export function AdminDashboardView({ currentUser, niches, onRefreshPublic }: Adm
                         {b.recipient_name ? ` → ${b.recipient_name}` : ''}
                       </span>
                       <span
-                        className={`px-2 py-0.5 rounded font-bold text-[10px] ${
+                        className={`px-2 py-0.5 rounded font-bold text-sm ${
                           b.approval_status === 'APPROVED'
                             ? 'bg-emerald-500/15 text-emerald-400'
                             : b.approval_status === 'REJECTED'
@@ -847,13 +847,13 @@ export function AdminDashboardView({ currentUser, niches, onRefreshPublic }: Adm
                     <div className="font-semibold text-white">{b.subject}</div>
                     <p className="text-slate-400 line-clamp-2">{b.body}</p>
                     {b.approval_status === 'APPROVED' && (
-                      <div className="text-[11px] text-emerald-400">
+                      <div className="text-sm text-emerald-400">
                         Approved by {b.reviewed_by_founder_name || 'Founder'} · Delivered to{' '}
                         {b.recipient_count} recipient(s)
                       </div>
                     )}
                     {b.approval_status === 'REJECTED' && b.rejection_reason && (
-                      <div className="text-[11px] text-rose-400">
+                      <div className="text-sm text-rose-400">
                         Reason: {b.rejection_reason}
                       </div>
                     )}
@@ -921,7 +921,7 @@ export function AdminDashboardView({ currentUser, niches, onRefreshPublic }: Adm
                   <tr key={m.user_id}>
                     <td className="py-3 pr-3">
                       <div className="font-semibold text-white">{m.display_name}</div>
-                      <div className="text-[11px] text-slate-400">
+                      <div className="text-sm text-slate-400">
                         {m.channel_name || m.email}
                       </div>
                     </td>
@@ -994,7 +994,7 @@ export function AdminDashboardView({ currentUser, niches, onRefreshPublic }: Adm
                     <span className="text-slate-300 ml-2">· {l.display_name}</span>
                   )}
                 </div>
-                <span className="text-[11px] text-slate-500">
+                <span className="text-sm text-slate-500">
                   {new Date(l.created_at).toLocaleString()}
                 </span>
               </div>

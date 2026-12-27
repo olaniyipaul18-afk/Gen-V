@@ -460,6 +460,13 @@ function verifyOAuthState(stateToken) {
 }
 
 // server/services/engine.ts
+async function getRootPrimaryAccountId(userId) {
+  const res = await query(
+    `SELECT COALESCE(primary_account_id, id)::text AS root_id FROM users WHERE id = $1`,
+    [userId]
+  );
+  return res.rows[0]?.root_id || userId;
+}
 var MILESTONE_TIERS = [
   { threshold: 100, rank: "Spark" },
   { threshold: 250, rank: "Riser" },
@@ -1255,6 +1262,7 @@ async function generateDailyAssignmentsForMember(subscriberUserId, cycleDate) {
   const existingCount = existingRes.rows[0]?.cnt || 0;
   const needed = Math.max(0, cfg.dailyAssignmentsCount - existingCount);
   if (needed === 0) return 0;
+  const rootPrimaryId = await getRootPrimaryAccountId(subscriberUserId);
   const candidatesRes = await query(
     `SELECT
        cp.user_id,
@@ -1264,10 +1272,13 @@ async function generateDailyAssignmentsForMember(subscriberUserId, cycleDate) {
         WHERE a2.target_user_id = cp.user_id AND a2.cycle_date = $2::date) AS inbound_today
      FROM creator_profiles cp
      JOIN youtube_channels yc ON yc.user_id = cp.user_id
+     JOIN users u ON u.id = cp.user_id
      WHERE cp.user_id <> $1
        AND cp.member_status = 'ACTIVE'
        AND cp.membership_status IN ('ACTIVE', 'WAIVED')
        AND yc.google_oauth_verified = TRUE
+       -- Pairing restriction: never pair with an account under the same primary account.
+       AND COALESCE(u.primary_account_id, u.id) <> $6::uuid
        AND NOT EXISTS (
          SELECT 1 FROM assignments prev
          WHERE prev.subscriber_user_id = $1
@@ -1280,7 +1291,7 @@ async function generateDailyAssignmentsForMember(subscriberUserId, cycleDate) {
        inbound_today ASC,
        RANDOM()
      LIMIT $5`,
-    [subscriberUserId, todayStr, cfg.cooldownDays, member.primary_niche_id, needed]
+    [subscriberUserId, todayStr, cfg.cooldownDays, member.primary_niche_id, needed, rootPrimaryId]
   );
   const deadlineUtc = computeEndOfDayForTimezone(todayStr, member.timezone);
   let created = 0;
@@ -3456,62 +3467,6 @@ function escapeHtml2(raw) {
   return String(raw || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
 }
 var DEFAULT_ORIGIN = "https://joingenv.com";
-async function sendWaitlistConfirmationEmail(params) {
-  const name = params.fullName?.trim() || "there";
-  const origin = resolveProductionOrigin(params.appOrigin || DEFAULT_ORIGIN);
-  const subject = "Welcome to Gen V \u2014 We've Received Your Registration!";
-  const text = [
-    `Hi ${name},`,
-    "",
-    "Thank you for your interest in Gen V! We have received your waitlist registration.",
-    "",
-    "Gen V is a collaborative creator community built to help you stay consistent, grow against all odds, and land 3 new YouTube subscribers every day toward 1,000 in 360 days.",
-    "",
-    "Gen V operations officially start in January. We will notify you the moment you can create your account, so keep an eye on your inbox for further updates.",
-    "",
-    "Welcome to the Gen V community \u2014 we look forward to having you with us.",
-    "",
-    "\u2014 The Gen V Team"
-  ].join("\n");
-  const bodyHtml = `
-    <p style="margin:0 0 14px;">Hi <strong style="color:#ffffff;">${escapeHtml2(name)}</strong>,</p>
-    <p style="margin:0 0 14px;">
-      <strong>Thank you for your interest in Gen V!</strong> We have received your waitlist registration and added you to the list.
-    </p>
-    <p style="margin:0 0 14px;">
-      Gen V is a collaborative creator community built to help you stay consistent, grow against all odds, and land
-      <strong>3 new YouTube subscribers every day</strong> toward 1,000 in 360 days.
-    </p>
-    <div style="padding:16px 18px;border-radius:14px;background-color:#1c1917;border:1px solid #f59e0b55;margin:18px 0;">
-      <div style="font-size:12px;font-weight:800;text-transform:uppercase;letter-spacing:0.5px;color:#fbbf24;margin-bottom:6px;">
-        Gen V Launches in January
-      </div>
-      <div style="color:#fde68a;font-size:13.5px;line-height:1.6;">
-        Gen V operations officially start in January. We will notify you the moment you can create your account, so keep an eye on your inbox for further updates.
-      </div>
-    </div>
-    <p style="margin:14px 0 0;">
-      Welcome to the Gen V community \u2014 we look forward to having you with us.
-    </p>
-  `;
-  return sendTrackedEmail({
-    to: params.toEmail,
-    subject,
-    text,
-    html: wrapGenVEmailHtml({
-      badgeText: "Waitlist Confirmed",
-      badgeColor: "#059669",
-      heading: `Welcome to Gen V, ${name}!`,
-      bodyHtml,
-      ctaLabel: "Join the Waitlist Page",
-      ctaUrl: origin
-    }),
-    template: "WAITLIST_CONFIRMATION",
-    idempotencyKey: buildIdempotencyKey("waitlist_confirmation", [params.toEmail]),
-    relatedEntityType: "waitlist_submissions",
-    relatedEntityId: params.toEmail
-  });
-}
 async function sendAccountWelcomeEmail(params) {
   const name = params.creatorName?.trim() || "Creator";
   const origin = resolveProductionOrigin(params.appOrigin || DEFAULT_ORIGIN);
@@ -3711,6 +3666,172 @@ async function sendBroadcastEmail(params) {
   });
 }
 
+// server/lib/phone.ts
+import { parsePhoneNumberFromString, AsYouType, getCountryCallingCode } from "libphonenumber-js";
+var COUNTRY_OPTIONS = [
+  // Africa
+  { code: "NG", name: "Nigeria", dialCode: "+234" },
+  { code: "GH", name: "Ghana", dialCode: "+233" },
+  { code: "ZA", name: "South Africa", dialCode: "+27" },
+  { code: "KE", name: "Kenya", dialCode: "+254" },
+  { code: "UG", name: "Uganda", dialCode: "+256" },
+  { code: "TZ", name: "Tanzania", dialCode: "+255" },
+  { code: "RW", name: "Rwanda", dialCode: "+250" },
+  { code: "ET", name: "Ethiopia", dialCode: "+251" },
+  { code: "CI", name: "C\xF4te d\u2019Ivoire", dialCode: "+225" },
+  { code: "CM", name: "Cameroon", dialCode: "+237" },
+  { code: "MA", name: "Morocco", dialCode: "+212" },
+  { code: "EG", name: "Egypt", dialCode: "+20" },
+  { code: "TN", name: "Tunisia", dialCode: "+216" },
+  { code: "DZ", name: "Algeria", dialCode: "+213" },
+  { code: "SN", name: "Senegal", dialCode: "+221" },
+  { code: "MG", name: "Madagascar", dialCode: "+261" },
+  { code: "ZW", name: "Zimbabwe", dialCode: "+263" },
+  { code: "ZM", name: "Zambia", dialCode: "+260" },
+  { code: "MZ", name: "Mozambique", dialCode: "+258" },
+  { code: "NA", name: "Namibia", dialCode: "+264" },
+  { code: "BF", name: "Burkina Faso", dialCode: "+226" },
+  { code: "ML", name: "Mali", dialCode: "+223" },
+  { code: "BJ", name: "Benin", dialCode: "+229" },
+  { code: "TG", name: "Togo", dialCode: "+228" },
+  { code: "NE", name: "Niger", dialCode: "+227" },
+  { code: "ML", name: "Mali", dialCode: "+223" },
+  { code: "CV", name: "Cape Verde", dialCode: "+238" },
+  { code: "GM", name: "Gambia", dialCode: "+220" },
+  { code: "SL", name: "Sierra Leone", dialCode: "+232" },
+  { code: "LR", name: "Liberia", dialCode: "+231" },
+  { code: "GW", name: "Guinea-Bissau", dialCode: "+245" },
+  { code: "GA", name: "Gabon", dialCode: "+241" },
+  { code: "CG", name: "Congo", dialCode: "+242" },
+  { code: "CD", name: "DR Congo", dialCode: "+243" },
+  { code: "AO", name: "Angola", dialCode: "+244" },
+  { code: "RW", name: "Rwanda", dialCode: "+250" },
+  { code: "MW", name: "Malawi", dialCode: "+265" },
+  // Europe
+  { code: "GB", name: "United Kingdom", dialCode: "+44" },
+  { code: "IE", name: "Ireland", dialCode: "+353" },
+  { code: "DE", name: "Germany", dialCode: "+49" },
+  { code: "FR", name: "France", dialCode: "+33" },
+  { code: "IT", name: "Italy", dialCode: "+39" },
+  { code: "ES", name: "Spain", dialCode: "+34" },
+  { code: "PT", name: "Portugal", dialCode: "+351" },
+  { code: "NL", name: "Netherlands", dialCode: "+31" },
+  { code: "BE", name: "Belgium", dialCode: "+32" },
+  { code: "SE", name: "Sweden", dialCode: "+46" },
+  { code: "NO", name: "Norway", dialCode: "+47" },
+  { code: "DK", name: "Denmark", dialCode: "+45" },
+  { code: "FI", name: "Finland", dialCode: "+358" },
+  { code: "PL", name: "Poland", dialCode: "+48" },
+  { code: "CZ", name: "Czechia", dialCode: "+420" },
+  { code: "AT", name: "Austria", dialCode: "+43" },
+  { code: "CH", name: "Switzerland", dialCode: "+41" },
+  { code: "GR", name: "Greece", dialCode: "+30" },
+  { code: "RO", name: "Romania", dialCode: "+40" },
+  { code: "HU", name: "Hungary", dialCode: "+36" },
+  { code: "UA", name: "Ukraine", dialCode: "+380" },
+  { code: "RU", name: "Russia", dialCode: "+7" },
+  { code: "TR", name: "Turkey", dialCode: "+90" },
+  // Middle East
+  { code: "AE", name: "United Arab Emirates", dialCode: "+971" },
+  { code: "SA", name: "Saudi Arabia", dialCode: "+966" },
+  { code: "QA", name: "Qatar", dialCode: "+974" },
+  { code: "KW", name: "Kuwait", dialCode: "+965" },
+  { code: "BH", name: "Bahrain", dialCode: "+973" },
+  { code: "OM", name: "Oman", dialCode: "+968" },
+  { code: "IL", name: "Israel", dialCode: "+972" },
+  { code: "JO", name: "Jordan", dialCode: "+962" },
+  { code: "LB", name: "Lebanon", dialCode: "+961" },
+  // Asia
+  { code: "IN", name: "India", dialCode: "+91" },
+  { code: "PK", name: "Pakistan", dialCode: "+92" },
+  { code: "BD", name: "Bangladesh", dialCode: "+880" },
+  { code: "SG", name: "Singapore", dialCode: "+65" },
+  { code: "MY", name: "Malaysia", dialCode: "+60" },
+  { code: "ID", name: "Indonesia", dialCode: "+62" },
+  { code: "PH", name: "Philippines", dialCode: "+63" },
+  { code: "VN", name: "Vietnam", dialCode: "+84" },
+  { code: "TH", name: "Thailand", dialCode: "+66" },
+  { code: "JP", name: "Japan", dialCode: "+81" },
+  { code: "KR", name: "South Korea", dialCode: "+82" },
+  { code: "CN", name: "China", dialCode: "+86" },
+  { code: "HK", name: "Hong Kong", dialCode: "+852" },
+  { code: "TW", name: "Taiwan", dialCode: "+886" },
+  // Americas
+  { code: "US", name: "United States", dialCode: "+1" },
+  { code: "CA", name: "Canada", dialCode: "+1" },
+  { code: "MX", name: "Mexico", dialCode: "+52" },
+  { code: "BR", name: "Brazil", dialCode: "+55" },
+  { code: "AR", name: "Argentina", dialCode: "+54" },
+  { code: "CO", name: "Colombia", dialCode: "+57" },
+  { code: "CL", name: "Chile", dialCode: "+56" },
+  { code: "PE", name: "Peru", dialCode: "+51" },
+  { code: "VE", name: "Venezuela", dialCode: "+58" },
+  { code: "EC", name: "Ecuador", dialCode: "+593" },
+  { code: "CR", name: "Costa Rica", dialCode: "+506" },
+  { code: "PA", name: "Panama", dialCode: "+507" },
+  { code: "DO", name: "Dominican Republic", dialCode: "+1" },
+  { code: "CU", name: "Cuba", dialCode: "+53" },
+  // Oceania
+  { code: "AU", name: "Australia", dialCode: "+61" },
+  { code: "NZ", name: "New Zealand", dialCode: "+64" },
+  { code: "FJ", name: "Fiji", dialCode: "+679" }
+];
+var COUNTRY_OPTIONS_UNIQUE = Array.from(
+  new Map(COUNTRY_OPTIONS.map((c) => [c.code, c])).values()
+);
+function getCountryByCode(code) {
+  return COUNTRY_OPTIONS_UNIQUE.find((c) => c.code.toLowerCase() === String(code || "").toLowerCase());
+}
+function normalizePhoneToE164(raw, countryCode) {
+  const str = typeof raw === "string" ? raw.trim() : "";
+  if (!str) {
+    return { valid: false, formatted: "", error: "Phone number is required." };
+  }
+  if (!/^[+]?[\d\s\-()]+$/.test(str)) {
+    return {
+      valid: false,
+      formatted: "",
+      error: "Phone number may only contain numbers, spaces, dashes and an optional leading +."
+    };
+  }
+  const country = getCountryByCode(countryCode);
+  if (!country) {
+    return { valid: false, formatted: "", error: "Select a valid country." };
+  }
+  let digits = str.replace(/[^\d]/g, "");
+  const hadPlus = str.startsWith("+");
+  try {
+    const countryCodeTyped = country.code;
+    const formatter = new AsYouType(countryCodeTyped);
+    let entered = "";
+    if (hadPlus) {
+      const parsed2 = parsePhoneNumberFromString(str, countryCodeTyped);
+      if (parsed2 && parsed2.isValid()) {
+        return { valid: true, formatted: parsed2.number };
+      }
+      entered = str;
+    } else {
+      entered = `${country.dialCode}${digits}`;
+    }
+    const formatted = formatter.input(entered);
+    const parsed = parsePhoneNumberFromString(formatted || entered, countryCodeTyped);
+    if (!parsed || !parsed.isValid()) {
+      return {
+        valid: false,
+        formatted: "",
+        error: `Please enter a valid ${country.name} phone number.`
+      };
+    }
+    return { valid: true, formatted: parsed.number };
+  } catch {
+    return {
+      valid: false,
+      formatted: "",
+      error: `Please check the number of digits for ${country.name}.`
+    };
+  }
+}
+
 // server/lib/validation.ts
 var SUPPORTED_TIMEZONES = [
   { value: "GMT", label: "GMT \u2014 Greenwich Mean Time (UTC+00:00)" },
@@ -3771,6 +3892,9 @@ function validatePhoneNumber(raw, options) {
       return { valid: false, formatted: "", error: `${options.fieldLabel} is required.` };
     }
     return { valid: true, formatted: "" };
+  }
+  if (options.countryCode) {
+    return normalizePhoneToE164(str, options.countryCode);
   }
   if (!/^[+]?[\d\s\-()]+$/.test(str)) {
     return {
@@ -4336,34 +4460,6 @@ async function provisionOrAuthenticateGoogleUser(params) {
       [newUserId, memberRoleRes.rows[0].id]
     );
   }
-  let waitlistFullName = null;
-  let waitlistPhoneEncrypted = null;
-  let waitlistPhoneHash = null;
-  let waitlistSubmissionId = null;
-  try {
-    const wlRes = await query(
-      `SELECT id, full_name, whatsapp_number, payment_intent
-       FROM waitlist_submissions
-       WHERE lower(email) = lower($1) AND payment_intent = 'PAY_NOW'
-       LIMIT 1`,
-      [normalizedEmail]
-    );
-    if (wlRes.rows.length > 0) {
-      const wl = wlRes.rows[0];
-      waitlistSubmissionId = wl.id;
-      waitlistFullName = wl.full_name;
-      const wlPhoneCheck = validatePhoneNumber(wl.whatsapp_number, {
-        required: false,
-        fieldLabel: "WhatsApp Number"
-      });
-      if (wlPhoneCheck.valid && wlPhoneCheck.formatted) {
-        waitlistPhoneEncrypted = encryptAtRest(wlPhoneCheck.formatted);
-        waitlistPhoneHash = hashPhoneForLookup(wlPhoneCheck.formatted);
-      }
-    }
-  } catch (wlErr) {
-    console.error("[auth] waitlist link lookup failed:", wlErr?.message || wlErr);
-  }
   let validatedRefPhone = null;
   let referrerUserId = null;
   if (statePayload.referrerPhone) {
@@ -4379,7 +4475,6 @@ async function provisionOrAuthenticateGoogleUser(params) {
      ON CONFLICT (user_id) DO NOTHING`,
     [newUserId, googleId, normalizedEmail, emailVerified, fullName, avatarUrl || null, scopesGranted]
   );
-  const profileFullName = waitlistFullName || fullName;
   await query(
     `INSERT INTO profiles (
        user_id, full_name, display_name, avatar_url, phone_encrypted, phone_hash,
@@ -4387,21 +4482,14 @@ async function provisionOrAuthenticateGoogleUser(params) {
      ) VALUES ($1, $2, $3, $4, $5, $6, $7, 1, FALSE)`,
     [
       newUserId,
-      profileFullName,
-      profileFullName,
+      fullName,
+      fullName,
       avatarUrl || null,
-      waitlistPhoneEncrypted,
-      waitlistPhoneHash,
+      null,
+      null,
       validatedRefPhone
     ]
   );
-  if (waitlistSubmissionId) {
-    await query(
-      `UPDATE waitlist_submissions SET linked_user_id = $1 WHERE id = $2`,
-      [newUserId, waitlistSubmissionId]
-    ).catch(() => {
-    });
-  }
   await query(
     `INSERT INTO creator_profiles (
        user_id, member_status, membership_status, subscription_plan, current_rank
@@ -4444,6 +4532,45 @@ authRouter.post("/auth/google/init", async (req, res) => {
   if (cleanIntent === "verify_youtube" && !req.user) {
     res.status(401).json({ error: "Sign in with Google before verifying your YouTube channel." });
     return;
+  }
+  if (cleanIntent === "add_account") {
+    if (!req.user) {
+      res.status(401).json({ error: "You must be signed in to add a linked account." });
+      return;
+    }
+    if (!primaryAccountUserId) {
+      const selfRes = await query(
+        `SELECT id, primary_account_id FROM users WHERE id = $1`,
+        [req.user.id]
+      );
+      if (selfRes.rows.length === 0) {
+        res.status(401).json({ error: "Signed-in account not found." });
+        return;
+      }
+    } else {
+      const ownedRes = await query(
+        `SELECT id, primary_account_id FROM users WHERE id = $1`,
+        [String(primaryAccountUserId)]
+      );
+      if (ownedRes.rows.length === 0) {
+        res.status(400).json({ error: "Invalid primary account reference." });
+        return;
+      }
+      const requestedRoot = ownedRes.rows[0].primary_account_id || ownedRes.rows[0].id;
+      const callerRes = await query(
+        `SELECT id, primary_account_id FROM users WHERE id = $1`,
+        [req.user.id]
+      );
+      if (callerRes.rows.length === 0) {
+        res.status(401).json({ error: "Signed-in account not found." });
+        return;
+      }
+      const callerRoot = callerRes.rows[0].primary_account_id || callerRes.rows[0].id;
+      if (requestedRoot !== callerRoot) {
+        res.status(403).json({ error: "You can only add accounts under your own primary account." });
+        return;
+      }
+    }
   }
   let cleanRefPhone;
   if (cleanIntent === "register" && String(referrerPhone || "").trim()) {
@@ -4512,7 +4639,7 @@ authRouter.post("/auth/google/init", async (req, res) => {
   });
 });
 function formatPaymentAwaitingApprovalMessage(email) {
-  return `Your payment is awaiting approval. Access to login will be granted as soon as your payment is approved, and you will be notified via the email provided (${email}).`;
+  return `Your payment is awaiting approval. You can proceed to Step 3 and complete the rest of your setup while your payment awaits verification.`;
 }
 async function checkPendingApprovalLoginGate(userId) {
   const gateRes = await query(
@@ -5485,7 +5612,8 @@ onboardingRouter.post("/onboarding/step", requireAuth, async (req, res) => {
       referrerPhone,
       selectedNicheIds,
       ndpaConsent,
-      termsAccepted
+      termsAccepted,
+      countryCode
     } = stepPayload;
     const cleanFullName = typeof fullName === "string" ? fullName.trim() : "";
     const cleanDisplayName = typeof displayName === "string" ? displayName.trim() : "";
@@ -5516,7 +5644,8 @@ onboardingRouter.post("/onboarding/step", requireAuth, async (req, res) => {
     const primaryPhoneRaw = whatsappPhone !== void 0 ? whatsappPhone : phone;
     const wpCheck = validatePhoneNumber(primaryPhoneRaw, {
       required: true,
-      fieldLabel: "WhatsApp Phone Number"
+      fieldLabel: "WhatsApp Phone Number",
+      countryCode: countryCode ? String(countryCode) : void 0
     });
     if (!wpCheck.valid) {
       res.status(400).json({ error: wpCheck.error });
@@ -5524,7 +5653,8 @@ onboardingRouter.post("/onboarding/step", requireAuth, async (req, res) => {
     }
     const altCheck = validatePhoneNumber(altPhone, {
       required: false,
-      fieldLabel: "Alternative Phone Number"
+      fieldLabel: "Alternative Phone Number",
+      countryCode: countryCode ? String(countryCode) : void 0
     });
     if (!altCheck.valid) {
       res.status(400).json({ error: altCheck.error });
@@ -5873,7 +6003,8 @@ onboardingRouter.put("/profile", requireAuth, async (req, res) => {
     whatsappPhone,
     phone,
     altPhone,
-    postingFrequencyMonthly
+    postingFrequencyMonthly,
+    countryCode
   } = req.body || {};
   if (!displayName || String(displayName).trim().length < 2) {
     res.status(400).json({ error: "Display name must be at least 2 characters." });
@@ -5889,7 +6020,8 @@ onboardingRouter.put("/profile", requireAuth, async (req, res) => {
   if (primaryRaw !== void 0) {
     const wpCheck = validatePhoneNumber(primaryRaw, {
       required: true,
-      fieldLabel: "WhatsApp Phone Number"
+      fieldLabel: "WhatsApp Phone Number",
+      countryCode: countryCode ? String(countryCode) : void 0
     });
     if (!wpCheck.valid) {
       res.status(400).json({ error: wpCheck.error });
@@ -5902,7 +6034,8 @@ onboardingRouter.put("/profile", requireAuth, async (req, res) => {
   if (altPhone !== void 0) {
     const altCheck = validatePhoneNumber(altPhone, {
       required: false,
-      fieldLabel: "Alternative Phone Number"
+      fieldLabel: "Alternative Phone Number",
+      countryCode: countryCode ? String(countryCode) : void 0
     });
     if (!altCheck.valid) {
       res.status(400).json({ error: altCheck.error });
@@ -5999,6 +6132,64 @@ onboardingRouter.delete("/profile/account", requireAuth, async (req, res) => {
   res.clearCookie("genv_session", { path: "/" });
   res.json({
     message: "Your GEN V account and personal data have been permanently deleted. Payment and financial records have been retained for legal and accounting purposes in line with our retention policy."
+  });
+});
+onboardingRouter.post("/profile/correct-account-type", requireAuth, async (req, res) => {
+  const actorId = req.user.id;
+  const { targetUserId, newPrimaryUserId } = req.body || {};
+  if (!targetUserId || !newPrimaryUserId) {
+    res.status(400).json({ error: "Both target user and new primary user are required." });
+    return;
+  }
+  const actorRoles = req.user.roles || [];
+  if (!actorRoles.includes("founder")) {
+    res.status(403).json({ error: "Only Founders can correct account types." });
+    return;
+  }
+  const newPrimaryRes = await query(
+    `SELECT id, primary_account_id FROM users WHERE id = $1`,
+    [String(newPrimaryUserId)]
+  );
+  if (newPrimaryRes.rows.length === 0) {
+    res.status(404).json({ error: "Target primary account not found." });
+    return;
+  }
+  const newPrimary = newPrimaryRes.rows[0];
+  const newPrimaryRoot = newPrimary.primary_account_id || newPrimary.id;
+  const targetRes = await query(
+    `SELECT id, primary_account_id FROM users WHERE id = $1`,
+    [String(targetUserId)]
+  );
+  if (targetRes.rows.length === 0) {
+    res.status(404).json({ error: "Target user not found." });
+    return;
+  }
+  const target = targetRes.rows[0];
+  const targetRoot = target.primary_account_id || target.id;
+  if (targetRoot === newPrimaryRoot) {
+    res.status(400).json({ error: "Target user is already correctly linked to this primary account." });
+    return;
+  }
+  await query(
+    `UPDATE users
+     SET primary_account_id = $2, updated_at = NOW()
+     WHERE id = $1`,
+    [String(targetUserId), newPrimaryRoot]
+  );
+  await query(
+    `UPDATE users
+     SET account_sequence = (
+       SELECT COUNT(*)::int FROM users WHERE primary_account_id = $2
+     )
+     WHERE id = $1 AND primary_account_id = $2`,
+    [String(targetUserId), newPrimaryRoot]
+  );
+  await logActivity(actorId, "ACCOUNT_TYPE_CORRECTED", {
+    target_user_id: String(targetUserId),
+    new_primary_user_id: String(newPrimaryUserId)
+  });
+  res.json({
+    message: "Account type corrected. The target user is now properly linked as a secondary account."
   });
 });
 
@@ -6735,16 +6926,20 @@ creatorRouter.get("/pod/my", requireActiveSubscription, async (req, res) => {
 });
 creatorRouter.get("/discovery", requireActiveSubscription, async (req, res) => {
   const { niche, rank, search, filter = "all" } = req.query;
+  const viewerRootId = await getRootPrimaryAccountId(req.user.id);
   const isViewerPodLeader = req.user.roles.includes("pod_leader") || req.user.roles.includes("admin_moderator") || req.user.roles.includes("community_admin") || req.user.roles.includes("founder");
   const params = [];
   const clauses = [
     `cp.member_status <> 'EVICTED'`,
     `p.onboarding_completed = TRUE`,
+    // Pairing restriction: never recommend accounts under the same primary account.
+    `COALESCE(u.primary_account_id, u.id) <> $1`,
     `NOT EXISTS (
        SELECT 1 FROM user_roles urf JOIN roles rf ON rf.id = urf.role_id
        WHERE urf.user_id = cp.user_id AND rf.slug = 'founder'
      )`
   ];
+  params.push(viewerRootId);
   if (niche && niche !== "ALL") {
     params.push(String(niche));
     clauses.push(`n.slug = $${params.length}`);
@@ -6783,8 +6978,6 @@ creatorRouter.get("/discovery", requireActiveSubscription, async (req, res) => {
        p.bio,
        cp.current_rank,
        cp.member_status,
-       n.name AS niche_name,
-       n.slug AS niche_slug,
        yc.channel_name,
        yc.channel_handle,
        yc.channel_url,
@@ -6805,8 +6998,8 @@ creatorRouter.get("/discovery", requireActiveSubscription, async (req, res) => {
      FROM creator_profiles cp
      JOIN users u ON u.id = cp.user_id
      JOIN profiles p ON p.user_id = cp.user_id
-     LEFT JOIN niches n ON n.id = cp.primary_niche_id
      LEFT JOIN youtube_channels yc ON yc.user_id = cp.user_id
+     LEFT JOIN niches n ON n.id = cp.primary_niche_id
      LEFT JOIN pod_members pm ON pm.user_id = cp.user_id
      LEFT JOIN pods ON pods.id = pm.pod_id
      LEFT JOIN analytics an ON an.user_id = cp.user_id
@@ -9008,26 +9201,6 @@ foundersRouter.get("/founders/overview", async (_req, res) => {
     adminActions: actionsRes.rows
   });
 });
-foundersRouter.get("/founders/waitlist", async (_req, res) => {
-  const waitlistRes = await query(
-    `SELECT
-       id,
-       full_name,
-       email,
-       whatsapp_number,
-       referral_source,
-       payment_intent,
-       created_at
-     FROM waitlist_submissions
-     ORDER BY created_at DESC
-     LIMIT 1000`
-  );
-  const totalRes = await query(`SELECT COUNT(*)::int AS total FROM waitlist_submissions`);
-  res.json({
-    submissions: waitlistRes.rows,
-    total: totalRes.rows[0]?.total ?? waitlistRes.rows.length
-  });
-});
 foundersRouter.post("/founders/roles", async (req, res) => {
   const founderId = req.founderUser.id;
   const { name, slug, permissionTier = "admin_moderator", description, assignToUserId } = req.body || {};
@@ -10448,123 +10621,6 @@ foundersRouter.put("/founders/account/credentials", async (req, res) => {
   });
 });
 
-// server/routes/waitlist.ts
-import { Router as Router8 } from "express";
-var waitlistRouter = Router8();
-var REFERRAL_SOURCES = [
-  "Friends and Family",
-  "Social Media",
-  "WhatsApp Groups",
-  "Google Search",
-  "Online Advertisements",
-  "Blog or Online Articles",
-  "Events or Conferences",
-  "Influencer or Content Creator Referral",
-  "Other"
-];
-waitlistRouter.get("/waitlist/options", async (_req, res) => {
-  res.json({
-    referralSources: REFERRAL_SOURCES
-  });
-});
-waitlistRouter.post("/waitlist/join", async (req, res) => {
-  const {
-    fullName,
-    email,
-    whatsappPhone,
-    whatsappNumber,
-    phone,
-    referralSource
-  } = req.body || {};
-  const cleanFullName = typeof fullName === "string" ? fullName.trim() : "";
-  if (!cleanFullName || cleanFullName.length < 2) {
-    res.status(400).json({ error: "Please enter your full name." });
-    return;
-  }
-  const emailCheck = validateEmail(email);
-  if (!emailCheck.valid) {
-    res.status(400).json({ error: emailCheck.error });
-    return;
-  }
-  const cleanEmail = emailCheck.normalized;
-  const rawPhone = whatsappPhone !== void 0 ? whatsappPhone : whatsappNumber !== void 0 ? whatsappNumber : phone;
-  const phoneCheck = validatePhoneNumber(rawPhone, {
-    required: true,
-    fieldLabel: "WhatsApp Number"
-  });
-  if (!phoneCheck.valid) {
-    res.status(400).json({ error: phoneCheck.error });
-    return;
-  }
-  const cleanSource = typeof referralSource === "string" ? referralSource.trim() : "";
-  if (!REFERRAL_SOURCES.includes(cleanSource)) {
-    res.status(400).json({
-      error: "Please select how you heard about us."
-    });
-    return;
-  }
-  try {
-    const existing = await query(
-      `SELECT id FROM waitlist_submissions WHERE lower(email) = lower($1)`,
-      [cleanEmail]
-    );
-    if (existing.rows.length > 0) {
-      res.status(409).json({
-        error: "This email address is already on the waitlist. We will notify you as soon as spots open up."
-      });
-      return;
-    }
-    await query(
-      `INSERT INTO waitlist_submissions (full_name, email, whatsapp_number, referral_source, payment_intent)
-       VALUES ($1, $2, $3, $4, 'SKIP')`,
-      [cleanFullName, cleanEmail, phoneCheck.formatted, cleanSource]
-    );
-    const existingSubmission = await query(
-      `SELECT id, created_at FROM waitlist_submissions WHERE lower(email) = lower($1)`,
-      [cleanEmail]
-    );
-    let emailDispatch;
-    try {
-      emailDispatch = await sendWaitlistConfirmationEmail({
-        toEmail: cleanEmail,
-        fullName: cleanFullName
-      });
-    } catch (emailErr) {
-      console.error("[waitlist] confirmation email failed:", emailErr?.message || emailErr);
-      emailDispatch = { status: "FAILED", error: emailErr?.message || "Email dispatch error" };
-    }
-    try {
-      await notifyLeaders({
-        eventType: "waitlist_registration",
-        eventLabel: "New Waitlist Registration",
-        details: `${cleanFullName} (${cleanEmail}) joined the Gen V waitlist via "${cleanSource}".`
-      });
-    } catch (leaderErr) {
-      console.error("[waitlist] leader notification failed:", leaderErr?.message || leaderErr);
-    }
-    res.status(201).json({
-      success: true,
-      nextAction: "joined_waitlist",
-      message: "You are on the GEN V waitlist! We appreciate your interest and will reach out to you at the email address provided as soon as spots open up.",
-      submission: {
-        id: existingSubmission.rows[0].id,
-        email: cleanEmail,
-        created_at: existingSubmission.rows[0].created_at
-      },
-      emailDispatch
-    });
-  } catch (err) {
-    if (err?.code === "23505") {
-      res.status(409).json({
-        error: "This email address is already on the waitlist. We will notify you as soon as spots open up."
-      });
-      return;
-    }
-    console.error("[waitlist] join failed:", err?.message || err);
-    res.status(500).json({ error: "Could not save your waitlist entry. Please try again." });
-  }
-});
-
 // server/app.ts
 var bootPromise = null;
 async function ensureBackendReady() {
@@ -10594,7 +10650,6 @@ function createApiExpressApp() {
   app2.use("/api", communityRouter);
   app2.use("/api", podLeaderRouter);
   app2.use("/api", adminRouter);
-  app2.use("/api", waitlistRouter);
   app2.use("/api", (_req, res) => {
     res.status(404).json({ error: "Requested API endpoint does not exist." });
   });

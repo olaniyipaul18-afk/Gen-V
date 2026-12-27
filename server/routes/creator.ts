@@ -9,6 +9,7 @@ import {
   ensureWeeklyVideoReviewsForMember,
   finalizeVerifiedAssignment,
   generateDailyAssignmentsForMember,
+  getRootPrimaryAccountId,
   getReferralConfig,
   isActivitiesFrozen,
   logActivity,
@@ -876,6 +877,7 @@ creatorRouter.get('/pod/my', requireActiveSubscription, async (req, res) => {
 // 9. Creator Discovery Directory (Part 9 — All Creators | Pod Leaders | Admins + Pod: Pod XX on every card!)
 creatorRouter.get('/discovery', requireActiveSubscription, async (req, res) => {
   const { niche, rank, search, filter = 'all' } = req.query;
+  const viewerRootId = await getRootPrimaryAccountId(req.user!.id);
   const isViewerPodLeader =
     req.user!.roles.includes('pod_leader') ||
     req.user!.roles.includes('admin_moderator') ||
@@ -886,11 +888,14 @@ creatorRouter.get('/discovery', requireActiveSubscription, async (req, res) => {
   const clauses: string[] = [
     `cp.member_status <> 'EVICTED'`,
     `p.onboarding_completed = TRUE`,
+    // Pairing restriction: never recommend accounts under the same primary account.
+    `COALESCE(u.primary_account_id, u.id) <> $1`,
     `NOT EXISTS (
        SELECT 1 FROM user_roles urf JOIN roles rf ON rf.id = urf.role_id
        WHERE urf.user_id = cp.user_id AND rf.slug = 'founder'
      )`,
   ];
+  params.push(viewerRootId);
 
   if (niche && niche !== 'ALL') {
     params.push(String(niche));
@@ -933,8 +938,6 @@ creatorRouter.get('/discovery', requireActiveSubscription, async (req, res) => {
        p.bio,
        cp.current_rank,
        cp.member_status,
-       n.name AS niche_name,
-       n.slug AS niche_slug,
        yc.channel_name,
        yc.channel_handle,
        yc.channel_url,
@@ -955,8 +958,8 @@ creatorRouter.get('/discovery', requireActiveSubscription, async (req, res) => {
      FROM creator_profiles cp
      JOIN users u ON u.id = cp.user_id
      JOIN profiles p ON p.user_id = cp.user_id
-     LEFT JOIN niches n ON n.id = cp.primary_niche_id
      LEFT JOIN youtube_channels yc ON yc.user_id = cp.user_id
+     LEFT JOIN niches n ON n.id = cp.primary_niche_id
      LEFT JOIN pod_members pm ON pm.user_id = cp.user_id
      LEFT JOIN pods ON pods.id = pm.pod_id
      LEFT JOIN analytics an ON an.user_id = cp.user_id

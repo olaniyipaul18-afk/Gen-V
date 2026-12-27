@@ -27,7 +27,6 @@ import {
 } from './components/GoogleOAuthAndPassword';
 import { apiFetch, getStoredToken, setStoredToken } from './lib/api';
 import { LandingPage } from './views/LandingPage';
-import { WaitlistView } from './views/WaitlistView';
 import { ResetPasswordView } from './views/ResetPasswordView';
 import { OnboardingWizard } from './views/OnboardingWizard';
 import { PaymentVerificationHoldView } from './views/PaymentVerificationHoldView';
@@ -86,10 +85,6 @@ export function App() {
 
   const [publicOverview, setPublicOverview] = useState<any>(null);
   const [user, setUser] = useState<any | null>(null);
-  // View shown on the public landing (when not signed in): 'home' | 'waitlist'
-  const [landingView, setLandingView] = useState<'home' | 'waitlist'>(() =>
-    window.location.hash === '#waitlist' ? 'waitlist' : 'home'
-  );
   // Standalone password-reset view, activated by the #reset-password=<token> link
   const [passwordResetActive, setPasswordResetActive] = useState<boolean>(() =>
     /[#&?]reset-password=/.test(window.location.hash)
@@ -372,28 +367,13 @@ export function App() {
       );
     }
     return (
-      landingView === 'waitlist' ? (
-        <WaitlistView
-          theme={theme}
-          onToggleTheme={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
-          onBack={() => {
-            window.history.replaceState({}, '', window.location.pathname + '#reality');
-            setLandingView('home');
-          }}
-        />
-      ) : (
-        <LandingPage
-          overview={publicOverview}
-          onAuthenticated={handleAuthenticated}
-          theme={theme}
-          onToggleTheme={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
-          initialAuthError={bootError}
-          onJoinWaitlist={() => {
-            window.history.replaceState({}, '', window.location.pathname + '#waitlist');
-            setLandingView('waitlist');
-          }}
-        />
-      )
+      <LandingPage
+        overview={publicOverview}
+        onAuthenticated={handleAuthenticated}
+        theme={theme}
+        onToggleTheme={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
+        initialAuthError={bootError}
+      />
     );
   }
 
@@ -742,6 +722,7 @@ export function App() {
             <GoogleAuthButton
               intent="add_account"
               variant="brand"
+              primaryAccountUserId={user?.id}
               onError={(msg) => setAddAccountError(msg)}
             />
           </div>

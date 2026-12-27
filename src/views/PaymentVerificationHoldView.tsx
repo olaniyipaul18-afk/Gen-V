@@ -186,16 +186,15 @@ export function PaymentVerificationHoldView({
                   <Clock className="w-6 h-6 text-amber-400" />
                 </div>
                 <div>
-                  <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-amber-500/15 text-amber-300 border border-amber-500/30 mb-2">
+                  <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-sm font-bold bg-amber-500/15 text-amber-300 border border-amber-500/30 mb-2">
                     Status: Payment Awaiting Approval
                   </span>
                   <h1 className="text-xl sm:text-2xl font-extrabold text-white">
                     Payment Awaiting Approval
                   </h1>
                   <p className="text-sm text-slate-300 mt-2 leading-relaxed">
-                    Your payment is awaiting approval. Access to login will be granted as soon as your payment is
-                    approved, and you will be notified via the email provided (
-                    <strong className="text-white">{user?.email}</strong>).
+                    Your payment is awaiting approval. You can proceed to Step 3 and complete the rest of your setup
+                    while your payment awaits verification.
                   </p>
                 </div>
               </div>
@@ -249,7 +248,7 @@ export function PaymentVerificationHoldView({
                   <AlertTriangle className="w-6 h-6 text-rose-400" />
                 </div>
                 <div>
-                  <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-rose-500/15 text-rose-300 border border-rose-500/30 mb-2">
+                  <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-sm font-bold bg-rose-500/15 text-rose-300 border border-rose-500/30 mb-2">
                     Status: {isRejected ? 'Rejected — Action Required' : 'Subscription Renewal Required'}
                   </span>
                   <h1 className="text-xl sm:text-2xl font-extrabold text-white">
@@ -292,12 +291,12 @@ export function PaymentVerificationHoldView({
                             : 'border-slate-800 bg-slate-950/70 text-slate-300 hover:border-slate-700'
                         }`}
                       >
-                        <div className="text-[11px] font-bold">{q.plan.toggleLabel}</div>
+                        <div className="text-sm font-bold">{q.plan.toggleLabel}</div>
                         <div className="text-base font-black mt-0.5">
                           ₦{Number(q.payableAmountNgn).toLocaleString()}
                         </div>
                         {q.plan.savingsNgn > 0 && (
-                          <div className="text-[10px] text-emerald-400 font-semibold mt-1 inline-flex items-center gap-0.5">
+                          <div className="text-sm text-emerald-400 font-semibold mt-1 inline-flex items-center gap-0.5">
                             <Sparkles className="w-2.5 h-2.5" /> Save ₦
                             {Number(q.plan.savingsNgn).toLocaleString()}
                           </div>
@@ -315,16 +314,16 @@ export function PaymentVerificationHoldView({
                 </div>
                 <div className="grid sm:grid-cols-3 gap-2.5">
                   <div className="p-2.5 rounded-xl bg-slate-900 border border-slate-800">
-                    <div className="text-[10px] text-slate-400">Bank Name</div>
+                    <div className="text-sm text-slate-400">Bank Name</div>
                     <div className="font-bold text-white mt-0.5">{bankConfig.bankName}</div>
                   </div>
                   <div className="p-2.5 rounded-xl bg-slate-900 border border-slate-800">
-                    <div className="text-[10px] text-slate-400">Account Name</div>
+                    <div className="text-sm text-slate-400">Account Name</div>
                     <div className="font-bold text-white mt-0.5">{bankConfig.accountName}</div>
                   </div>
                   <div className="p-2.5 rounded-xl bg-slate-900 border border-slate-800 flex items-center justify-between gap-2">
                     <div>
-                      <div className="text-[10px] text-slate-400">Account Number</div>
+                      <div className="text-sm text-slate-400">Account Number</div>
                       <div className="font-black font-mono text-emerald-300 mt-0.5">
                         {bankConfig.accountNumber}
                       </div>
@@ -340,7 +339,7 @@ export function PaymentVerificationHoldView({
                           // ignore
                         }
                       }}
-                      className="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-[11px] font-semibold text-white inline-flex items-center gap-1"
+                      className="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-sm font-semibold text-white inline-flex items-center gap-1"
                     >
                       {copiedAccount ? (
                         <>

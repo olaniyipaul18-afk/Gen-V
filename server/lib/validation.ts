@@ -1,3 +1,5 @@
+import { normalizePhoneToE164 } from './phone.js';
+
 export interface TimezoneOption {
   value: string;
   label: string;
@@ -60,7 +62,7 @@ export function validateEmail(email: unknown): { valid: boolean; normalized: str
 
 export function validatePhoneNumber(
   raw: unknown,
-  options: { required: boolean; fieldLabel: string }
+  options: { required: boolean; fieldLabel: string; countryCode?: string }
 ): { valid: boolean; formatted: string; error?: string } {
   const str = typeof raw === 'string' ? raw.trim() : '';
   if (!str) {
@@ -68,6 +70,11 @@ export function validatePhoneNumber(
       return { valid: false, formatted: '', error: `${options.fieldLabel} is required.` };
     }
     return { valid: true, formatted: '' };
+  }
+
+  // When a country code is provided, use country-specific validation (E.164).
+  if (options.countryCode) {
+    return normalizePhoneToE164(str, options.countryCode);
   }
 
   // Allow leading +, digits, spaces, hyphens, parentheses
@@ -120,3 +127,14 @@ export function buildWhatsAppOutreachUrl(rawPhone: string | null | undefined, me
 
   return `https://wa.me/${digits}?text=${encodeURIComponent(greeting)}`;
 }
+
+// --- Country-aware international phone validation (libphonenumber-js) ---
+export {
+  COUNTRY_OPTIONS,
+  COUNTRY_OPTIONS_UNIQUE,
+  getCountryByCode,
+  getDialCode,
+  normalizePhoneToE164,
+  validateE164Phone,
+  type CountryOption,
+} from './phone.js';

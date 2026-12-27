@@ -67,7 +67,7 @@ export function TermsOfServiceView({ theme, onToggleTheme }: TermsOfServiceProps
             <ArrowLeft className="w-4 h-4" />
           </button>
           <BrandLogo size="sm" />
-          <span className="px-2.5 py-0.5 rounded-full bg-slate-800/60 border border-slate-700 text-slate-400 text-[11px] font-medium">
+          <span className="px-2.5 py-0.5 rounded-full bg-slate-800/60 border border-slate-700 text-slate-400 text-sm font-medium">
             Terms of Service
           </span>
         </div>

@@ -44,7 +44,7 @@ async function startServer() {
   }, 5 * 60 * 1000);
 
   // Retention cleanup: run once at startup, then once every 24 hours.
-  // Enforces the NDPA retention schedule (notifications 90d, waitlist 12mo,
+  // Enforces the NDPA retention schedule (notifications 90d,
   // financial archive 6yr, audit logs 24mo).
   const retentionScheduler = setInterval(async () => {
     try {

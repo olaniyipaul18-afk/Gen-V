@@ -21,6 +21,7 @@ import {
   PrimaryAccountBadge,
 } from '../components/GoogleOAuthAndPassword';
 import { apiFetch, setStoredToken } from '../lib/api';
+import { COUNTRY_OPTIONS_UNIQUE, getDialCode } from '../lib/phone';
 
 interface OnboardingProps {
   user: any;
@@ -78,6 +79,7 @@ export function OnboardingWizard({
   const [timezone, setTimezone] = useState(user?.timezone || 'Africa/Lagos');
   const [whatsappPhone, setWhatsappPhone] = useState(user?.phone || '');
   const [altPhone, setAltPhone] = useState(user?.alt_phone || '');
+  const [phoneCountry, setPhoneCountry] = useState('NG');
   const [referrerPhone, setReferrerPhone] = useState(user?.referred_by_phone || '');
   const [bio, setBio] = useState(user?.bio || '');
   const [selectedNicheIds, setSelectedNicheIds] = useState<number[]>(() =>
@@ -528,7 +530,7 @@ export function OnboardingWizard({
             : 'border-slate-800 bg-slate-950/60 text-slate-500 cursor-not-allowed'
         }`}
       >
-        <div className="flex items-center justify-between text-[10px] font-bold uppercase tracking-wider">
+        <div className="flex items-center justify-between text-sm font-bold uppercase tracking-wider">
           <span>Step {s.num}</span>
           {done ? (
             <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
@@ -603,8 +605,8 @@ export function OnboardingWizard({
                   Payment Awaiting Approval — Onboarding Complete
                 </h2>
                 <p className="text-xs text-slate-300 mt-0.5 leading-relaxed">
-                  Your payment is awaiting approval. Access to login will be granted as soon as your payment is approved,
-                  and you will be notified via the email provided ({awaitingApproval}).
+                  Your payment is awaiting approval. You can proceed to Step 3 and complete the rest of your setup while
+                  your payment awaits verification.
                 </p>
               </div>
             </div>
@@ -719,29 +721,56 @@ export function OnboardingWizard({
 
               <div>
                 <label className="block text-xs font-semibold text-slate-300 mb-1">
+                  Country / Dialing Code
+                </label>
+                <select
+                  value={phoneCountry}
+                  onChange={(e) => setPhoneCountry(e.target.value)}
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-sm"
+                >
+                  {COUNTRY_OPTIONS_UNIQUE.map((c) => (
+                    <option key={c.code} value={c.code}>
+                      {c.name} ({c.dialCode})
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-300 mb-1">
                   WhatsApp Phone Number *
                 </label>
-                <input
-                  type="tel"
-                  required
-                  value={whatsappPhone}
-                  onChange={(e) => setWhatsappPhone(e.target.value)}
-                  placeholder="+234 803 123 4567"
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-sm"
-                />
+                <div className="flex gap-2">
+                  <span className="inline-flex items-center px-3.5 rounded-xl bg-slate-900 border border-slate-800 text-slate-400 text-sm whitespace-nowrap">
+                    {getDialCode(phoneCountry)}
+                  </span>
+                  <input
+                    type="tel"
+                    required
+                    value={whatsappPhone}
+                    onChange={(e) => setWhatsappPhone(e.target.value)}
+                    placeholder={`${getDialCode(phoneCountry)} 803 123 4567`}
+                    className="flex-1 px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-sm"
+                  />
+                </div>
               </div>
 
               <div>
                 <label className="block text-xs font-semibold text-slate-300 mb-1">
                   Alternative Phone Number <span className="text-slate-500 font-normal">(Optional)</span>
                 </label>
-                <input
-                  type="tel"
-                  value={altPhone}
-                  onChange={(e) => setAltPhone(e.target.value)}
-                  placeholder="Optional"
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-sm"
-                />
+                <div className="flex gap-2">
+                  <span className="inline-flex items-center px-3.5 rounded-xl bg-slate-900 border border-slate-800 text-slate-400 text-sm whitespace-nowrap">
+                    {getDialCode(phoneCountry)}
+                  </span>
+                  <input
+                    type="tel"
+                    value={altPhone}
+                    onChange={(e) => setAltPhone(e.target.value)}
+                    placeholder={`${getDialCode(phoneCountry)} 809 123 4567`}
+                    className="flex-1 px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-sm"
+                  />
+                </div>
               </div>
 
               <div>
@@ -833,7 +862,7 @@ export function OnboardingWizard({
               {loading ? 'Saving Step 1…' : 'Save & Continue to Step 2 (Plan & Payment)'}
             </button>
 
-            <p className="text-center text-[11px] text-slate-500 leading-relaxed">
+            <p className="text-center text-sm text-slate-500 leading-relaxed">
               Need help with registration or payment? Contact{' '}
               <a
                 href="mailto:hello@joingenv.com"
@@ -898,11 +927,11 @@ export function OnboardingWizard({
                       </div>
                     </div>
                     {q.plan.savingsNgn > 0 ? (
-                      <div className="mt-2 inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-400">
+                      <div className="mt-2 inline-flex items-center gap-1 text-sm font-semibold text-emerald-400">
                         <Sparkles className="w-3 h-3" /> Save ₦{Number(q.plan.savingsNgn).toLocaleString()}
                       </div>
                     ) : (
-                      <div className="mt-2 text-[11px] text-slate-500">Standard monthly</div>
+                      <div className="mt-2 text-sm text-slate-500">Standard monthly</div>
                     )}
                   </button>
                 );
@@ -958,18 +987,18 @@ export function OnboardingWizard({
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div className="p-3 rounded-xl bg-slate-900/70 border border-slate-800">
-                  <div className="text-[11px] text-slate-400">Bank Name</div>
+                  <div className="text-sm text-slate-400">Bank Name</div>
                   <div className="text-sm font-bold text-white mt-0.5">{bankConfig.bankName}</div>
                 </div>
 
                 <div className="p-3 rounded-xl bg-slate-900/70 border border-slate-800">
-                  <div className="text-[11px] text-slate-400">Account Name</div>
+                  <div className="text-sm text-slate-400">Account Name</div>
                   <div className="text-sm font-bold text-white mt-0.5">{bankConfig.accountName}</div>
                 </div>
 
                 <div className="p-3 rounded-xl bg-slate-900/70 border border-slate-800 flex items-center justify-between gap-2">
                   <div>
-                    <div className="text-[11px] text-slate-400">Account Number</div>
+                    <div className="text-sm text-slate-400">Account Number</div>
                     <div className="text-base font-black tracking-wider font-mono text-emerald-300 mt-0.5">
                       {bankConfig.accountNumber}
                     </div>
@@ -1026,7 +1055,7 @@ export function OnboardingWizard({
                   <label className="block text-xs font-bold text-white mb-1">
                     Upload Payment Screenshot (JPG, JPEG, PNG, or WebP · Max 5 MB) *
                   </label>
-                  <p className="text-[11px] text-slate-400 mb-3">
+                  <p className="text-sm text-slate-400 mb-3">
                     Uploading proof does not automatically activate your subscription. You can continue onboarding while our Founder team verifies your transfer.
                   </p>
                   <label className="flex flex-col items-center justify-center border-2 border-dashed border-slate-700 hover:border-rose-500/70 rounded-xl p-5 cursor-pointer bg-slate-900/40 transition">
@@ -1034,7 +1063,7 @@ export function OnboardingWizard({
                     <span className="text-xs font-semibold text-slate-200">
                       {receiptFile ? receiptFile.name : 'Click to choose your bank transfer screenshot'}
                     </span>
-                    <span className="text-[11px] text-slate-500 mt-1">
+                    <span className="text-sm text-slate-500 mt-1">
                       Supported: JPG, JPEG, PNG, WebP (up to 5 MB)
                     </span>
                     <input
@@ -1088,7 +1117,7 @@ export function OnboardingWizard({
                 </div>
                 {!isMembershipWaivedOrActive && (
                   <p className="text-slate-300 leading-relaxed">
-                    Your payment is awaiting approval. You can proceed to Step 3 and complete the rest of your setup while our Founder team verifies your transfer.
+                    Your payment is awaiting approval. You can proceed to Step 3 and complete the rest of your setup while your payment awaits verification.
                   </p>
                 )}
               </div>
@@ -1107,7 +1136,7 @@ export function OnboardingWizard({
                 : 'Upload Payment Receipt to Continue to Step 3'}
             </button>
 
-            <p className="text-center text-[11px] text-slate-500 leading-relaxed">
+            <p className="text-center text-sm text-slate-500 leading-relaxed">
               Need help with registration or payment? Contact{' '}
               <a
                 href="mailto:hello@joingenv.com"
@@ -1339,7 +1368,7 @@ export function OnboardingWizard({
                   readOnly
                   className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950/60 border border-slate-800 text-sm text-slate-400 cursor-not-allowed"
                 />
-                <p className="text-[11px] text-slate-500 mt-1">
+                <p className="text-sm text-slate-500 mt-1">
                   1,000 is a fixed GEN V programme milestone and cannot be changed.
                 </p>
               </div>

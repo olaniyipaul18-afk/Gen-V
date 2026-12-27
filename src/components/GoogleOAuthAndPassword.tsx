@@ -45,7 +45,7 @@ export function PrimaryAccountBadge({
   const primary = isPrimaryAccount !== false && Number(accountSequence || 1) === 1;
   return (
     <span
-      className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-medium border ${
+      className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-sm font-medium border ${
         primary
           ? 'bg-emerald-500/12 text-emerald-300 border-emerald-500/30'
           : 'bg-sky-500/12 text-sky-300 border-sky-500/30'
@@ -86,12 +86,14 @@ export function GoogleBrandIcon({ className = 'w-5 h-5' }: { className?: string 
 export async function initiateRealGoogleOAuth(options: {
   intent: 'login' | 'register' | 'verify_youtube' | 'add_account';
   referrerPhone?: string;
+  primaryAccountUserId?: string;
 }): Promise<void> {
   const res = await apiFetch('/auth/google/init', {
     method: 'POST',
     body: JSON.stringify({
       intent: options.intent,
       referrerPhone: options.referrerPhone || '',
+      primaryAccountUserId: options.primaryAccountUserId,
     }),
   });
 
@@ -105,6 +107,7 @@ export async function initiateRealGoogleOAuth(options: {
 interface GoogleAuthButtonProps {
   intent: 'login' | 'register' | 'verify_youtube' | 'add_account';
   referrerPhone?: string;
+  primaryAccountUserId?: string;
   labelOverride?: string;
   variant?: 'light' | 'brand';
   className?: string;
@@ -115,6 +118,7 @@ interface GoogleAuthButtonProps {
 export function GoogleAuthButton({
   intent,
   referrerPhone,
+  primaryAccountUserId,
   labelOverride,
   variant = 'light',
   className = '',
@@ -136,7 +140,7 @@ export function GoogleAuthButton({
     if (busy || disabled) return;
     setBusy(true);
     try {
-      await initiateRealGoogleOAuth({ intent, referrerPhone });
+      await initiateRealGoogleOAuth({ intent, referrerPhone, primaryAccountUserId });
     } catch (err: any) {
       setBusy(false);
       onError?.(err.message || 'Unable to start Google OAuth flow.');

@@ -9,7 +9,7 @@ import { query } from '../db/client.js';
  *  - Account & profile / YouTube / growth / community data: while account active;
  *    permanently deleted on account deletion.
  *  - In-app notifications: 90 days.
- *  - Waitlist submissions (pre-account leads): 12 months.
+
  *  - Payment & financial records: 6 years (legal/accounting retention). These
  *    SURVIVE account deletion, but all directly-identifying personal identifiers
  *    (email, bank account name/number, user id) are minimized/removed — only
@@ -18,7 +18,6 @@ import { query } from '../db/client.js';
  */
 
 const NOTIFICATION_RETENTION_DAYS = 90;
-const WAITLIST_RETENTION_MONTHS = 12;
 const FINANCIAL_RETENTION_YEARS = 6;
 const AUDIT_LOG_RETENTION_MONTHS = 24;
 
@@ -87,16 +86,6 @@ export async function runRetentionCleanup(): Promise<Record<string, number>> {
     summary.notifications = notif.rowCount || 0;
   } catch (e) {
     console.error('[Retention] notifications cleanup failed:', e);
-  }
-
-  try {
-    // 2. Waitlist submissions older than 12 months (unconverted leads).
-    const waitlist = await query(
-      `DELETE FROM waitlist_submissions WHERE created_at < NOW() - INTERVAL '${WAITLIST_RETENTION_MONTHS} months'`
-    );
-    summary.waitlist = waitlist.rowCount || 0;
-  } catch (e) {
-    console.error('[Retention] waitlist cleanup failed:', e);
   }
 
   try {

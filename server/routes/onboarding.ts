@@ -512,6 +512,7 @@ onboardingRouter.post('/onboarding/step', requireAuth, async (req, res) => {
       selectedNicheIds,
       ndpaConsent,
       termsAccepted,
+      countryCode,
     } = stepPayload;
 
     const cleanFullName = typeof fullName === 'string' ? fullName.trim() : '';
@@ -546,6 +547,7 @@ onboardingRouter.post('/onboarding/step', requireAuth, async (req, res) => {
     const wpCheck = validatePhoneNumber(primaryPhoneRaw, {
       required: true,
       fieldLabel: 'WhatsApp Phone Number',
+      countryCode: countryCode ? String(countryCode) : undefined,
     });
     if (!wpCheck.valid) {
       res.status(400).json({ error: wpCheck.error });
@@ -555,6 +557,7 @@ onboardingRouter.post('/onboarding/step', requireAuth, async (req, res) => {
     const altCheck = validatePhoneNumber(altPhone, {
       required: false,
       fieldLabel: 'Alternative Phone Number',
+      countryCode: countryCode ? String(countryCode) : undefined,
     });
     if (!altCheck.valid) {
       res.status(400).json({ error: altCheck.error });
@@ -973,6 +976,7 @@ onboardingRouter.put('/profile', requireAuth, async (req, res) => {
     phone,
     altPhone,
     postingFrequencyMonthly,
+    countryCode,
   } = req.body || {};
 
   if (!displayName || String(displayName).trim().length < 2) {
@@ -991,6 +995,7 @@ onboardingRouter.put('/profile', requireAuth, async (req, res) => {
     const wpCheck = validatePhoneNumber(primaryRaw, {
       required: true,
       fieldLabel: 'WhatsApp Phone Number',
+      countryCode: countryCode ? String(countryCode) : undefined,
     });
     if (!wpCheck.valid) {
       res.status(400).json({ error: wpCheck.error });
@@ -1005,6 +1010,7 @@ onboardingRouter.put('/profile', requireAuth, async (req, res) => {
     const altCheck = validatePhoneNumber(altPhone, {
       required: false,
       fieldLabel: 'Alternative Phone Number',
+      countryCode: countryCode ? String(countryCode) : undefined,
     });
     if (!altCheck.valid) {
       res.status(400).json({ error: altCheck.error });
@@ -1118,5 +1124,87 @@ onboardingRouter.delete('/profile/account', requireAuth, async (req, res) => {
   res.json({
     message:
       'Your GEN V account and personal data have been permanently deleted. Payment and financial records have been retained for legal and accounting purposes in line with our retention policy.',
+  });
+});
+
+// --- Founder-only account-type correction (§4.6) ---
+// Corrects a user incorrectly tagged as a primary account via Add Account.
+// Must be called by a Founder after ownership verification. Does NOT
+// auto-merge or delete any accounts.
+onboardingRouter.post('/profile/correct-account-type', requireAuth, async (req, res) => {
+  const actorId = req.user!.id;
+  const { targetUserId, newPrimaryUserId } = req.body || {};
+
+  if (!targetUserId || !newPrimaryUserId) {
+    res.status(400).json({ error: 'Both target user and new primary user are required.' });
+    return;
+  }
+
+  // Only Founders can perform this correction.
+  const actorRoles = req.user!.roles || [];
+  if (!actorRoles.includes('founder')) {
+    res.status(403).json({ error: 'Only Founders can correct account types.' });
+    return;
+  }
+
+  // Verify the new primary user exists and is actually a primary account (or becomes one).
+  const newPrimaryRes = await query<{ id: string; primary_account_id: string | null }>(
+    `SELECT id, primary_account_id FROM users WHERE id = $1`,
+    [String(newPrimaryUserId)]
+  );
+  if (newPrimaryRes.rows.length === 0) {
+    res.status(404).json({ error: 'Target primary account not found.' });
+    return;
+  }
+
+  const newPrimary = newPrimaryRes.rows[0];
+  // The new primary must itself be a primary (no parent) — it becomes the root.
+  const newPrimaryRoot = newPrimary.primary_account_id || newPrimary.id;
+
+  // Verify the target user exists.
+  const targetRes = await query<{ id: string; primary_account_id: string | null }>(
+    `SELECT id, primary_account_id FROM users WHERE id = $1`,
+    [String(targetUserId)]
+  );
+  if (targetRes.rows.length === 0) {
+    res.status(404).json({ error: 'Target user not found.' });
+    return;
+  }
+
+  // Do not allow correction if the target is already correctly a secondary of the new primary.
+  const target = targetRes.rows[0];
+  const targetRoot = target.primary_account_id || target.id;
+  if (targetRoot === newPrimaryRoot) {
+    res.status(400).json({ error: 'Target user is already correctly linked to this primary account.' });
+    return;
+  }
+
+  // Perform the correction: set the target's primary_account_id to the new primary root.
+  // If the new primary has no parent, it stays as-is. If the new primary is itself a
+  // secondary, we use its root as the actual primary.
+  await query(
+    `UPDATE users
+     SET primary_account_id = $2, updated_at = NOW()
+     WHERE id = $1`,
+    [String(targetUserId), newPrimaryRoot]
+  );
+
+  // Recalculate account_sequence if the target is now under the new primary.
+  await query(
+    `UPDATE users
+     SET account_sequence = (
+       SELECT COUNT(*)::int FROM users WHERE primary_account_id = $2
+     )
+     WHERE id = $1 AND primary_account_id = $2`,
+    [String(targetUserId), newPrimaryRoot]
+  );
+
+  await logActivity(actorId, 'ACCOUNT_TYPE_CORRECTED', {
+    target_user_id: String(targetUserId),
+    new_primary_user_id: String(newPrimaryUserId),
+  });
+
+  res.json({
+    message: 'Account type corrected. The target user is now properly linked as a secondary account.',
   });
 });

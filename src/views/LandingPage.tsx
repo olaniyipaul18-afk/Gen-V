@@ -28,7 +28,6 @@ interface LandingProps {
   theme: 'dark' | 'light';
   onToggleTheme: () => void;
   initialAuthError?: string;
-  onJoinWaitlist?: () => void;
 }
 
 export function LandingPage({
@@ -36,7 +35,6 @@ export function LandingPage({
   theme,
   onToggleTheme,
   initialAuthError = '',
-  onJoinWaitlist,
 }: LandingProps) {
   const [authModalOpen, setAuthModalOpen] = useState(Boolean(initialAuthError));
   const [authMode, setAuthMode] = useState<'login' | 'register'>('register');
@@ -96,14 +94,6 @@ export function LandingPage({
               className="p-2 rounded-lg border border-slate-800 hover:border-slate-700 text-slate-300 hover:text-white transition"
             >
               {theme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
-            </button>
-            <button
-              onClick={onJoinWaitlist}
-              title="Join the GEN V waitlist"
-              className="px-3 py-2 rounded-lg text-xs sm:text-sm font-semibold text-rose-300 border border-rose-500/30 hover:bg-rose-500/10 hover:border-rose-500/60 transition whitespace-nowrap inline-flex items-center gap-1.5"
-            >
-              <Users className="w-3.5 h-3.5" />
-              Join the Waitlist
             </button>
             <button
               onClick={() => {
@@ -227,7 +217,7 @@ export function LandingPage({
             <div className="space-y-3 sm:space-y-4 lg:space-y-5">
               {/* Toggle 1: Subscriber (0 - 1000) */}
               <div>
-                <div className="flex justify-between items-center gap-2 lg:gap-3 text-[11px] sm:text-xs lg:text-sm font-semibold mb-1 lg:mb-2">
+                <div className="flex justify-between items-center gap-2 lg:gap-3 text-sm sm:text-xs lg:text-sm font-semibold mb-1 lg:mb-2">
                   <span className="text-slate-400">Drag to see what the next 365 Days look like</span>
                   <span className="text-slate-100 font-bold whitespace-nowrap">
                     {calcSubs.toLocaleString()} Subs
@@ -246,7 +236,7 @@ export function LandingPage({
 
               {/* Toggle 2: Viewers (0 - 104, step 2) */}
               <div>
-                <div className="flex justify-between items-center gap-2 lg:gap-3 text-[11px] sm:text-xs lg:text-sm font-semibold mb-1 lg:mb-2">
+                <div className="flex justify-between items-center gap-2 lg:gap-3 text-sm sm:text-xs lg:text-sm font-semibold mb-1 lg:mb-2">
                   <span className="text-slate-400">Drag to see what the next 365 Days look like</span>
                   <span className="text-slate-100 font-bold whitespace-nowrap">
                     {calcViewers} Viewers
@@ -271,10 +261,10 @@ export function LandingPage({
                 <div className="text-lg sm:text-2xl lg:text-3xl font-black text-rose-400 leading-tight">
                   {calcDays}
                 </div>
-                <div className="text-[11px] sm:text-xs lg:text-sm font-bold text-slate-100 mt-0.5 lg:mt-1">
+                <div className="text-sm sm:text-xs lg:text-sm font-bold text-slate-100 mt-0.5 lg:mt-1">
                   Days
                 </div>
-                <div className="text-[9px] sm:text-[10px] lg:text-[11px] text-slate-400 mt-0.5 leading-tight">
+                <div className="text-[9px] sm:text-sm lg:text-sm text-slate-400 mt-0.5 leading-tight">
                   3 subscribers / day
                 </div>
               </div>
@@ -284,10 +274,10 @@ export function LandingPage({
                 <div className="text-lg sm:text-2xl lg:text-3xl font-black text-amber-400 leading-tight">
                   {calcWeeks}
                 </div>
-                <div className="text-[11px] sm:text-xs lg:text-sm font-bold text-slate-100 mt-0.5 lg:mt-1">
+                <div className="text-sm sm:text-xs lg:text-sm font-bold text-slate-100 mt-0.5 lg:mt-1">
                   Weeks
                 </div>
-                <div className="text-[9px] sm:text-[10px] lg:text-[11px] text-slate-400 mt-0.5 leading-tight">
+                <div className="text-[9px] sm:text-sm lg:text-sm text-slate-400 mt-0.5 leading-tight">
                   2 viewers / week
                 </div>
               </div>
@@ -304,10 +294,10 @@ export function LandingPage({
                 <div className="text-lg sm:text-2xl lg:text-3xl font-black text-emerald-400 leading-tight">
                   {monetizationPct}%
                 </div>
-                <div className="text-[10px] sm:text-xs lg:text-sm font-bold text-emerald-300 mt-0.5 lg:mt-1 leading-tight lg:leading-snug">
+                <div className="text-sm sm:text-xs lg:text-sm font-bold text-emerald-300 mt-0.5 lg:mt-1 leading-tight lg:leading-snug">
                   Monetization Subscriber Count
                 </div>
-                <div className="text-[9px] sm:text-[10px] lg:text-[11px] text-emerald-300/80 mt-0.5 leading-tight">
+                <div className="text-[9px] sm:text-sm lg:text-sm text-emerald-300/80 mt-0.5 leading-tight">
                   {calcSubs >= 1000
                     ? '1,000 / 1,000 · Monetized!'
                     : `${(1000 - calcSubs).toLocaleString()} subs away from 1,000`}
@@ -460,7 +450,7 @@ export function LandingPage({
                       loading="lazy"
                     />
                     <span
-                      className={`absolute max-md:top-2 max-md:left-2 max-md:px-2 max-md:py-0.5 max-md:rounded-md max-md:text-[10px] md:top-3.5 md:left-3.5 md:px-2.5 md:py-1 md:rounded-lg md:text-xs font-black tracking-wider bg-gradient-to-br backdrop-blur-md border ${item.accent}`}
+                      className={`absolute max-md:top-2 max-md:left-2 max-md:px-2 max-md:py-0.5 max-md:rounded-md max-md:text-sm md:top-3.5 md:left-3.5 md:px-2.5 md:py-1 md:rounded-lg md:text-xs font-black tracking-wider bg-gradient-to-br backdrop-blur-md border ${item.accent}`}
                     >
                       {item.step}
                     </span>
@@ -596,7 +586,7 @@ export function LandingPage({
                       className="w-full pl-9 pr-3 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-sm focus:outline-none focus:border-rose-500"
                     />
                   </div>
-                  <p className="text-[11px] text-slate-500 mt-1">
+                  <p className="text-sm text-slate-500 mt-1">
                     Were you invited by an existing GEN V creator? Enter their registered phone number so they earn +1 referral credit once your subscription is verified.
                   </p>
                 </div>

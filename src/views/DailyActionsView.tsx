@@ -158,7 +158,7 @@ export function DailyActionsView({ dashboard, onRefresh }: DailyActionsProps) {
           <p className="text-xs sm:text-sm text-slate-400 mt-1">
             Complete your mandatory Channel Discovery check-ins and scheduled Watch video reviews before 11:59 PM ({creator?.timezone || 'Africa/Lagos'}).
           </p>
-          <div className="mt-2 inline-flex items-center gap-1.5 text-[11px] text-emerald-400">
+          <div className="mt-2 inline-flex items-center gap-1.5 text-sm text-emerald-400">
             <ShieldCheck className="w-3.5 h-3.5" />
             YouTube Policy Compliant: Voluntary discovery &amp; constructive peer review only — subscriptions are always optional.
           </div>
@@ -166,7 +166,7 @@ export function DailyActionsView({ dashboard, onRefresh }: DailyActionsProps) {
 
         <div className="flex flex-wrap items-center gap-3 shrink-0">
           <div className="px-4 py-2 rounded-xl bg-slate-950/80 border border-slate-800 text-center studio-surface-muted">
-            <div className="text-[11px] text-slate-400">Discovery Today</div>
+            <div className="text-sm text-slate-400">Discovery Today</div>
             <div className="text-base font-semibold text-emerald-400">
               {completedDiscoveryCount} / {Math.max(3, assignments.length)}
             </div>
@@ -220,7 +220,7 @@ export function DailyActionsView({ dashboard, onRefresh }: DailyActionsProps) {
               Study peer packaging, storytelling, and pacing inside GEN V. Day 1 assigns Review #1; Day 4 assigns Review #2; all other days have no new video review assigned.
             </p>
           </div>
-          <span className="px-2.5 py-1 rounded-lg bg-slate-950 border border-slate-800 text-[11px] font-semibold text-sky-300 self-start">
+          <span className="px-2.5 py-1 rounded-lg bg-slate-950 border border-slate-800 text-sm font-semibold text-sky-300 self-start">
             Today: Cycle Day {currentDayOfWeek} of 7
           </span>
         </div>
@@ -241,8 +241,8 @@ export function DailyActionsView({ dashboard, onRefresh }: DailyActionsProps) {
                     : 'border-slate-800/70 bg-slate-950/40 text-slate-500'
                 }`}
               >
-                <div className="text-[10px] font-bold">{d.label}</div>
-                <div className="text-[10px] mt-0.5 leading-tight">{d.task}</div>
+                <div className="text-sm font-bold">{d.label}</div>
+                <div className="text-sm mt-0.5 leading-tight">{d.task}</div>
               </div>
             );
           })}
@@ -273,12 +273,12 @@ export function DailyActionsView({ dashboard, onRefresh }: DailyActionsProps) {
               >
                 <div>
                   <div className="flex items-center justify-between gap-2 mb-1.5">
-                    <span className="text-[11px] font-bold text-sky-400 inline-flex items-center gap-1">
+                    <span className="text-sm font-bold text-sky-400 inline-flex items-center gap-1">
                       <Calendar className="w-3 h-3" />
                       Weekly Video Review #{rev.review_slot} · Assigned Day {dueDay}
                     </span>
                     <span
-                      className={`px-2 py-0.5 rounded-full text-[10px] font-semibold ${
+                      className={`px-2 py-0.5 rounded-full text-sm font-semibold ${
                         isCompleted
                           ? 'bg-emerald-500/15 text-emerald-300'
                           : isDueNow
@@ -302,7 +302,7 @@ export function DailyActionsView({ dashboard, onRefresh }: DailyActionsProps) {
                       <div className="font-medium text-emerald-300">
                         Reviewed: {rev.watched_video_title}
                       </div>
-                      <p className="text-[11px] text-slate-400 mt-0.5 line-clamp-2">
+                      <p className="text-sm text-slate-400 mt-0.5 line-clamp-2">
                         {rev.constructive_feedback}
                       </p>
                     </div>
@@ -375,7 +375,7 @@ export function DailyActionsView({ dashboard, onRefresh }: DailyActionsProps) {
                     <span className="text-xs font-medium text-slate-400">
                       Discovery Check-In {idx + 1}
                     </span>
-                    <span className="px-2 py-0.5 rounded-md bg-slate-800/80 text-slate-300 text-[11px]">
+                    <span className="px-2 py-0.5 rounded-md bg-slate-800/80 text-slate-300 text-sm">
                       {a.target_niche || 'General'}
                     </span>
                     <RankBadge rank={a.target_rank || 'Seed'} />

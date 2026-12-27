@@ -211,7 +211,7 @@ export function MyGrowthView({ userId }: { userId: string }) {
                   className="p-3 rounded-xl bg-slate-950/70 border border-slate-800 studio-surface-muted"
                 >
                   <div className="text-xs font-medium text-amber-400">{b.badge_name}</div>
-                  <div className="text-[11px] text-slate-400 mt-0.5">{b.badge_description}</div>
+                  <div className="text-sm text-slate-400 mt-0.5">{b.badge_description}</div>
                 </div>
               ))
             )}
@@ -264,7 +264,7 @@ export function MyGrowthView({ userId }: { userId: string }) {
                     <span className="w-6 text-center font-semibold text-slate-400">#{pos}</span>
                     <div className="truncate">
                       <div className="font-medium text-slate-100 truncate">{row.display_name}</div>
-                      <div className="text-[11px] text-slate-400">
+                      <div className="text-sm text-slate-400">
                         {row.niche_name || 'Creator'}
                         {row.pod_number
                           ? ` · Pod ${String(row.pod_number).padStart(2, '0')}`
@@ -289,13 +289,13 @@ export function MyGrowthView({ userId }: { userId: string }) {
             <h2 className="text-sm font-semibold inline-flex items-center gap-1.5">
               <Gift className="w-4 h-4 text-rose-400" /> Referral Setup
             </h2>
-            <span className="px-2.5 py-0.5 rounded-full bg-emerald-500/12 border border-emerald-500/30 text-[10px] font-semibold text-emerald-300">
+            <span className="px-2.5 py-0.5 rounded-full bg-emerald-500/12 border border-emerald-500/30 text-sm font-semibold text-emerald-300">
               1 Referral = {referralSetup.valuePerReferral} Value
             </span>
           </div>
 
           <div className="p-3.5 rounded-xl bg-slate-950/80 border border-slate-800 space-y-2">
-            <div className="text-[11px] text-slate-400 flex items-center gap-1.5">
+            <div className="text-sm text-slate-400 flex items-center gap-1.5">
               <Phone className="w-3.5 h-3.5 text-rose-400" />
               Your Registered Referral Phone Number
             </div>
@@ -307,13 +307,13 @@ export function MyGrowthView({ userId }: { userId: string }) {
                 <button
                   type="button"
                   onClick={handleCopyPhone}
-                  className="px-2.5 py-1 rounded-lg border border-slate-700 hover:border-slate-500 text-[11px] font-medium text-slate-200 inline-flex items-center gap-1"
+                  className="px-2.5 py-1 rounded-lg border border-slate-700 hover:border-slate-500 text-sm font-medium text-slate-200 inline-flex items-center gap-1"
                 >
                   <Copy className="w-3 h-3" /> {copiedPhone ? 'Copied!' : 'Copy'}
                 </button>
               )}
             </div>
-            <p className="text-[11px] text-slate-500 leading-relaxed">
+            <p className="text-sm text-slate-500 leading-relaxed">
               New creators enter your registered phone number in &ldquo;Referrer&apos;s Phone Number&rdquo; during registration. Value is credited automatically once their payment and Google OAuth onboarding complete.
             </p>
           </div>
@@ -323,25 +323,25 @@ export function MyGrowthView({ userId }: { userId: string }) {
               <div className="text-lg font-bold text-emerald-400">
                 {referralSetup.totalSuccessfulReferrals}
               </div>
-              <div className="text-[10px] text-slate-400 mt-0.5">Successful</div>
+              <div className="text-sm text-slate-400 mt-0.5">Successful</div>
             </div>
             <div className="p-3 rounded-xl bg-slate-950/70 border border-slate-800">
               <div className="text-lg font-bold text-amber-400">
                 {referralSetup.pendingReferralsCount}
               </div>
-              <div className="text-[10px] text-slate-400 mt-0.5">Pending</div>
+              <div className="text-sm text-slate-400 mt-0.5">Pending</div>
             </div>
             <div className="p-3 rounded-xl bg-slate-950/70 border border-slate-800">
               <div className="text-lg font-bold text-rose-400">
                 {referralSetup.totalValueEarned}
               </div>
-              <div className="text-[10px] text-slate-400 mt-0.5">Value Earned</div>
+              <div className="text-sm text-slate-400 mt-0.5">Value Earned</div>
             </div>
           </div>
 
           {referralSetup.isPodLeader && (
             <div className="p-3 rounded-xl bg-cyan-500/10 border border-cyan-500/25 space-y-1.5">
-              <div className="flex items-center justify-between text-[11px]">
+              <div className="flex items-center justify-between text-sm">
                 <span className="font-semibold text-cyan-300">
                   Pod Leader Direct-Pod Slots
                 </span>
@@ -350,7 +350,7 @@ export function MyGrowthView({ userId }: { userId: string }) {
                   {referralSetup.podLeaderDirectSlotLimit || 20}
                 </span>
               </div>
-              <p className="text-[10px] text-slate-400 leading-relaxed">
+              <p className="text-sm text-slate-400 leading-relaxed">
                 Your first 20 referred creators enter your Pod directly. Beyond 20, your Referral Value points keep growing without limit while new referrals are auto-assigned to open Pods.
               </p>
             </div>
@@ -373,7 +373,7 @@ export function MyGrowthView({ userId }: { userId: string }) {
                       <div className="font-medium text-slate-200 truncate">
                         {r.referred_display_name}
                       </div>
-                      <div className="text-[10px] text-slate-500">
+                      <div className="text-sm text-slate-500">
                         {new Date(r.created_at).toLocaleDateString()} · {r.status}
                         {referralSetup.isPodLeader && r.status === 'SUCCESSFUL'
                           ? r.placed_in_referrer_pod
@@ -383,7 +383,7 @@ export function MyGrowthView({ userId }: { userId: string }) {
                       </div>
                     </div>
                     <span
-                      className={`px-2 py-0.5 rounded font-semibold text-[11px] shrink-0 ${
+                      className={`px-2 py-0.5 rounded font-semibold text-sm shrink-0 ${
                         r.status === 'SUCCESSFUL'
                           ? 'bg-emerald-500/15 text-emerald-400'
                           : 'bg-amber-500/15 text-amber-400'

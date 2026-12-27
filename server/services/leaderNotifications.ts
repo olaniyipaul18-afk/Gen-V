@@ -92,7 +92,7 @@ export async function resolveLeaderRecipients(eventType: string): Promise<
  *
  * Leader/founder alerts are delivered as IN-APP notifications on the Founders
  * Portal (bell drawer) — NOT via email. This keeps automated platform emails
- * (waitlist confirmations, payment verification emails, etc.) reserved for the
+ * (payment verification emails, etc.) reserved for the
  * recipients who need them, avoiding unnecessary multi-recipient email bursts.
  *
  * Safe to call from any workflow.

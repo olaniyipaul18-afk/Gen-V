@@ -12,7 +12,6 @@ import { communityRouter } from './routes/community.js';
 import { podLeaderRouter } from './routes/podLeader.js';
 import { adminRouter } from './routes/admin.js';
 import { foundersRouter } from './routes/founders.js';
-import { waitlistRouter } from './routes/waitlist.js';
 
 let bootPromise: Promise<void> | null = null;
 
@@ -46,7 +45,6 @@ export function createApiExpressApp(): Express {
   app.use('/api', communityRouter);
   app.use('/api', podLeaderRouter);
   app.use('/api', adminRouter);
-  app.use('/api', waitlistRouter);
 
   app.use('/api', (_req, res) => {
     res.status(404).json({ error: 'Requested API endpoint does not exist.' });

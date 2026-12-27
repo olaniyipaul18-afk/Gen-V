@@ -24,7 +24,7 @@ export function PrivacyPolicyView({ theme, onToggleTheme }: PrivacyPolicyProps) 
             <ArrowLeft className="w-4 h-4" />
           </button>
           <BrandLogo size="sm" />
-          <span className="px-2.5 py-0.5 rounded-full bg-slate-800/60 border border-slate-700 text-slate-400 text-[11px] font-medium">
+          <span className="px-2.5 py-0.5 rounded-full bg-slate-800/60 border border-slate-700 text-slate-400 text-sm font-medium">
             Privacy Policy
           </span>
         </div>
@@ -49,7 +49,7 @@ export function PrivacyPolicyView({ theme, onToggleTheme }: PrivacyPolicyProps) 
       <main className="max-w-3xl mx-auto px-4 sm:px-6 py-10 sm:py-16">
         <div className="p-6 rounded-2xl border border-slate-800 bg-[#11131C] space-y-6 studio-surface mb-8">
           <div>
-            <div className="inline-flex items-center gap-2 px-2.5 py-0.5 rounded-full bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 text-[11px] font-semibold mb-3">
+            <div className="inline-flex items-center gap-2 px-2.5 py-0.5 rounded-full bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 text-sm font-semibold mb-3">
               <ShieldCheck className="w-3.5 h-3.5" />
               Nigeria Data Protection Act (NDPA) Compliant
             </div>
@@ -76,7 +76,7 @@ export function PrivacyPolicyView({ theme, onToggleTheme }: PrivacyPolicyProps) 
               protect it, and the choices you have over your personal data. This policy applies to
               all information collected through the GEN V website and application at{' '}
               <span className="font-medium text-slate-300">joingenv.com</span>, including pages you
-              visit without an account (such as the landing page and waitlist) and areas where you
+              visit without an account (such as the landing page) and areas where you
               create an account and connect your YouTube channel.
             </p>
             <p>
@@ -172,7 +172,7 @@ export function PrivacyPolicyView({ theme, onToggleTheme }: PrivacyPolicyProps) 
               GEN V integrates with the YouTube Data API v3 to verify ownership of your YouTube
               channel and to track your channel growth. To connect your YouTube channel, you grant
               GEN V read-only access to your YouTube account using the{' '}
-              <code className="px-1.5 py-0.5 rounded bg-slate-900 border border-slate-800 text-[11px] text-sky-300">
+              <code className="px-1.5 py-0.5 rounded bg-slate-900 border border-slate-800 text-sm text-sky-300">
                 youtube.readonly
               </code>{' '}
               OAuth scope.
@@ -187,7 +187,7 @@ export function PrivacyPolicyView({ theme, onToggleTheme }: PrivacyPolicyProps) 
           <Section number="6" title="Information Accessed Through YouTube When You Connect Your Channel">
             <p>
               When you connect your YouTube channel and grant the{' '}
-              <code className="px-1.5 py-0.5 rounded bg-slate-900 border border-slate-800 text-[11px] text-sky-300">
+              <code className="px-1.5 py-0.5 rounded bg-slate-900 border border-slate-800 text-sm text-sky-300">
                 youtube.readonly
               </code>{' '}
               permission, GEN V accesses the following YouTube channel information via the YouTube
@@ -223,7 +223,7 @@ export function PrivacyPolicyView({ theme, onToggleTheme }: PrivacyPolicyProps) 
               <li>Assign you to a peer growth pod and facilitate genuine peer discovery</li>
               <li>Deliver daily accountability tasks and growth-tracking features</li>
               <li>Process and verify subscription payments</li>
-              <li>Send transactional and account-related emails (e.g., waitlist confirmation, payment status updates, account notifications)</li>
+              <li>Send transactional and account-related emails (e.g., payment status updates, account notifications)</li>
               <li>Provide support and respond to your enquiries</li>
               <li>Maintain platform security, prevent abuse, and enforce community rules</li>
             </ul>
@@ -256,11 +256,6 @@ export function PrivacyPolicyView({ theme, onToggleTheme }: PrivacyPolicyProps) 
               <li>
                 <strong className="text-slate-100">In-app notifications</strong> — retained for{' '}
                 <strong>90 days</strong>, then automatically removed.
-              </li>
-              <li>
-                <strong className="text-slate-100">Waitlist submissions</strong> (pre-account
-                leads) — retained for <strong>12 months</strong>, then automatically removed if
-                they have not converted to an account.
               </li>
               <li>
                 <strong className="text-slate-100">Payment and financial records</strong> — retained
@@ -332,7 +327,7 @@ export function PrivacyPolicyView({ theme, onToggleTheme }: PrivacyPolicyProps) 
             <ul className="list-disc list-inside space-y-1.5 text-sm text-slate-300">
               <li>
                 GEN V accesses YouTube user data only with your explicit consent through the
-                <code className="px-1.5 py-0.5 rounded bg-slate-900 border border-slate-800 text-[11px] text-sky-300">
+                <code className="px-1.5 py-0.5 rounded bg-slate-900 border border-slate-800 text-sm text-sky-300">
                   {' '}
                   youtube.readonly{' '}
                 </code>

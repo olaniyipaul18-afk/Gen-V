@@ -111,11 +111,11 @@ export function PodAndDiscoveryView({ mode, niches, currentUserId }: PodDiscover
                   Pod: Pod {String(pod.pod_number).padStart(2, '0')}
                 </span>
                 {isLeader && (
-                  <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-cyan-500/15 border border-cyan-500/35 text-cyan-300 text-[11px] font-medium">
+                  <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-cyan-500/15 border border-cyan-500/35 text-cyan-300 text-sm font-medium">
                     <ShieldCheck className="w-3 h-3" /> Pod Leader View
                   </span>
                 )}
-                <span className="text-[11px] text-slate-400">
+                <span className="text-sm text-slate-400">
                   · Rotates automatically every 90 days
                 </span>
               </div>
@@ -151,19 +151,19 @@ export function PodAndDiscoveryView({ mode, niches, currentUserId }: PodDiscover
           {isLeader && podSummary && (
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mt-5 pt-5 border-t border-cyan-500/20">
               <div className="p-3 rounded-xl bg-slate-950/70 border border-slate-800 studio-surface-muted">
-                <div className="text-[11px] text-slate-400">Active Members</div>
+                <div className="text-sm text-slate-400">Active Members</div>
                 <div className="text-lg font-semibold text-emerald-400">{podSummary.activeCount}</div>
               </div>
               <div className="p-3 rounded-xl bg-slate-950/70 border border-slate-800 studio-surface-muted">
-                <div className="text-[11px] text-slate-400">Warning Status</div>
+                <div className="text-sm text-slate-400">Warning Status</div>
                 <div className="text-lg font-semibold text-amber-400">{podSummary.warningCount}</div>
               </div>
               <div className="p-3 rounded-xl bg-slate-950/70 border border-slate-800 studio-surface-muted">
-                <div className="text-[11px] text-slate-400">Paused Accounts</div>
+                <div className="text-sm text-slate-400">Paused Accounts</div>
                 <div className="text-lg font-semibold text-rose-400">{podSummary.pausedCount}</div>
               </div>
               <div className="p-3 rounded-xl bg-slate-950/70 border border-slate-800 studio-surface-muted">
-                <div className="text-[11px] text-slate-400">Avg Weekly Actions</div>
+                <div className="text-sm text-slate-400">Avg Weekly Actions</div>
                 <div className="text-lg font-semibold text-cyan-400">{podSummary.avgWeeklyPct}%</div>
               </div>
             </div>
@@ -187,7 +187,7 @@ export function PodAndDiscoveryView({ mode, niches, currentUserId }: PodDiscover
                 <div className="flex items-center justify-between gap-2 mb-2">
                   <div className="flex items-center gap-1.5 flex-wrap">
                     {m.role_in_pod === 'POD_LEADER' && (
-                      <span className="px-2 py-0.5 rounded-full bg-cyan-500/15 border border-cyan-500/30 text-cyan-400 text-[10px] font-medium">
+                      <span className="px-2 py-0.5 rounded-full bg-cyan-500/15 border border-cyan-500/30 text-cyan-400 text-sm font-medium">
                         Pod Leader
                       </span>
                     )}
@@ -206,7 +206,7 @@ export function PodAndDiscoveryView({ mode, niches, currentUserId }: PodDiscover
 
                 {isLeader && (
                   <div className="mt-3 p-2.5 rounded-xl bg-slate-950/60 border border-slate-800/80 studio-surface-muted">
-                    <div className="flex items-center justify-between text-[11px] text-slate-400 mb-1">
+                    <div className="flex items-center justify-between text-sm text-slate-400 mb-1">
                       <span>Weekly progress</span>
                       <span className="text-slate-200 font-medium">
                         {m.weekly_actions_done || 0}/{m.weekly_actions_target || 21} (
@@ -275,43 +275,6 @@ export function PodAndDiscoveryView({ mode, niches, currentUserId }: PodDiscover
               Explore creators, Pod Leaders, and Admins across GEN V Pods.
             </p>
           </div>
-
-          {/* 3 Mandatory Filter Tabs: All Creators | Pod Leaders | Admins */}
-          <div className="inline-flex p-1 rounded-xl bg-slate-950 border border-slate-800 text-xs font-semibold studio-surface-muted self-start">
-            <button
-              type="button"
-              onClick={() => setRoleFilter('all')}
-              className={`px-3 py-1.5 rounded-lg transition ${
-                roleFilter === 'all'
-                  ? 'bg-rose-600 text-white keep-white'
-                  : 'text-slate-400 hover:text-white'
-              }`}
-            >
-              All Creators
-            </button>
-            <button
-              type="button"
-              onClick={() => setRoleFilter('pod_leaders')}
-              className={`px-3 py-1.5 rounded-lg transition ${
-                roleFilter === 'pod_leaders'
-                  ? 'bg-rose-600 text-white keep-white'
-                  : 'text-slate-400 hover:text-white'
-              }`}
-            >
-              Pod Leaders
-            </button>
-            <button
-              type="button"
-              onClick={() => setRoleFilter('admins')}
-              className={`px-3 py-1.5 rounded-lg transition ${
-                roleFilter === 'admins'
-                  ? 'bg-rose-600 text-white keep-white'
-                  : 'text-slate-400 hover:text-white'
-              }`}
-            >
-              Admins
-            </button>
-          </div>
         </div>
 
         <div className="grid sm:grid-cols-3 gap-3">
@@ -351,6 +314,16 @@ export function PodAndDiscoveryView({ mode, niches, currentUserId }: PodDiscover
               </option>
             ))}
           </select>
+
+          <select
+            value={roleFilter}
+            onChange={(e) => setRoleFilter(e.target.value as 'all' | 'pod_leaders' | 'admins')}
+            className="px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs"
+          >
+            <option value="all">All Creators</option>
+            <option value="pod_leaders">Pod Leaders</option>
+            <option value="admins">Admins</option>
+          </select>
         </div>
       </div>
 
@@ -383,19 +356,19 @@ export function PodAndDiscoveryView({ mode, niches, currentUserId }: PodDiscover
                     <div className="flex items-center gap-1.5 flex-wrap">
                       <RankBadge rank={c.current_rank} />
                       {c.is_pod_leader && (
-                        <span className="px-2 py-0.5 rounded-md bg-cyan-500/15 border border-cyan-500/30 text-cyan-300 text-[10px] font-semibold inline-flex items-center gap-1">
+                        <span className="px-2 py-0.5 rounded-md bg-cyan-500/15 border border-cyan-500/30 text-cyan-300 text-sm font-semibold inline-flex items-center gap-1">
                           <ShieldCheck className="w-3 h-3" /> Pod Leader
                         </span>
                       )}
                       {c.is_admin && (
-                        <span className="px-2 py-0.5 rounded-md bg-amber-500/15 border border-amber-500/30 text-amber-300 text-[10px] font-semibold inline-flex items-center gap-1">
+                        <span className="px-2 py-0.5 rounded-md bg-amber-500/15 border border-amber-500/30 text-amber-300 text-sm font-semibold inline-flex items-center gap-1">
                           <Sliders className="w-3 h-3" /> Admin
                         </span>
                       )}
                     </div>
 
                     {/* Mandatory Pod Label on Every Creator Card (Part 9.2) */}
-                    <span className="px-2 py-0.5 rounded-md bg-slate-900 border border-slate-700 text-cyan-300 text-[11px] font-semibold inline-flex items-center gap-1 shrink-0">
+                    <span className="px-2 py-0.5 rounded-md bg-slate-900 border border-slate-700 text-cyan-300 text-sm font-semibold inline-flex items-center gap-1 shrink-0">
                       <Users className="w-3 h-3" /> Pod: {podDisplay}
                     </span>
                   </div>
@@ -411,7 +384,7 @@ export function PodAndDiscoveryView({ mode, niches, currentUserId }: PodDiscover
                     </p>
                   )}
 
-                  <div className="mt-3 pt-2.5 border-t border-slate-800/70 flex items-center justify-between text-[11px] text-slate-400">
+                  <div className="mt-3 pt-2.5 border-t border-slate-800/70 flex items-center justify-between text-sm text-slate-400">
                     <span>
                       Published Videos:{' '}
                       <strong className="text-slate-200">{c.videos_count || 0}</strong>

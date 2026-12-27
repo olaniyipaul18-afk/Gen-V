@@ -43,7 +43,7 @@ export function BrandLogo({ size = 'md', showTagline = false }: BrandLogoProps) 
         <span className="sr-only"> V</span>
       </div>
       {showTagline && (
-        <div className="text-[10px] font-medium tracking-wide text-slate-400 mt-1">
+        <div className="text-sm font-medium tracking-wide text-slate-400 mt-1">
           YouTube Creator OS
         </div>
       )}
@@ -54,7 +54,7 @@ export function BrandLogo({ size = 'md', showTagline = false }: BrandLogoProps) 
 export function DemoBadge({ className = '' }: { className?: string }) {
   return (
     <span
-      className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-medium tracking-wide uppercase bg-amber-500/12 text-amber-400 border border-amber-500/25 ${className}`}
+      className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-sm font-medium tracking-wide uppercase bg-amber-500/12 text-amber-400 border border-amber-500/25 ${className}`}
     >
       Demo
     </span>
@@ -71,7 +71,7 @@ export function StatusBadge({ status }: { status: string }) {
   };
   return (
     <span
-      className={`inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium border ${
+      className={`inline-flex items-center px-2 py-0.5 rounded-full text-sm font-medium border ${
         map[status] || map.ACTIVE
       }`}
     >
@@ -89,7 +89,7 @@ export function RankBadge({ rank, size = 'sm' }: { rank: string; size?: 'sm' | '
     Trailblazer: 'bg-amber-500/12 text-amber-400 border-amber-500/25',
     Icon: 'bg-rose-500/15 text-rose-400 border-rose-500/35',
   };
-  const padding = size === 'md' ? 'px-2.5 py-0.5 text-xs' : 'px-2 py-0.5 text-[11px]';
+  const padding = size === 'md' ? 'px-2.5 py-0.5 text-xs' : 'px-2 py-0.5 text-sm';
   return (
     <span
       className={`inline-flex items-center gap-1 rounded-full font-medium border ${padding} ${

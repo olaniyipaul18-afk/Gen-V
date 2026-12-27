@@ -2,6 +2,56 @@ import { query } from '../db/client.js';
 
 export type RankName = 'Seed' | 'Spark' | 'Riser' | 'Builder' | 'Trailblazer' | 'Icon';
 
+/**
+ * Resolves the root primary account id for a user. A user's root is its own
+ * id when it is a primary account, otherwise the primary account it belongs to.
+ */
+export async function getRootPrimaryAccountId(userId: string): Promise<string> {
+  const res = await query<{ root_id: string }>(
+    `SELECT COALESCE(primary_account_id, id)::text AS root_id FROM users WHERE id = $1`,
+    [userId]
+  );
+  return res.rows[0]?.root_id || userId;
+}
+
+/**
+ * Validates that two accounts may be paired. Accounts belonging to the same
+ * primary account (same root) cannot be paired together.
+ */
+export async function canPairAccounts(
+  accountA: string,
+  accountB: string
+): Promise<{ allowed: boolean; reason?: string }> {
+  if (accountA === accountB) {
+    return { allowed: false, reason: 'You cannot pair an account with itself.' };
+  }
+  const roots = await getRootPrimaryAccountIds([accountA, accountB]);
+  if (roots.size <= 1) {
+    return {
+      allowed: false,
+      reason: 'These channels belong to the same primary account and cannot be paired together.',
+    };
+  }
+  return { allowed: true };
+}
+
+/**
+ * Returns the root primary account ids for a list of user ids. Used to
+ * exclude pairing candidates that belong to the same primary account.
+ */
+export async function getRootPrimaryAccountIds(userIds: string[]): Promise<Set<string>> {
+  if (userIds.length === 0) return new Set();
+  const res = await query<{ user_id: string; root_id: string }>(
+    `SELECT id::text AS user_id, COALESCE(primary_account_id, id)::text AS root_id
+     FROM users
+     WHERE id = ANY($1::uuid[])`,
+    [userIds]
+  );
+  const map = new Map<string, string>();
+  for (const r of res.rows) map.set(r.user_id, r.root_id);
+  return new Set([...map.values()]);
+}
+
 export const MILESTONE_TIERS: Array<{ threshold: 100 | 250 | 500 | 750 | 1000; rank: RankName }> = [
   { threshold: 100, rank: 'Spark' },
   { threshold: 250, rank: 'Riser' },
@@ -1171,6 +1221,8 @@ export async function generateDailyAssignmentsForMember(
   const needed = Math.max(0, cfg.dailyAssignmentsCount - existingCount);
   if (needed === 0) return 0;
 
+  const rootPrimaryId = await getRootPrimaryAccountId(subscriberUserId);
+
   const candidatesRes = await query<{
     user_id: string;
     channel_id: string;
@@ -1185,10 +1237,13 @@ export async function generateDailyAssignmentsForMember(
         WHERE a2.target_user_id = cp.user_id AND a2.cycle_date = $2::date) AS inbound_today
      FROM creator_profiles cp
      JOIN youtube_channels yc ON yc.user_id = cp.user_id
+     JOIN users u ON u.id = cp.user_id
      WHERE cp.user_id <> $1
        AND cp.member_status = 'ACTIVE'
        AND cp.membership_status IN ('ACTIVE', 'WAIVED')
        AND yc.google_oauth_verified = TRUE
+       -- Pairing restriction: never pair with an account under the same primary account.
+       AND COALESCE(u.primary_account_id, u.id) <> $6::uuid
        AND NOT EXISTS (
          SELECT 1 FROM assignments prev
          WHERE prev.subscriber_user_id = $1
@@ -1201,7 +1256,7 @@ export async function generateDailyAssignmentsForMember(
        inbound_today ASC,
        RANDOM()
      LIMIT $5`,
-    [subscriberUserId, todayStr, cfg.cooldownDays, member.primary_niche_id, needed]
+    [subscriberUserId, todayStr, cfg.cooldownDays, member.primary_niche_id, needed, rootPrimaryId]
   );
 
   const deadlineUtc = computeEndOfDayForTimezone(todayStr, member.timezone);

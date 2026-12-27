@@ -246,7 +246,7 @@ export function CreatorDashboard({ dashboard, onNavigate, onRefresh }: CreatorDa
               {creator.niche_name && (
                 <span className="text-xs text-slate-400">· {creator.niche_name}</span>
               )}
-              <span className="px-2 py-0.5 rounded-full bg-slate-900 border border-slate-800 text-[10px] font-semibold text-slate-300 inline-flex items-center gap-1">
+              <span className="px-2 py-0.5 rounded-full bg-slate-900 border border-slate-800 text-sm font-semibold text-slate-300 inline-flex items-center gap-1">
                 <CreditCard className="w-3 h-3 text-emerald-400" />
                 {creator.subscription_plan || 'MONTHLY'} · {creator.membership_status || 'ACTIVE'}
                 {creator.subscription_expires_at
@@ -298,7 +298,7 @@ export function CreatorDashboard({ dashboard, onNavigate, onRefresh }: CreatorDa
               style={{ width: `${Math.max(2, genvPct)}%` }}
             />
           </div>
-          <div className="text-[11px] text-slate-500 mt-1.5">
+          <div className="text-sm text-slate-500 mt-1.5">
             Daily target: 3 new subscribers · Only verified GEN V-attributed acquisitions count toward this milestone.
           </div>
         </div>
@@ -320,7 +320,7 @@ export function CreatorDashboard({ dashboard, onNavigate, onRefresh }: CreatorDa
               style={{ width: `${Math.max(2, Math.min(100, Math.round((ytSubs / Math.max(1, Math.max(ytSubs, ytBaseline))) * 100)))}%` }}
             />
           </div>
-          <div className="text-[11px] text-slate-500 mt-1.5">
+          <div className="text-sm text-slate-500 mt-1.5">
             Net growth since joining GEN V:{' '}
             <span className={ytNetGrowth >= 0 ? 'text-emerald-400' : 'text-amber-400'}>
               {ytNetGrowth >= 0 ? '+' : ''}{ytNetGrowth.toLocaleString()}
@@ -337,7 +337,7 @@ export function CreatorDashboard({ dashboard, onNavigate, onRefresh }: CreatorDa
             <Video className="w-4 h-4 text-sky-400" />
           </div>
           <div className="text-xl font-semibold">{totalVideoCount.toLocaleString()}</div>
-          <div className="text-[11px] text-slate-500 mt-0.5">
+          <div className="text-sm text-slate-500 mt-0.5">
             Baseline {baselineVideos} + {videoLogs.length} logged
           </div>
         </div>
@@ -350,7 +350,7 @@ export function CreatorDashboard({ dashboard, onNavigate, onRefresh }: CreatorDa
           <div className="text-xl font-semibold">
             {commitment.daily_actions_completed || 0} / {commitment.daily_actions_target || 21}
           </div>
-          <div className="text-[11px] text-slate-500 mt-0.5">
+          <div className="text-sm text-slate-500 mt-0.5">
             {Math.round(commitment.completion_pct || 0)}% this week
           </div>
         </div>
@@ -363,7 +363,7 @@ export function CreatorDashboard({ dashboard, onNavigate, onRefresh }: CreatorDa
           <div className="text-xl font-semibold">
             {analytics?.videos_published_30d || 0} / {creator.posting_frequency_monthly || 4}
           </div>
-          <div className="text-[11px] text-slate-500 mt-0.5">Minimum 4 per month</div>
+          <div className="text-sm text-slate-500 mt-0.5">Minimum 4 per month</div>
         </div>
 
         <div className="p-4 rounded-xl border border-slate-800 bg-[#11131C] studio-surface">
@@ -374,7 +374,7 @@ export function CreatorDashboard({ dashboard, onNavigate, onRefresh }: CreatorDa
           <div className="text-xl font-semibold">
             #{creator.community_rank_pos || '—'}
           </div>
-          <div className="text-[11px] text-slate-500 mt-0.5">
+          <div className="text-sm text-slate-500 mt-0.5">
             Referral Value: {Number(creator.referral_value_earned || 0)}
           </div>
         </div>
@@ -402,7 +402,7 @@ export function CreatorDashboard({ dashboard, onNavigate, onRefresh }: CreatorDa
                   className="p-3.5 rounded-xl border border-slate-800/80 bg-slate-950/60 flex items-center justify-between gap-3 studio-surface-muted"
                 >
                   <div className="min-w-0">
-                    <div className="text-[11px] text-slate-400">
+                    <div className="text-sm text-slate-400">
                       Channel Discovery {idx + 1} · {a.target_niche || 'General'}
                     </div>
                     <div className="text-sm font-medium text-slate-100 truncate mt-0.5">
@@ -432,7 +432,7 @@ export function CreatorDashboard({ dashboard, onNavigate, onRefresh }: CreatorDa
               <div>
                 <h2 className="text-sm font-semibold">Published Video Log</h2>
                 <p className="text-xs text-slate-400">
-                  Single source of truth synced directly to your Dashboard Video Count ({totalVideoCount}).
+                  Interim manual logging — record your uploads here and they sync directly to your Dashboard Video Count ({totalVideoCount}). Auto-sync via YouTube API will be added later without duplicating counts.
                 </p>
               </div>
               <span className="text-xs font-semibold text-sky-400">
@@ -498,7 +498,7 @@ export function CreatorDashboard({ dashboard, onNavigate, onRefresh }: CreatorDa
                           <div className="text-xs font-semibold text-slate-100 truncate">
                             {v.video_title}
                           </div>
-                          <div className="text-[11px] text-slate-400 flex items-center gap-2 mt-0.5">
+                          <div className="text-sm text-slate-400 flex items-center gap-2 mt-0.5">
                             <span>Published: {v.published_at}</span>
                             {v.video_url && (
                               <a
@@ -629,6 +629,7 @@ export function CreatorDashboard({ dashboard, onNavigate, onRefresh }: CreatorDa
                     <option value="EXAMS">Academic Exams</option>
                     <option value="TRAVEL">Travel</option>
                     <option value="FAMILY">Family</option>
+                    <option value="OTHER">Others</option>
                   </select>
                   <select
                     value={leaveDays}
@@ -645,7 +646,7 @@ export function CreatorDashboard({ dashboard, onNavigate, onRefresh }: CreatorDa
                   required
                   value={leaveDetail}
                   onChange={(e) => setLeaveDetail(e.target.value)}
-                  placeholder="Reason for short break"
+                  placeholder={leaveCategory === 'OTHER' ? 'Please describe your reason in detail' : 'Reason for short break'}
                   className="w-full px-3 py-1.5 rounded-lg bg-slate-950 border border-slate-800 text-xs"
                 />
                 <button
