@@ -296,3 +296,29 @@ DROP POLICY IF EXISTS notifications_policy ON notifications;
 CREATE POLICY notifications_policy ON notifications
   FOR ALL USING (user_id = app_uid() OR app_is_admin())
   WITH CHECK (user_id = app_uid() OR app_is_admin());
+
+-- 12. Monthly Randomized Daily Assignment System
+ALTER TABLE monthly_assignment_schedules ENABLE ROW LEVEL SECURITY;
+ALTER TABLE schedule_day_targets ENABLE ROW LEVEL SECURITY;
+
+-- Creators read their own schedule + day targets (dashboard display only).
+DROP POLICY IF EXISTS monthly_schedule_select_policy ON monthly_assignment_schedules;
+CREATE POLICY monthly_schedule_select_policy ON monthly_assignment_schedules
+  FOR SELECT USING (user_id = app_uid());
+
+DROP POLICY IF EXISTS schedule_day_targets_select_policy ON schedule_day_targets;
+CREATE POLICY schedule_day_targets_select_policy ON schedule_day_targets
+  FOR SELECT USING (
+    schedule_id IN (
+      SELECT id FROM monthly_assignment_schedules WHERE user_id = app_uid()
+    )
+  );
+
+-- Founders / admins read all schedules (Founders Portal monitoring).
+DROP POLICY IF EXISTS monthly_schedule_founder_select_policy ON monthly_assignment_schedules;
+CREATE POLICY monthly_schedule_founder_select_policy ON monthly_assignment_schedules
+  FOR SELECT USING (app_is_founder() OR app_is_admin());
+
+DROP POLICY IF EXISTS schedule_day_targets_founder_select_policy ON schedule_day_targets;
+CREATE POLICY schedule_day_targets_founder_select_policy ON schedule_day_targets
+  FOR SELECT USING (app_is_founder() OR app_is_admin());

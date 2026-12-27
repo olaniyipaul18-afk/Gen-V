@@ -1,4 +1,9 @@
 import { query } from '../db/client.js';
+import {
+  ensureMonthlySchedule,
+  getDaySubscriberTarget,
+  getWeekVideoDays,
+} from './scheduleService.js';
 
 export type RankName = 'New' | 'Spark' | 'Riser' | 'Builder' | 'Trailblazer' | 'Icon';
 
@@ -1230,13 +1235,21 @@ export async function generateDailyAssignmentsForMember(
   if (!['ACTIVE', 'WAIVED'].includes(member.membership_status)) return 0;
   if (member.member_status === 'SUSPENDED' || member.member_status === 'EVICTED') return 0;
 
+  // Monthly Randomized Daily Assignment System: the creator's schedule sets the
+  // EXPECTED subscriber count for today. On an off-day the target is 0 → no
+  // assignments are generated. This only sets expected counts — actual progress
+  // still increases exclusively through verified acquisitions.
+  const dayTarget = await getDaySubscriberTarget(subscriberUserId, todayStr);
+  const dailyTarget = dayTarget === null ? cfg.dailyAssignmentsCount : dayTarget;
+  if (dailyTarget === 0) return 0;
+
   const existingRes = await query<{ cnt: number }>(
     `SELECT COUNT(*)::int AS cnt FROM assignments
      WHERE subscriber_user_id = $1 AND cycle_date = $2::date AND status <> 'CANCELLED'`,
     [subscriberUserId, todayStr]
   );
   const existingCount = existingRes.rows[0]?.cnt || 0;
-  const needed = Math.max(0, cfg.dailyAssignmentsCount - existingCount);
+  const needed = Math.max(0, dailyTarget - existingCount);
   if (needed === 0) return 0;
 
   const rootPrimaryId = await getRootPrimaryAccountId(subscriberUserId);
@@ -1372,10 +1385,23 @@ export async function ensureWeeklyVideoReviewsForMember(reviewerUserId: string):
     const existingSlots = new Set(existingSlotsRes.rows.map((r) => Number(r.review_slot)));
     const usedTargets = new Set(existingSlotsRes.rows.map((r) => r.target_user_id));
 
-    for (const slotSpec of [
-      { slot: 1, day: 1 },
-      { slot: 2, day: 4 },
-    ]) {
+    // Monthly Randomized Daily Assignment System: video-watching days are derived
+    // directly from the creator's subscriber assignment calendar — the 2 lowest
+    // subscriber-target active days of the complete week. The off-day is never
+    // selected. Falls back to the legacy fixed days (1 & 4) for boundary/partial
+    // weeks or when no schedule exists yet, preserving existing behaviour.
+    const scheduleVideoDays = await getWeekVideoDays(reviewerUserId, weekStart);
+    const slotSpecs = scheduleVideoDays
+      ? [
+          { slot: 1, day: scheduleVideoDays[0]?.day_of_week ?? 1 },
+          { slot: 2, day: scheduleVideoDays[1]?.day_of_week ?? 4 },
+        ]
+      : [
+          { slot: 1, day: 1 },
+          { slot: 2, day: 4 },
+        ];
+
+    for (const slotSpec of slotSpecs) {
       if (existingSlots.has(slotSpec.slot)) continue;
 
       const candRes = await query<{
@@ -1464,6 +1490,29 @@ export async function ensureWeeklyVideoReviewsForMember(reviewerUserId: string):
   };
 }
 
+/**
+ * Ensures a creator has a monthly randomized schedule for the current cycle.
+ * Generates one only if none exists (never regenerates within a cycle). Safe to
+ * call repeatedly — idempotent. Only eligible, onboarded, non-suspended creators
+ * receive a schedule.
+ */
+export async function ensureMonthlyScheduleForMember(userId: string): Promise<void> {
+  const profCheck = await query<{ onboarding_completed: boolean; member_status: string; membership_status: string }>(
+    `SELECT p.onboarding_completed, cp.member_status, cp.membership_status
+     FROM profiles p
+     JOIN creator_profiles cp ON cp.user_id = p.user_id
+     WHERE p.user_id = $1`,
+    [userId]
+  );
+  if (profCheck.rows.length === 0) return;
+  const m = profCheck.rows[0];
+  if (!m.onboarding_completed) return;
+  if (!['ACTIVE', 'WAIVED'].includes(m.membership_status)) return;
+  if (['SUSPENDED', 'EVICTED'].includes(m.member_status)) return;
+
+  await ensureMonthlySchedule(userId);
+}
+
 export async function runDailyAssignmentCycleForAll(cycleDate?: string): Promise<{
   membersProcessed: number;
   assignmentsCreated: number;
@@ -1483,6 +1532,9 @@ export async function runDailyAssignmentCycleForAll(cycleDate?: string): Promise
 
   let totalCreated = 0;
   for (const row of eligible.rows) {
+    // Ensure the monthly schedule exists before generating daily assignments so
+    // the randomized daily target is available. Idempotent — never regenerates.
+    await ensureMonthlyScheduleForMember(row.user_id);
     totalCreated += await generateDailyAssignmentsForMember(row.user_id, cycleDate);
     await ensureWeeklyVideoReviewsForMember(row.user_id);
   }

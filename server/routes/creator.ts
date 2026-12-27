@@ -6,6 +6,7 @@ import { getHighestRoleForRls, requireActiveSubscription, requireAuth } from '..
 import {
   assignCreatorToOptimalPod,
   ensureAutonomousEngineTick,
+  ensureMonthlyScheduleForMember,
   ensureWeeklyVideoReviewsForMember,
   finalizeVerifiedAssignment,
   generateDailyAssignmentsForMember,
@@ -18,6 +19,7 @@ import {
   syncCreatorVideoCount,
   syncGenVProgress,
 } from '../services/engine.js';
+import { getMonthlyProgress, getMonthlySchedule } from '../services/scheduleService.js';
 import { verifyCentralYouTubeSubscription } from '../services/youtube.js';
 
 export const creatorRouter = Router();
@@ -31,12 +33,19 @@ creatorRouter.get('/dashboard', requireActiveSubscription, async (req, res) => {
 
   if (req.user!.onboardingCompleted) {
     await assignCreatorToOptimalPod(userId);
+    // Ensure the monthly randomized schedule exists (idempotent — never regenerates
+    // within a cycle) before generating daily assignments from its daily targets.
+    await ensureMonthlyScheduleForMember(userId);
     await generateDailyAssignmentsForMember(userId);
     await syncCreatorVideoCount(userId);
   }
 
   const weeklyVideoReviews = await ensureWeeklyVideoReviewsForMember(userId);
   const todayStr = new Date().toISOString().slice(0, 10);
+
+  // Fetch the creator's monthly randomized schedule for the calendar UI.
+  const monthlySchedule = await getMonthlySchedule(userId);
+  const monthlyProgress = await getMonthlyProgress(userId);
 
   // Sync GEN V programme progress (verified GEN V-attributed acquisitions only)
   // and YouTube channel subscriber metrics (baseline + current + net growth).
@@ -194,6 +203,8 @@ creatorRouter.get('/dashboard', requireActiveSubscription, async (req, res) => {
       creator: creatorRes.rows[0] || null,
       assignments: assignmentsRes.rows,
       weeklyVideoReviews,
+      monthlySchedule,
+      monthlyProgress,
       videoLogs: videoLogsRes.rows,
       weeklyCommitment: commitmentRes.rows[0] || {
         daily_actions_target: 21,

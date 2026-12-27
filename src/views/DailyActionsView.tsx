@@ -9,9 +9,13 @@ import {
   AlertCircle,
   ShieldCheck,
   Calendar,
+  Video,
+  SkipForward,
 } from 'lucide-react';
 import { RankBadge } from '../components/BrandLogo';
 import { apiFetch } from '../lib/api';
+
+const DAY_LABELS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 
 interface DailyActionsProps {
   dashboard: any;
@@ -29,6 +33,15 @@ export function DailyActionsView({ dashboard, onRefresh }: DailyActionsProps) {
   };
   const weeklyReviews: any[] = weeklyReviewsData.reviews || [];
   const currentDayOfWeek = Number(weeklyReviewsData.currentDayOfWeek || 1);
+
+  // Monthly Randomized Daily Assignment System calendar data.
+  const monthlySchedule = dashboard?.monthlySchedule || null;
+  const monthlyProgress = dashboard?.monthlyProgress || null;
+  const monthlyDays: any[] = monthlySchedule?.days || [];
+  const todayStr = new Date().toISOString().slice(0, 10);
+  const todaySched = monthlyDays.find((d) => d.day_date === todayStr);
+  const todayTarget = todaySched?.subscriber_target ?? null;
+  const todayIsOff = Boolean(todaySched?.is_off_day);
 
   const [discoveryModalAssignment, setDiscoveryModalAssignment] = useState<any | null>(null);
   const [discoveryNote, setDiscoveryNote] = useState('');
@@ -137,15 +150,33 @@ export function DailyActionsView({ dashboard, onRefresh }: DailyActionsProps) {
     (r) => currentDayOfWeek >= Number(r.scheduled_day_of_week) && r.status !== 'COMPLETED'
   );
 
-  const scheduleDays = [
-    { day: 1, label: 'Day 1', task: '1st Video Review' },
-    { day: 2, label: 'Day 2', task: 'None' },
-    { day: 3, label: 'Day 3', task: 'None' },
-    { day: 4, label: 'Day 4', task: '2nd Video Review' },
-    { day: 5, label: 'Day 5', task: 'None' },
-    { day: 6, label: 'Day 6', task: 'None' },
-    { day: 7, label: 'Day 7', task: 'None' },
-  ];
+  // Derive the current week's video-review days from the monthly schedule (the
+  // 2 lowest subscriber-target active days). Falls back to legacy days 1 & 4.
+  const currentWeekStart = (() => {
+    const d = new Date(todayStr + 'T00:00:00Z');
+    const dow = d.getUTCDay(); // 0=Sun..6=Sat
+    const diff = dow === 0 ? -6 : 1 - dow;
+    d.setUTCDate(d.getUTCDate() + diff);
+    return d.toISOString().slice(0, 10);
+  })();
+  const currentWeekDays = monthlyDays.filter(
+    (d) => d.day_date >= currentWeekStart && d.day_date <= (currentWeekStart + 6)
+  );
+  const videoDayDows = new Set(
+    currentWeekDays.filter((d) => d.is_video_day).map((d) => Number(d.day_of_week))
+  );
+  const videoTaskForDow = (dow: number) => {
+    if (videoDayDows.has(dow)) {
+      const slot = currentWeekDays.find((d) => Number(d.day_of_week) === dow)?.video_slot;
+      return slot ? `Video Review #${slot}` : 'Video Review';
+    }
+    return 'None';
+  };
+  const scheduleDays = [1, 2, 3, 4, 5, 6, 7].map((day) => ({
+    day,
+    label: DAY_LABELS[day - 1],
+    task: videoTaskForDow(day),
+  }));
 
   return (
     <div className="space-y-6">
@@ -168,7 +199,15 @@ export function DailyActionsView({ dashboard, onRefresh }: DailyActionsProps) {
           <div className="px-4 py-2 rounded-xl bg-slate-950/80 border border-slate-800 text-center studio-surface-muted">
             <div className="text-sm text-slate-400">Discovery Today</div>
             <div className="text-base font-semibold text-emerald-400">
-              {completedDiscoveryCount} / {Math.max(3, assignments.length)}
+              {todayIsOff ? (
+                <span className="inline-flex items-center gap-1 text-slate-400">
+                  <SkipForward className="w-3.5 h-3.5" /> OFF DAY
+                </span>
+              ) : (
+                <>
+                  {completedDiscoveryCount} / {todayTarget ?? Math.max(3, assignments.length)}
+                </>
+              )}
             </div>
           </div>
           <button
@@ -208,6 +247,132 @@ export function DailyActionsView({ dashboard, onRefresh }: DailyActionsProps) {
         </div>
       )}
 
+      {/* MONTHLY RANDOMIZED ASSIGNMENT CALENDAR */}
+      {monthlySchedule && (
+        <div className="p-5 sm:p-6 rounded-2xl border border-slate-800 bg-[#11131C] space-y-4 studio-surface">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div>
+              <div className="flex items-center gap-2">
+                <Calendar className="w-4 h-4 text-emerald-400" />
+                <h2 className="text-base font-semibold">
+                  Monthly Assignment Calendar · {monthlySchedule.cycle_month}
+                </h2>
+              </div>
+              <p className="text-xs text-slate-400 mt-0.5">
+                Randomized subscriber schedule totaling exactly {monthlySchedule.total_target} per cycle. Each complete week has one OFF day; video days are the two lowest-target active days.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <div className="px-3 py-1.5 rounded-lg bg-slate-950 border border-slate-800 text-center">
+                <div className="text-[10px] text-slate-400">Subscribers</div>
+                <div className="text-sm font-semibold text-emerald-400">
+                  {monthlyProgress?.subscriber_verified ?? 0} / {monthlyProgress?.subscriber_target ?? monthlySchedule.total_target}
+                </div>
+              </div>
+              <div className="px-3 py-1.5 rounded-lg bg-slate-950 border border-slate-800 text-center">
+                <div className="text-[10px] text-slate-400">Videos</div>
+                <div className="text-sm font-semibold text-sky-400">
+                  {monthlyProgress?.videos_completed ?? 0} / {monthlyProgress?.videos_target ?? 0}
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* Week strips */}
+          <div className="space-y-3">
+            {(() => {
+              // Group the month's days into Mon-Sun weeks.
+              const weeks: any[][] = [];
+              let cur: any[] = [];
+              for (const d of monthlyDays) {
+                if (Number(d.day_of_week) === 1 && cur.length > 0) {
+                  weeks.push(cur);
+                  cur = [];
+                }
+                cur.push(d);
+              }
+              if (cur.length > 0) weeks.push(cur);
+              return weeks.map((week, wi) => {
+                const total = week.reduce((sum, d) => sum + Number(d.subscriber_target), 0);
+                return (
+                  <div key={wi} className="space-y-1.5">
+                    <div className="flex items-center justify-between text-[11px] text-slate-500">
+                      <span>
+                        Week {wi + 1} · {week[0]?.day_date} – {week[week.length - 1]?.day_date}
+                      </span>
+                      <span className="text-slate-400">Subscriber total: {total}</span>
+                    </div>
+                    <div className="grid grid-cols-7 gap-1.5">
+                      {[1, 2, 3, 4, 5, 6, 7].map((dow) => {
+                        const d = week.find((x) => Number(x.day_of_week) === dow);
+                        const isToday = d?.day_date === todayStr;
+                        if (!d) {
+                          return (
+                            <div
+                              key={dow}
+                              className="p-2 rounded-xl border border-slate-800/60 bg-slate-950/30 text-center opacity-40"
+                            >
+                              <div className="text-[10px] font-bold text-slate-500">{DAY_LABELS[dow - 1]}</div>
+                            </div>
+                          );
+                        }
+                        const isOff = Boolean(d.is_off_day);
+                        const isVideo = Boolean(d.is_video_day);
+                        return (
+                          <div
+                            key={dow}
+                            className={`p-2 rounded-xl border text-center transition ${
+                              isToday
+                                ? 'border-emerald-500 bg-emerald-500/15'
+                                : isOff
+                                ? 'border-slate-700/60 bg-slate-950/40'
+                                : 'border-slate-800 bg-slate-950/60'
+                            }`}
+                          >
+                            <div className={`text-[10px] font-bold ${isToday ? 'text-emerald-300' : 'text-slate-500'}`}>
+                              {DAY_LABELS[dow - 1]}
+                            </div>
+                            <div className="text-[10px] text-slate-600 mt-0.5">
+                              {d.day_date.slice(5)}
+                            </div>
+                            {isOff ? (
+                              <div className="mt-1 inline-flex items-center gap-0.5 text-[10px] font-semibold text-slate-400">
+                                <SkipForward className="w-3 h-3" /> OFF
+                              </div>
+                            ) : (
+                              <div className={`mt-1 text-base font-bold ${isToday ? 'text-white' : 'text-emerald-400'}`}>
+                                {d.subscriber_target}
+                              </div>
+                            )}
+                            {isVideo && (
+                              <div className="mt-0.5 inline-flex items-center gap-0.5 text-[9px] font-semibold text-sky-300">
+                                <Video className="w-3 h-3" /> V{d.video_slot}
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                );
+              });
+            })()}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[10px] text-slate-500">
+            <span className="inline-flex items-center gap-1">
+              <span className="w-2.5 h-2.5 rounded bg-emerald-500/40 border border-emerald-500/60" /> Subscriber target
+            </span>
+            <span className="inline-flex items-center gap-1">
+              <span className="w-2.5 h-2.5 rounded bg-slate-700/50 border border-slate-600/60" /> OFF day
+            </span>
+            <span className="inline-flex items-center gap-1">
+              <span className="w-2.5 h-2.5 rounded bg-sky-500/20 border border-sky-500/50" /> Video day
+            </span>
+          </div>
+        </div>
+      )}
+
       {/* SECTION 1: WATCH — 2 Weekly Video Reviews (Day 1 = #1, Days 2-3 = None, Day 4 = #2, Days 5-7 = None; NO Comment feature!) */}
       <div className="p-5 sm:p-6 rounded-2xl border border-slate-800 bg-[#11131C] space-y-4 studio-surface">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
@@ -217,7 +382,7 @@ export function DailyActionsView({ dashboard, onRefresh }: DailyActionsProps) {
               <h2 className="text-base font-semibold">Watch — Weekly Video Reviews (2 / Week)</h2>
             </div>
             <p className="text-xs text-slate-400 mt-0.5">
-              Study peer packaging, storytelling, and pacing inside GEN V. Day 1 assigns Review #1; Day 4 assigns Review #2; all other days have no new video review assigned.
+              Study peer packaging, storytelling, and pacing inside GEN V. Your 2 weekly video reviews are assigned on the two lowest-target active days of your subscriber calendar (marked in the Monthly Assignment Calendar above); the OFF day never receives a video review.
             </p>
           </div>
           <span className="px-2.5 py-1 rounded-lg bg-slate-950 border border-slate-800 text-sm font-semibold text-sky-300 self-start">
@@ -350,10 +515,14 @@ export function DailyActionsView({ dashboard, onRefresh }: DailyActionsProps) {
       <div className="space-y-3.5">
         <div className="flex items-center justify-between">
           <h2 className="text-base font-semibold">
-            Mandatory Daily Channel Discovery ({completedDiscoveryCount}/{Math.max(3, assignments.length)})
+            Mandatory Daily Channel Discovery (
+            {todayIsOff ? 0 : completedDiscoveryCount}
+            /{todayIsOff ? 0 : todayTarget ?? Math.max(3, assignments.length)})
           </h2>
           <span className="text-xs text-slate-400">
-            Explore 3 peer creator channels daily
+            {todayIsOff
+              ? 'Off day — no discovery check-ins required today.'
+              : `Explore ${todayTarget ?? Math.max(3, assignments.length)} peer creator channels today`}
           </span>
         </div>
 

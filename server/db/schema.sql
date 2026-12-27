@@ -675,7 +675,7 @@ CREATE TABLE IF NOT EXISTS weekly_video_reviews (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   week_start DATE NOT NULL,
   review_slot INTEGER NOT NULL CHECK (review_slot IN (1, 2)),
-  scheduled_day_of_week INTEGER NOT NULL CHECK (scheduled_day_of_week IN (1, 4)),
+  scheduled_day_of_week INTEGER NOT NULL CHECK (scheduled_day_of_week BETWEEN 1 AND 7),
   reviewer_user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   target_user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   target_channel_id UUID REFERENCES youtube_channels(id) ON DELETE SET NULL,
@@ -688,6 +688,38 @@ CREATE TABLE IF NOT EXISTS weekly_video_reviews (
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   UNIQUE (reviewer_user_id, week_start, review_slot),
   CHECK (reviewer_user_id <> target_user_id)
+);
+
+-- Monthly Randomized Daily Assignment System
+CREATE TABLE IF NOT EXISTS monthly_assignment_schedules (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  cycle_month TEXT NOT NULL,
+  cycle_start DATE NOT NULL,
+  cycle_end DATE NOT NULL,
+  total_target INTEGER NOT NULL DEFAULT 90 CHECK (total_target = 90),
+  fingerprint TEXT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  UNIQUE (user_id, cycle_month),
+  UNIQUE (cycle_month, fingerprint)
+);
+
+CREATE TABLE IF NOT EXISTS schedule_day_targets (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  schedule_id UUID NOT NULL REFERENCES monthly_assignment_schedules(id) ON DELETE CASCADE,
+  day_date DATE NOT NULL,
+  day_of_week INTEGER NOT NULL CHECK (day_of_week BETWEEN 1 AND 7),
+  week_number INTEGER NOT NULL,
+  is_complete_week_day BOOLEAN NOT NULL DEFAULT TRUE,
+  subscriber_target INTEGER NOT NULL CHECK (subscriber_target BETWEEN 0 AND 5),
+  is_off_day BOOLEAN NOT NULL DEFAULT FALSE,
+  is_video_day BOOLEAN NOT NULL DEFAULT FALSE,
+  video_slot INTEGER CHECK (video_slot IN (1, 2)),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  UNIQUE (schedule_id, day_date),
+  CHECK ((is_off_day AND subscriber_target = 0 AND is_video_day = FALSE)
+      OR (NOT is_off_day AND subscriber_target BETWEEN 1 AND 5)),
+  CHECK ((is_video_day AND video_slot IN (1, 2)) OR (NOT is_video_day AND video_slot IS NULL))
 );
 
 CREATE TABLE IF NOT EXISTS referrals (
@@ -832,3 +864,10 @@ CREATE INDEX IF NOT EXISTS idx_payment_submissions_status_submitted ON payment_s
 CREATE INDEX IF NOT EXISTS idx_payment_submissions_user ON payment_submissions(user_id, submitted_at DESC);
 CREATE INDEX IF NOT EXISTS idx_payment_verification_history_submission ON payment_verification_history(payment_submission_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_users_primary_account ON users(primary_account_id);
+
+CREATE INDEX IF NOT EXISTS idx_monthly_schedules_user_cycle
+  ON monthly_assignment_schedules(user_id, cycle_month);
+CREATE INDEX IF NOT EXISTS idx_schedule_day_targets_schedule
+  ON schedule_day_targets(schedule_id, day_date);
+CREATE INDEX IF NOT EXISTS idx_schedule_day_targets_schedule_week
+  ON schedule_day_targets(schedule_id, week_number);
