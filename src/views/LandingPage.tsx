@@ -313,7 +313,7 @@ export function LandingPage({
 
             {/* Bottom GEN V Description Box */}
             <div className="p-3 sm:p-4 lg:p-5 rounded-xl bg-slate-950/80 border border-slate-800 text-slate-300 text-xs sm:text-sm lg:text-base leading-snug lg:leading-relaxed studio-surface-muted">
-              Gen V gives creators the systems and tools to stay consistent, grow against all odds, and land new YouTube subscribers every day for 360 days.
+              Gen V gives creators the systems and tools to stay consistent, grow against all odds, and gain new YouTube subscribers every day for 365 days.
             </div>
           </div>
         </div>
@@ -486,7 +486,7 @@ export function LandingPage({
         <div className="max-w-7xl mx-auto px-4 flex flex-col sm:flex-row items-center justify-between gap-4">
           <BrandLogo size="sm" />
           <div>
-            Gen V gives creators the systems and tools to stay consistent, grow against all odds, and land new YouTube subscribers every day for 360 days.
+            Gen V gives creators the systems and tools to stay consistent, grow against all odds, and gain new YouTube subscribers every day for 365 days.
           </div>
           <div className="flex items-center gap-4">
             <span>NDPA Compliant · 18+ Creator Community</span>

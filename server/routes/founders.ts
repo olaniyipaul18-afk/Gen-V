@@ -10,7 +10,6 @@ import { issueFoundersSessionToken } from '../services/sessionSnapshot.js';
 import {
   assignCreatorToOptimalPod,
   checkQuarterlyPodAudits,
-  computeRankFromSubscribers,
   ensureAutonomousEngineTick,
   ensureWeeklyVideoReviewsForMember,
   finalizeReferralIfEligible,
@@ -27,7 +26,6 @@ import {
   runAccountabilityStatusEngine,
   runDailyAssignmentCycleForAll,
   runQuarterlyPodRotation,
-  syncGenVProgress,
   updateAutomationControllerState,
   updateBankTransferConfig,
   updatePodRotationConfig,
@@ -884,76 +882,12 @@ foundersRouter.post('/founders/users/:userId/roles', async (req, res) => {
 
 // 6. Founder-Exclusive Manual Subscriber Count Override (Part 1.2 & Part 1.3)
 foundersRouter.post('/founders/users/:userId/subscribers', async (req, res) => {
-  const founderId = req.founderUser!.id;
-  const targetUserId = String(req.params.userId);
-  const { subscribersCount, reason = 'Manual subscriber count override by Founder' } = req.body || {};
-
-  const nextSubs = Math.max(0, Math.floor(Number(subscribersCount)));
-  if (!Number.isFinite(nextSubs)) {
-    res.status(400).json({ error: 'Enter a valid non-negative subscriber count.' });
-    return;
-  }
-
-  const prevRes = await query<{ subscribers_count: number }>(
-    `SELECT subscribers_count FROM youtube_channels WHERE user_id = $1`,
-    [targetUserId]
-  );
-  if (prevRes.rows.length === 0) {
-    res.status(404).json({ error: 'YouTube channel record not found for this creator.' });
-    return;
-  }
-  const previousSubscribers = Number(prevRes.rows[0].subscribers_count || 0);
-  // Rank is driven by GEN V-attributed progress, NOT YouTube subs. The YouTube
-  // subscriber count is a separate channel metric. Do not set rank here.
-
-  await query(
-    `UPDATE youtube_channels
-     SET subscribers_count = $2, last_synced_at = NOW()
-     WHERE user_id = $1`,
-    [targetUserId, nextSubs]
-  );
-
-  // Analytics: net growth since joining = current YouTube count - initial baseline.
-  // Use the youtube_channels baseline column (never overwritten on refresh).
-  await query(
-    `UPDATE analytics
-     SET subscribers_gained_total = GREATEST(
-       0,
-       $2 - COALESCE((SELECT baseline_subscribers FROM youtube_channels WHERE user_id = $1), 0)
-     ),
-     updated_at = NOW()
-     WHERE user_id = $1`,
-    [targetUserId, nextSubs]
-  );
-
-  // Re-evaluate rank + milestones based on GEN V progress (not YouTube subs).
-  await syncGenVProgress(targetUserId);
-  const genvRes = await query<{ genv_subscribers_acquired: number }>(
-    `SELECT genv_subscribers_acquired FROM creator_goals WHERE user_id = $1`,
-    [targetUserId]
-  );
-  const newRank = computeRankFromSubscribers(Number(genvRes.rows[0]?.genv_subscribers_acquired ?? 0));
-
-  await query(
-    `UPDATE creator_profiles
-     SET current_rank = $2, updated_at = NOW()
-     WHERE user_id = $1`,
-    [targetUserId, newRank]
-  );
-
-  await recordFounderAction(
-    founderId,
-    'SUBSCRIBER_OVERRIDE',
-    targetUserId,
-    'youtube_channels',
-    String(reason),
-    { previousSubscribers, newSubscribers: nextSubs, newRank }
-  );
-
-  res.json({
-    subscribersCount: nextSubs,
-    newRank,
-    message: `Subscriber count updated from ${previousSubscribers.toLocaleString()} to ${nextSubs.toLocaleString()} (${newRank}).`,
+  // Manual subscriber count overrides are no longer permitted. Subscriber counts
+  // are managed exclusively by Gen V's YouTube verification, subscriber tracking,
+  // and synchronization processes. The route is retained only to explicitly reject
+  // any manual override attempt (e.g. a direct API call) without changing data.
+  res.status(403).json({
+    error: 'Manual subscriber count overrides are no longer permitted. Subscriber counts are managed automatically through YouTube verification and synchronization.',
   });
 });
 

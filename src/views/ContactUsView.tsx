@@ -9,6 +9,8 @@ interface ContactUsProps {
 
 const CONTACT_PHONE = '+234 902 889 1724';
 const CONTACT_PHONE_TEL = '+2349028891724';
+const CONTACT_PHONE_SMS = 'sms:+2349028891724';
+const CONTACT_PHONE_WA = 'https://wa.me/2349028891724';
 const CONTACT_EMAIL = 'hello@joingenv.com';
 const CONTACT_YOUTUBE = 'https://youtube.com/@joingenv';
 
@@ -65,21 +67,44 @@ export function ContactUsView({ theme, onToggleTheme }: ContactUsProps) {
 
         {/* Contact Channels */}
         <div className="space-y-4">
-          <a
-            href={`tel:${CONTACT_PHONE_TEL}`}
-            className="group flex items-center gap-4 p-5 rounded-2xl border border-slate-800 bg-[#11131C] studio-surface hover:border-rose-500/40 hover:bg-[#14161f] transition"
-          >
-            <span className="flex items-center justify-center w-11 h-11 rounded-xl bg-rose-500/12 border border-rose-500/30 text-rose-400">
+          <div className="group flex items-center gap-4 p-5 rounded-2xl border border-slate-800 bg-[#11131C] studio-surface hover:border-rose-500/40 hover:bg-[#14161f] transition">
+            <span className="flex items-center justify-center w-11 h-11 rounded-xl bg-rose-500/12 border border-rose-500/30 text-rose-400 shrink-0">
               <Phone className="w-5 h-5" />
             </span>
-            <span className="flex-1">
+            <span className="flex-1 min-w-0">
               <span className="block text-xs uppercase tracking-wide text-slate-500">Phone</span>
-              <span className="block text-base font-semibold text-white group-hover:text-rose-400 transition">
+              <span className="block text-base font-semibold text-white group-hover:text-rose-400 transition truncate">
                 {CONTACT_PHONE}
               </span>
             </span>
-            <span className="text-slate-600 group-hover:text-rose-400 transition">Call us</span>
-          </a>
+            <div className="shrink-0 flex flex-col items-end gap-1.5">
+              <span className="text-[10px] sm:text-xs text-slate-500 whitespace-nowrap">
+                Call/SMS/WhatsApp Chat
+              </span>
+              <div className="flex items-center gap-1.5">
+                <a
+                  href={`tel:${CONTACT_PHONE_TEL}`}
+                  className="px-2.5 py-1 rounded-lg bg-slate-950 border border-slate-800 text-xs font-semibold text-slate-200 hover:border-rose-500/40 hover:text-rose-400 transition whitespace-nowrap"
+                >
+                  Call
+                </a>
+                <a
+                  href={CONTACT_PHONE_SMS}
+                  className="px-2.5 py-1 rounded-lg bg-slate-950 border border-slate-800 text-xs font-semibold text-slate-200 hover:border-rose-500/40 hover:text-rose-400 transition whitespace-nowrap"
+                >
+                  SMS
+                </a>
+                <a
+                  href={CONTACT_PHONE_WA}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="px-2.5 py-1 rounded-lg bg-slate-950 border border-slate-800 text-xs font-semibold text-slate-200 hover:border-rose-500/40 hover:text-rose-400 transition whitespace-nowrap"
+                >
+                  WhatsApp
+                </a>
+              </div>
+            </div>
+          </div>
 
           <a
             href={CONTACT_YOUTUBE}

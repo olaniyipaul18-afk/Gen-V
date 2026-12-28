@@ -139,7 +139,6 @@ export function FoundersPortalView({ onExitPortal }: FoundersPortalProps) {
   const [userSearch, setUserSearch] = useState('');
   const [roleFilter, setRoleFilter] = useState('ALL');
   const [accountStatusFilter, setAccountStatusFilter] = useState('ALL');
-  const [subscriberInputs, setSubscriberInputs] = useState<Record<string, string>>({});
 
   // Broadcast review notes
   const [broadcastReasons, setBroadcastReasons] = useState<Record<string, string>>({});
@@ -175,16 +174,13 @@ export function FoundersPortalView({ onExitPortal }: FoundersPortalProps) {
       const res = await foundersApiFetch('/founders/overview');
       setData(res);
 
-      const subMap: Record<string, string> = {};
-      const admMap: Record<string, string> = {};
-      for (const u of res.users || []) {
-        subMap[u.user_id] = String(u.subscribers_count ?? 0);
-        if (Array.isArray(u.supervised_pod_numbers)) {
-          admMap[u.user_id] = u.supervised_pod_numbers.join(', ');
-        }
-      }
-      setSubscriberInputs(subMap);
-      setAdminPodInputs(admMap);
+          const admMap: Record<string, string> = {};
+          for (const u of res.users || []) {
+            if (Array.isArray(u.supervised_pod_numbers)) {
+              admMap[u.user_id] = u.supervised_pod_numbers.join(', ');
+            }
+          }
+          setAdminPodInputs(admMap);
 
       setPlansEdit(res.subscriptionPlans || []);
       const disc = res.multiAccountDiscounts || { enabled: false, tiers: [] };
@@ -364,25 +360,6 @@ export function FoundersPortalView({ onExitPortal }: FoundersPortalProps) {
         body: JSON.stringify({
           decision,
           reason: broadcastReasons[messageId] || '',
-        }),
-      });
-      setFeedback(res.message);
-      await loadOverview();
-    } catch (e: any) {
-      setErrorMsg(e.message);
-    }
-  }
-
-  async function handleSaveSubscriberOverride(userId: string) {
-    setFeedback(null);
-    setErrorMsg(null);
-    try {
-      const count = Number(subscriberInputs[userId] ?? 0);
-      const res = await foundersApiFetch(`/founders/users/${userId}/subscribers`, {
-        method: 'POST',
-        body: JSON.stringify({
-          subscribersCount: count,
-          reason: 'Manual subscriber override via Founders Portal',
         }),
       });
       setFeedback(res.message);
@@ -1843,7 +1820,7 @@ export function FoundersPortalView({ onExitPortal }: FoundersPortalProps) {
                   <tr className="border-b border-slate-800 text-slate-400">
                     <th className="py-2.5 pr-3">User &amp; Account</th>
                     <th className="py-2.5 px-3">Roles</th>
-                    <th className="py-2.5 px-3">Founder Subscriber Override</th>
+                    <th className="py-2.5 px-3">Subscriber Count</th>
                     <th className="py-2.5 px-3">Pod Assignment (40/Pod)</th>
                     <th className="py-2.5 pl-3 text-right">Status</th>
                   </tr>
@@ -1908,25 +1885,9 @@ export function FoundersPortalView({ onExitPortal }: FoundersPortalProps) {
 
                         <td className="py-3 px-3">
                           <div className="flex items-center gap-1.5">
-                            <input
-                              type="number"
-                              min={0}
-                              value={subscriberInputs[u.user_id] ?? String(u.subscribers_count || 0)}
-                              onChange={(e) =>
-                                setSubscriberInputs((prev) => ({
-                                  ...prev,
-                                  [u.user_id]: e.target.value,
-                                }))
-                              }
-                              className="w-24 px-2 py-1 rounded bg-slate-950 border border-slate-800 text-xs"
-                            />
-                            <button
-                              type="button"
-                              onClick={() => handleSaveSubscriberOverride(u.user_id)}
-                              className="px-2.5 py-1 rounded bg-amber-500 text-slate-950 font-bold text-sm"
-                            >
-                              Save
-                            </button>
+                            <span className="font-semibold text-slate-100">
+                              {Number(u.subscribers_count || 0).toLocaleString()}
+                            </span>
                             <RankBadge rank={u.current_rank || 'New'} />
                           </div>
                         </td>

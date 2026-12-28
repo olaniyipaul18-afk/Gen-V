@@ -9965,63 +9965,8 @@ foundersRouter.post("/founders/users/:userId/roles", async (req, res) => {
   });
 });
 foundersRouter.post("/founders/users/:userId/subscribers", async (req, res) => {
-  const founderId = req.founderUser.id;
-  const targetUserId = String(req.params.userId);
-  const { subscribersCount, reason = "Manual subscriber count override by Founder" } = req.body || {};
-  const nextSubs = Math.max(0, Math.floor(Number(subscribersCount)));
-  if (!Number.isFinite(nextSubs)) {
-    res.status(400).json({ error: "Enter a valid non-negative subscriber count." });
-    return;
-  }
-  const prevRes = await query(
-    `SELECT subscribers_count FROM youtube_channels WHERE user_id = $1`,
-    [targetUserId]
-  );
-  if (prevRes.rows.length === 0) {
-    res.status(404).json({ error: "YouTube channel record not found for this creator." });
-    return;
-  }
-  const previousSubscribers = Number(prevRes.rows[0].subscribers_count || 0);
-  await query(
-    `UPDATE youtube_channels
-     SET subscribers_count = $2, last_synced_at = NOW()
-     WHERE user_id = $1`,
-    [targetUserId, nextSubs]
-  );
-  await query(
-    `UPDATE analytics
-     SET subscribers_gained_total = GREATEST(
-       0,
-       $2 - COALESCE((SELECT baseline_subscribers FROM youtube_channels WHERE user_id = $1), 0)
-     ),
-     updated_at = NOW()
-     WHERE user_id = $1`,
-    [targetUserId, nextSubs]
-  );
-  await syncGenVProgress(targetUserId);
-  const genvRes = await query(
-    `SELECT genv_subscribers_acquired FROM creator_goals WHERE user_id = $1`,
-    [targetUserId]
-  );
-  const newRank = computeRankFromSubscribers(Number(genvRes.rows[0]?.genv_subscribers_acquired ?? 0));
-  await query(
-    `UPDATE creator_profiles
-     SET current_rank = $2, updated_at = NOW()
-     WHERE user_id = $1`,
-    [targetUserId, newRank]
-  );
-  await recordFounderAction(
-    founderId,
-    "SUBSCRIBER_OVERRIDE",
-    targetUserId,
-    "youtube_channels",
-    String(reason),
-    { previousSubscribers, newSubscribers: nextSubs, newRank }
-  );
-  res.json({
-    subscribersCount: nextSubs,
-    newRank,
-    message: `Subscriber count updated from ${previousSubscribers.toLocaleString()} to ${nextSubs.toLocaleString()} (${newRank}).`
+  res.status(403).json({
+    error: "Manual subscriber count overrides are no longer permitted. Subscriber counts are managed automatically through YouTube verification and synchronization."
   });
 });
 foundersRouter.post("/founders/users/:userId/pod", async (req, res) => {
