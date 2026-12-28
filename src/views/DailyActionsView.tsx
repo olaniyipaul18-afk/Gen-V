@@ -470,15 +470,18 @@ export function DailyActionsView({ dashboard, onRefresh }: DailyActionsProps) {
                 </div>
 
                 <div className="flex items-center justify-between gap-2 pt-1">
-                  {rev.target_channel_url && (
+                  {rev.target_channel_url ? (
                     <a
                       href={rev.target_channel_url}
                       target="_blank"
                       rel="noreferrer"
-                      className="text-xs font-medium text-rose-400 hover:underline inline-flex items-center gap-1"
+                      aria-label={`Watch ${rev.target_channel_name || rev.target_display_name} on YouTube`}
+                      className="text-xs font-medium text-sky-400 hover:text-sky-300 hover:underline inline-flex items-center gap-1"
                     >
-                      Open Channel <ExternalLink className="w-3 h-3" />
+                      Watch on YouTube <ExternalLink className="w-3 h-3" />
                     </a>
+                  ) : (
+                    <span className="text-xs text-slate-500">Channel link unavailable</span>
                   )}
                   {isCompleted ? (
                     <span className="text-xs font-semibold text-emerald-400 inline-flex items-center gap-1">
@@ -571,6 +574,17 @@ export function DailyActionsView({ dashboard, onRefresh }: DailyActionsProps) {
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+                  {a.target_channel_url ? (
+                    <a
+                      href={a.target_channel_url}
+                      target="_blank"
+                      rel="noreferrer"
+                      aria-label={`Open ${a.target_channel_name || a.target_display_name} on YouTube`}
+                      className="px-3.5 py-2 rounded-xl border border-slate-700 hover:border-rose-500/60 text-xs font-medium text-slate-200 hover:text-white inline-flex items-center gap-1.5 transition"
+                    >
+                      <ExternalLink className="w-3.5 h-3.5" /> Open YouTube Channel
+                    </a>
+                  ) : null}
                   {isVerified ? (
                     <div className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-500/12 border border-emerald-500/30 text-emerald-400 text-xs font-medium">
                       <CheckCircle2 className="w-4 h-4" /> Discovery Completed
