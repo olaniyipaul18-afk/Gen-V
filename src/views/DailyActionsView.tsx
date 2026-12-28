@@ -7,7 +7,6 @@ import {
   Eye,
   X,
   AlertCircle,
-  ShieldCheck,
   Calendar,
   Video,
   SkipForward,
@@ -189,10 +188,6 @@ export function DailyActionsView({ dashboard, onRefresh }: DailyActionsProps) {
           <p className="text-xs sm:text-sm text-slate-400 mt-1">
             Complete your mandatory Channel Discovery check-ins and scheduled Watch video reviews before 11:59 PM ({creator?.timezone || 'Africa/Lagos'}).
           </p>
-          <div className="mt-2 inline-flex items-center gap-1.5 text-sm text-emerald-400">
-            <ShieldCheck className="w-3.5 h-3.5" />
-            YouTube Policy Compliant: Voluntary discovery &amp; constructive peer review only — subscriptions are always optional.
-          </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-3 shrink-0">

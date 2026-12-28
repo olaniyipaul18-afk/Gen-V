@@ -419,7 +419,7 @@ export function LandingPage({
                 img: '/images/how-genv-works-grow.jpg',
                 alt: '3D animated African content creator smiling headshot in a dark studio',
                 title: 'We Grow Together',
-                desc: 'Everyday, you subscribe to 3 Creators × 3 Creators subscribe to you',
+                desc: 'Support other creators through your daily subscriber assignments, while other creators are assigned to discover your channel and support your growth.',
               },
               {
                 step: '02',
