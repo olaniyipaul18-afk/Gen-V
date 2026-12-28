@@ -6834,6 +6834,7 @@ creatorRouter.get("/dashboard", requireActiveSubscription, async (req, res) => {
   const monthlySchedule = await getMonthlySchedule(userId);
   const monthlyProgress = await getMonthlyProgress(userId);
   await syncGenVProgress(userId);
+  const activitiesFrozen = await isActivitiesFrozen();
   const payload = await withRlsContext(userId, rlsRole, async (q) => {
     const [
       creatorRes,
@@ -6983,6 +6984,7 @@ creatorRouter.get("/dashboard", requireActiveSubscription, async (req, res) => {
     ]);
     return {
       creator: creatorRes.rows[0] || null,
+      activitiesFrozen,
       assignments: assignmentsRes.rows,
       weeklyVideoReviews,
       monthlySchedule,
@@ -7073,7 +7075,7 @@ creatorRouter.post("/assignments/:id/complete", requireActiveSubscription, async
   }
   const assignment = aRes.rows[0];
   if (assignment.status === "VERIFIED") {
-    res.json({ status: "VERIFIED", message: "This channel discovery check-in is already completed." });
+    res.json({ status: "VERIFIED", message: "This subscribe assignment is already completed." });
     return;
   }
   const verResult = await verifyCentralYouTubeSubscription({
@@ -7106,7 +7108,7 @@ creatorRouter.post("/assignments/:id/complete", requireActiveSubscription, async
   res.json({
     status: "VERIFIED",
     method: verResult.method,
-    message: "Channel discovery check-in recorded."
+    message: "Subscribe assignment recorded."
   });
 });
 creatorRouter.post("/watch-reviews/:id/complete", requireActiveSubscription, async (req, res) => {
@@ -7166,7 +7168,7 @@ creatorRouter.post("/daily-actions/submit", requireActiveSubscription, async (re
   const pendingDiscoveryCount = todayAssigns.rows.filter((a) => a.status !== "VERIFIED").length;
   if (pendingDiscoveryCount > 0) {
     missingSections.push(
-      `Channel Discovery (${pendingDiscoveryCount} of ${todayAssigns.rows.length} daily check-in${pendingDiscoveryCount > 1 ? "s" : ""} incomplete)`
+      `Subscribe Assignments (${pendingDiscoveryCount} of ${todayAssigns.rows.length} incomplete)`
     );
   }
   const dow = weeklyReviews.currentDayOfWeek;
