@@ -299,7 +299,7 @@ export function CreatorDashboard({ dashboard, onNavigate, onRefresh }: CreatorDa
             />
           </div>
           <div className="text-sm text-slate-500 mt-1.5">
-            Daily target: 3 new subscribers · Only verified GEN V-attributed acquisitions count toward this milestone.
+            Daily target: new subscribers · Only verified GEN V-attributed acquisitions count toward this milestone.
           </div>
         </div>
 

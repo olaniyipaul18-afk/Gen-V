@@ -65,12 +65,12 @@ export function LandingPage({
   }
 
   // Interactive growth calculator state
-  // Toggle 1: Subscribers (0-1000) -> Days (3 subs/day) & Monetization % (1000 = 100%)
+  // Toggle 1: Subscribers (0-1000) -> Days (1 new sub/day) & Monetization % (1000 = 100%)
   // Toggle 2: Viewers (0-104, step 2) -> Weeks (2 viewers/week)
   const [calcSubs, setCalcSubs] = useState(150);
   const [calcViewers, setCalcViewers] = useState(14);
 
-  const calcDays = Math.ceil(calcSubs / 3);
+  const calcDays = Math.ceil(calcSubs / 1); // interval of 1: 1 new subscriber per day
   const calcWeeks = Math.round(calcViewers / 2);
   const monetizationPct = Number(((calcSubs / 1000) * 100).toFixed(1));
 
@@ -131,7 +131,7 @@ export function LandingPage({
         <div className="max-w-7xl mx-auto px-4 sm:px-6 relative">
           <div className="max-w-4xl mx-auto text-center relative z-20">
             <h1 className="text-3xl sm:text-5xl md:text-6xl font-black tracking-tight leading-[1.09] mb-3.5 sm:mb-4">
-              <span className="block text-white keep-white">3 New YouTube Subscribers Every Day.</span>
+              <span className="block text-white keep-white">New YouTube Subscribers Every Day.</span>
               <span className="block mt-1.5 sm:mt-2 bg-gradient-to-r from-rose-500 via-amber-400 to-emerald-400 bg-clip-text text-transparent">
                 1,000 in 365 Days.
               </span>
@@ -271,7 +271,7 @@ export function LandingPage({
                   Days
                 </div>
                 <div className="text-[9px] sm:text-sm lg:text-sm text-slate-400 mt-0.5 leading-tight">
-                  3 subscribers / day
+                  1 new subscriber / day
                 </div>
               </div>
 
@@ -313,7 +313,7 @@ export function LandingPage({
 
             {/* Bottom GEN V Description Box */}
             <div className="p-3 sm:p-4 lg:p-5 rounded-xl bg-slate-950/80 border border-slate-800 text-slate-300 text-xs sm:text-sm lg:text-base leading-snug lg:leading-relaxed studio-surface-muted">
-              Gen V gives creators the systems and tools to stay consistent, grow against all odds, and land 3 new YouTube subscribers every day for 360 days.
+              Gen V gives creators the systems and tools to stay consistent, grow against all odds, and land new YouTube subscribers every day for 360 days.
             </div>
           </div>
         </div>
@@ -344,7 +344,7 @@ export function LandingPage({
                 icon: TrendingUp,
                 color: 'text-emerald-400',
                 title: 'Growth',
-                desc: '3 Subs Daily/1k Subs in a Year',
+                desc: 'New Subs Daily/1k Subs in a Year',
               },
               {
                 icon: Users,
@@ -486,7 +486,7 @@ export function LandingPage({
         <div className="max-w-7xl mx-auto px-4 flex flex-col sm:flex-row items-center justify-between gap-4">
           <BrandLogo size="sm" />
           <div>
-            Gen V gives creators the systems and tools to stay consistent, grow against all odds, and land 3 new YouTube subscribers every day for 360 days.
+            Gen V gives creators the systems and tools to stay consistent, grow against all odds, and land new YouTube subscribers every day for 360 days.
           </div>
           <div className="flex items-center gap-4">
             <span>NDPA Compliant · 18+ Creator Community</span>

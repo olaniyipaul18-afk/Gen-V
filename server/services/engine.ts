@@ -205,7 +205,7 @@ export async function getSystemConfig() {
       ? true
       : Boolean(map.activities_frozen.value);
   return {
-    dailyAssignmentsCount: Number(map.daily_assignments_count?.value ?? 3),
+    dailyAssignmentsCount: Number(map.daily_assignments_count?.value ?? 1),
     cooldownDays: Number(map.cooldown_days?.value ?? 30),
     creditFloor: Number(map.credit_floor?.value ?? -6),
     warningHours: Number(map.warning_hours?.value ?? 24),

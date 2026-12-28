@@ -205,7 +205,7 @@ export function DailyActionsView({ dashboard, onRefresh }: DailyActionsProps) {
                 </span>
               ) : (
                 <>
-                  {completedDiscoveryCount} / {todayTarget ?? Math.max(3, assignments.length)}
+                  {completedDiscoveryCount} / {todayTarget ?? Math.max(1, assignments.length)}
                 </>
               )}
             </div>
@@ -517,12 +517,12 @@ export function DailyActionsView({ dashboard, onRefresh }: DailyActionsProps) {
           <h2 className="text-base font-semibold">
             Mandatory Daily Channel Discovery (
             {todayIsOff ? 0 : completedDiscoveryCount}
-            /{todayIsOff ? 0 : todayTarget ?? Math.max(3, assignments.length)})
+            /{todayIsOff ? 0 : todayTarget ?? Math.max(1, assignments.length)})
           </h2>
           <span className="text-xs text-slate-400">
             {todayIsOff
               ? 'Off day — no discovery check-ins required today.'
-              : `Explore ${todayTarget ?? Math.max(3, assignments.length)} peer creator channels today`}
+              : `Explore ${todayTarget ?? Math.max(1, assignments.length)} peer creator channels today`}
           </span>
         </div>
 

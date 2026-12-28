@@ -47,7 +47,7 @@ const ALL_KINDS: ReactionKind[] = [
 
 // Measured crown coordinates on the 1024x616 hero studio image so each icon
 // starts tucked behind the creator's hair/hat and floats all the way up near
-// the top tagline ("3 New YouTube Subscribers Every Day.") before vanishing.
+// the top tagline ("New YouTube Subscribers Every Day.") before vanishing.
 const CREATOR_EMITTERS = [
   { x: 23.2, startY: 22.8 }, // 1. Basketball creator (crown ~18.0%)
   { x: 38.0, startY: 31.2 }, // 2. Nurse creator (crown ~26.5%)
@@ -203,7 +203,7 @@ export function HeroLiveReactions() {
         const jitterX = (Math.random() - 0.5) * 2.4;
         const dir = Math.random() < 0.5 ? -1 : 1;
         const swayMag = 5 + Math.random() * 4.5;
-        // Rises 136px-158px above the image top edge — right up to the "3 New YouTube Subscribers Every Day." tagline!
+        // Rises 136px-158px above the image top edge — right up to the "New YouTube Subscribers Every Day." tagline!
         const riseAboveImgPx = 136 + Math.round(Math.random() * 22);
 
         const nextItem: FloatingReaction = {
