@@ -5,7 +5,7 @@
  * - Never exposes GOOGLE_CLIENT_SECRET to frontend code.
  * - Zero simulated/mock Google login fallbacks.
  */
-import { encryptAtRest } from '../lib/crypto.js';
+import { encryptAtRest, decryptAtRest } from '../lib/crypto.js';
 import { isSupabaseAuthConfigured } from '../lib/supabase.js';
 
 export interface YouTubeChannelInfo {
@@ -206,6 +206,131 @@ export async function fetchAuthenticatedYouTubeChannel(
     subscribersCount: Math.max(0, Number(ch.statistics?.subscriberCount || 0)),
     videosCount: Math.max(0, Number(ch.statistics?.videoCount || 0)),
     viewsCount: Math.max(0, Number(ch.statistics?.viewCount || 0)),
+  };
+}
+
+export interface YouTubeRefreshedStats {
+  channelId: string;
+  subscribersCount: number;
+  videosCount: number;
+}
+
+/**
+ * Refresh a verified channel's live statistics from the YouTube Data API v3 using
+ * the OAuth refresh token stored at verification time.
+ *
+ * This is the re-sync path that keeps `subscribers_count` (and `videos_count`)
+ * current as a creator grows outside GEN V. It runs independently of the GEN V
+ * activity hold so external growth always reflects on the creator's progress bar
+ * and discovery-pod subscriber counts.
+ *
+ * Exchanges the stored refresh token for a fresh access token (`grant_type=
+ * refresh_token`), then calls `channels.list?part=statistics`. Returns the live
+ * subscriber + video counts. Throws on any network/API error so the caller can
+ * decide how to handle a per-channel failure (skip + log, never break the batch).
+ */
+export async function refreshYouTubeChannelStats(params: {
+  channelId: string;
+  refreshTokenEncrypted: string;
+}): Promise<YouTubeRefreshedStats> {
+  const clientId = process.env.GOOGLE_CLIENT_ID?.trim();
+  const clientSecret = process.env.GOOGLE_CLIENT_SECRET?.trim();
+  if (!clientId || !clientSecret) {
+    throw new Error('Google OAuth client credentials are not configured on the server.');
+  }
+
+  const refreshToken = decryptAtRest(params.refreshTokenEncrypted);
+  if (!refreshToken) {
+    throw new Error('No stored YouTube refresh token to re-sync from.');
+  }
+
+  // 1. Exchange the stored refresh token for a fresh access token.
+  const tokenResp = await fetch('https://oauth2.googleapis.com/token', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({
+      client_id: clientId,
+      client_secret: clientSecret,
+      grant_type: 'refresh_token',
+      refresh_token: refreshToken,
+    }).toString(),
+    signal: AbortSignal.timeout(10000),
+  });
+  if (!tokenResp.ok) {
+    const errBody = await tokenResp.text().catch(() => '');
+    throw new Error(`YouTube token refresh failed (${tokenResp.status}). ${errBody}`.trim());
+  }
+  const tokenData: any = await tokenResp.json();
+  const accessToken = String(tokenData.access_token || '');
+  if (!accessToken) {
+    throw new Error('YouTube token refresh did not return an access token.');
+  }
+
+  // 2. Fetch the channel's live statistics.
+  const statsUrl =
+    `https://www.googleapis.com/youtube/v3/channels` +
+    `?part=statistics&id=${encodeURIComponent(params.channelId)}`;
+  const statsResp = await fetch(statsUrl, {
+    headers: { Authorization: `Bearer ${accessToken}` },
+    signal: AbortSignal.timeout(8000),
+  });
+  if (!statsResp.ok) {
+    const errBody = await statsResp.text().catch(() => '');
+    throw new Error(`YouTube channel stats fetch failed (${statsResp.status}). ${errBody}`.trim());
+  }
+  const statsJson: any = await statsResp.json();
+  const item = statsJson.items?.[0];
+  if (!item?.id) {
+    throw new Error('YouTube channel not found or not accessible during re-sync.');
+  }
+
+  return {
+    channelId: String(item.id),
+    subscribersCount: Math.max(0, Number(item.statistics?.subscriberCount || 0)),
+    videosCount: Math.max(0, Number(item.statistics?.videoCount || 0)),
+  };
+}
+
+/**
+ * Fetch a channel's live statistics via the YouTube Data API v3 using a plain
+ * API key — NO OAuth token required. This is the preferred re-sync path because it
+ * does not depend on OAuth refresh-token validity (Google Testing-mode tokens
+ * expire after 7 days). Works for any public channel by `channel_id`, which is
+ * already stored for every verified channel.
+ *
+ * Throws if YOUTUBE_API_KEY is not configured or the channel is inaccessible, so
+ * the caller can fall back to the OAuth refresh-token path.
+ */
+export async function fetchYouTubeChannelStatsByApiKey(
+  channelId: string
+): Promise<YouTubeRefreshedStats> {
+  const apiKey = process.env.YOUTUBE_API_KEY?.trim();
+  if (!apiKey) {
+    throw new Error('YouTube Data API v3 key (YOUTUBE_API_KEY) is not configured.');
+  }
+
+  const url = new URL('https://www.googleapis.com/youtube/v3/channels');
+  url.searchParams.set('part', 'statistics');
+  url.searchParams.set('id', channelId);
+  url.searchParams.set('key', apiKey);
+
+  const resp = await fetch(url.toString(), { signal: AbortSignal.timeout(8000) });
+  if (!resp.ok) {
+    const errBody = await resp.text().catch(() => '');
+    throw new Error(
+      `YouTube channel stats fetch failed (${resp.status}). ${errBody}`.trim()
+    );
+  }
+  const json: any = await resp.json();
+  const item = json.items?.[0];
+  if (!item?.id) {
+    throw new Error('YouTube channel not found or not accessible via API key.');
+  }
+
+  return {
+    channelId: String(item.id),
+    subscribersCount: Math.max(0, Number(item.statistics?.subscriberCount || 0)),
+    videosCount: Math.max(0, Number(item.statistics?.videoCount || 0)),
   };
 }
 

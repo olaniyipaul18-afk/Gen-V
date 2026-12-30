@@ -16,6 +16,7 @@ import {
   logActivity,
   MILESTONE_TIERS,
   recalculateLeaderboards,
+  resyncYouTubeChannelStats,
   syncCreatorVideoCount,
   syncGenVProgress,
 } from '../services/engine.js';
@@ -30,6 +31,14 @@ creatorRouter.get('/dashboard', requireActiveSubscription, async (req, res) => {
   const rlsRole = getHighestRoleForRls(req.user!.roles);
 
   await ensureAutonomousEngineTick(false);
+
+  // Fire-and-forget: refresh verified YouTube channels' live subscriber/video
+  // counts in the background. Throttled to ~daily via a persisted timestamp, so
+  // this is a cheap no-op on most loads and never blocks the dashboard response.
+  // Independent of the GEN V activity hold so outside-GEN V growth reflects.
+  resyncYouTubeChannelStats().catch((e) =>
+    console.error('[GEN V YouTube Resync Error]:', e?.message || e)
+  );
 
   if (req.user!.onboardingCompleted) {
     await assignCreatorToOptimalPod(userId);

@@ -3,7 +3,7 @@ import { fileURLToPath } from 'node:url';
 import express from 'express';
 import { createApiExpressApp, ensureBackendReady } from './app.js';
 import { closeDatabase } from './db/client.js';
-import { ensureAutonomousEngineTick } from './services/engine.js';
+import { ensureAutonomousEngineTick, resyncYouTubeChannelStats } from './services/engine.js';
 import { runRetentionCleanup } from './services/retention.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -38,6 +38,8 @@ async function startServer() {
   const scheduler = setInterval(async () => {
     try {
       await ensureAutonomousEngineTick(false);
+      // Re-sync verified YouTube channels' live stats (throttled to ~daily).
+      await resyncYouTubeChannelStats();
     } catch (e) {
       console.error('[GEN V Scheduler Error]:', e);
     }

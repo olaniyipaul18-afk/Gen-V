@@ -4,6 +4,7 @@ import {
   getDaySubscriberTarget,
   getWeekVideoDays,
 } from './scheduleService.js';
+import { refreshYouTubeChannelStats, fetchYouTubeChannelStatsByApiKey } from './youtube.js';
 
 export type RankName = 'New' | 'Spark' | 'Riser' | 'Builder' | 'Trailblazer' | 'Icon';
 
@@ -668,6 +669,110 @@ export async function syncYouTubeSubscriberCount(userId: string): Promise<{
   const baseline = Math.max(0, Number(res.rows[0]?.baseline_subscribers ?? 0));
   const netGrowth = currentCount - baseline;
   return { currentCount, baseline, netGrowth };
+}
+
+/**
+ * Daily re-sync of verified YouTube channels' live statistics from the YouTube
+ * Data API v3.
+ *
+ * Updates `subscribers_count` and `videos_count` (+ `last_synced_at`) so a creator's
+ * external/organic growth reflects on their YouTube Channel Progress bar and on the
+ * discovery-pod subscriber counts. This runs INDEPENDENTLY of the GEN V activity
+ * hold — un-freezing activities is not required for outside-GEN V growth to show.
+ *
+ * Two fetch paths, in priority order:
+ *   1. YouTube Data API v3 with a plain API key (YOUTUBE_API_KEY) — preferred, no
+ *      OAuth dependency, works for any public channel by its stored `channel_id`.
+ *   2. The stored OAuth refresh token — fallback when no API key is configured.
+ *      (Note: Google Testing-mode OAuth refresh tokens expire after 7 days, so the
+ *      API-key path is the robust long-term option.)
+ *
+ * Throttled to ~once per 24h via a `system_settings` timestamp (persisted, so it
+ * survives serverless cold starts). Per-channel failures are logged and skipped so
+ * one bad channel never breaks the batch. YouTube API quota: a single `channels.list`
+ * call = 1 unit, so the daily cadence keeps usage well within limits.
+ */
+const YOUTUBE_RESYNC_INTERVAL_MS = 24 * 60 * 60 * 1000;
+const YOUTUBE_RESYNC_SETTING_KEY = 'youtube_stats_last_resync_at';
+
+export async function resyncYouTubeChannelStats(force = false): Promise<{
+  synced: number;
+  failed: number;
+  skipped: boolean;
+}> {
+  // Check the persisted last-run timestamp so the throttle survives cold starts.
+  const lastRunRes = await query<{ value_json: any }>(
+    `SELECT value_json FROM system_settings WHERE key = $1`,
+    [YOUTUBE_RESYNC_SETTING_KEY]
+  );
+  const lastRunIso = lastRunRes.rows[0]?.value_json?.value;
+  const lastRunMs = lastRunIso ? Date.parse(String(lastRunIso)) : 0;
+  if (!force && lastRunMs > 0 && Date.now() - lastRunMs < YOUTUBE_RESYNC_INTERVAL_MS) {
+    return { synced: 0, failed: 0, skipped: true };
+  }
+
+  const channels = await query<{
+    id: string;
+    channel_id: string;
+    oauth_token_encrypted: string | null;
+  }>(
+    `SELECT id, channel_id, oauth_token_encrypted
+     FROM youtube_channels
+     WHERE google_oauth_verified = TRUE
+       AND channel_id IS NOT NULL
+     ORDER BY id ASC`
+  );
+
+  // Prefer the API-key path (no OAuth token dependency). Fall back to the stored
+  // OAuth refresh token when no API key is configured.
+  const apiKeyConfigured = Boolean(process.env.YOUTUBE_API_KEY?.trim());
+
+  let synced = 0;
+  let failed = 0;
+
+  for (const ch of channels.rows) {
+    try {
+      let stats;
+      if (apiKeyConfigured) {
+        stats = await fetchYouTubeChannelStatsByApiKey(ch.channel_id);
+      } else if (ch.oauth_token_encrypted) {
+        stats = await refreshYouTubeChannelStats({
+          channelId: ch.channel_id,
+          refreshTokenEncrypted: ch.oauth_token_encrypted,
+        });
+      } else {
+        // No API key and no stored refresh token — cannot re-sync this channel.
+        failed++;
+        continue;
+      }
+      await query(
+        `UPDATE youtube_channels
+         SET subscribers_count = $2, videos_count = $3, last_synced_at = NOW()
+         WHERE id = $1`,
+        [ch.id, stats.subscribersCount, stats.videosCount]
+      );
+      synced++;
+    } catch (err: any) {
+      console.error(
+        `[YouTube Resync] channel ${ch.channel_id} re-sync failed:`,
+        err?.message || err
+      );
+      failed++;
+    }
+  }
+
+  // Persist the run timestamp so the next invocation respects the 24h throttle.
+  await query(
+    `INSERT INTO system_settings (key, value_json, description)
+     VALUES ($1, $2::jsonb, 'Last successful YouTube channel statistics re-sync timestamp')
+     ON CONFLICT (key) DO UPDATE SET value_json = EXCLUDED.value_json, updated_at = NOW()`,
+    [YOUTUBE_RESYNC_SETTING_KEY, JSON.stringify({ value: new Date().toISOString() })]
+  );
+
+  if (synced > 0) {
+    console.log(`[YouTube Resync] synced ${synced} channel(s), ${failed} failed.`);
+  }
+  return { synced, failed, skipped: false };
 }
 
 /**

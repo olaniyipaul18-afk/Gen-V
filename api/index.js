@@ -940,6 +940,421 @@ async function getMonthlyProgress(userId, cycleMonth) {
   };
 }
 
+// server/lib/supabase.ts
+import { createClient } from "@supabase/supabase-js";
+import ws from "ws";
+var cachedAdminClient = null;
+var cachedAnonClient = null;
+function buildClientOptions() {
+  return {
+    auth: {
+      persistSession: false,
+      autoRefreshToken: false
+    },
+    realtime: { transport: ws }
+  };
+}
+function getSupabaseUrl() {
+  return process.env.SUPABASE_URL?.trim() || process.env.VITE_SUPABASE_URL?.trim() || process.env.NEXT_PUBLIC_SUPABASE_URL?.trim() || "";
+}
+function getSupabaseAnonKey() {
+  return process.env.SUPABASE_ANON_KEY?.trim() || process.env.VITE_SUPABASE_ANON_KEY?.trim() || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY?.trim() || "";
+}
+function getSupabaseServiceRoleKey() {
+  return process.env.SUPABASE_SERVICE_ROLE_KEY?.trim() || "";
+}
+function isSupabaseAuthConfigured() {
+  return Boolean(getSupabaseUrl() && getSupabaseAnonKey());
+}
+function isSupabaseStorageConfigured() {
+  return Boolean(getSupabaseUrl() && getSupabaseServiceRoleKey());
+}
+function getSupabaseAdminClient() {
+  const url = getSupabaseUrl();
+  const serviceKey = getSupabaseServiceRoleKey();
+  if (!url || !serviceKey) return null;
+  if (!cachedAdminClient) {
+    cachedAdminClient = createClient(url, serviceKey, buildClientOptions());
+  }
+  return cachedAdminClient;
+}
+function getSupabaseAnonClient() {
+  const url = getSupabaseUrl();
+  const anonKey = getSupabaseAnonKey();
+  if (!url || !anonKey) return null;
+  if (!cachedAnonClient) {
+    cachedAnonClient = createClient(url, anonKey, buildClientOptions());
+  }
+  return cachedAnonClient;
+}
+function getSupabaseInfrastructureStatus() {
+  return {
+    databaseConnected: isExternalDatabaseConfigured(),
+    supabaseUrlConfigured: Boolean(getSupabaseUrl()),
+    supabaseAuthConfigured: isSupabaseAuthConfigured(),
+    supabasePrivateStorageConfigured: isSupabaseStorageConfigured(),
+    receiptBucket: "payment-receipts"
+  };
+}
+
+// server/services/youtube.ts
+function isGoogleOAuthConfigured() {
+  return Boolean(
+    process.env.GOOGLE_CLIENT_ID?.trim() && process.env.GOOGLE_CLIENT_SECRET?.trim()
+  );
+}
+function resolveProductionOrigin(requestOrigin) {
+  const configured = process.env.PUBLIC_APP_URL?.trim() || process.env.APP_URL?.trim() || process.env.VITE_PUBLIC_APP_URL?.trim();
+  if (configured) {
+    return configured.replace(/\/+$/, "");
+  }
+  if (requestOrigin && requestOrigin.trim()) {
+    return requestOrigin.trim().replace(/\/+$/, "");
+  }
+  if (process.env.VERCEL_URL?.trim()) {
+    return `https://${process.env.VERCEL_URL.trim().replace(/^https?:\/\//, "").replace(/\/+$/, "")}`;
+  }
+  return "http://localhost:3000";
+}
+function resolveGoogleRedirectUri(requestOrigin) {
+  if (process.env.GOOGLE_REDIRECT_URI?.trim()) {
+    return process.env.GOOGLE_REDIRECT_URI.trim();
+  }
+  const base = resolveProductionOrigin(requestOrigin);
+  return `${base}/api/auth/google/callback`;
+}
+function getYouTubeIntegrationStatus() {
+  const hasApiKey = Boolean(process.env.YOUTUBE_API_KEY?.trim());
+  const hasDirectOAuth = isGoogleOAuthConfigured();
+  const hasSupabaseOAuth = isSupabaseAuthConfigured();
+  const oauthReady = hasDirectOAuth || hasSupabaseOAuth;
+  return {
+    youtubeDataApiConfigured: hasApiKey,
+    googleOAuthConfigured: hasDirectOAuth,
+    supabaseGoogleAuthConfigured: hasSupabaseOAuth,
+    activeMode: hasDirectOAuth ? "GOOGLE_OIDC_PKCE" : hasSupabaseOAuth ? "SUPABASE_GOOGLE_OAUTH" : "UNCONFIGURED",
+    summary: oauthReady ? "Real Google OAuth 2.0 (OpenID Connect + PKCE) and YouTube Data API v3 channel verification active." : "Awaiting production GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET (or SUPABASE_URL + SUPABASE_ANON_KEY with Google provider enabled)."
+  };
+}
+function buildGoogleOAuthUrl(params) {
+  const clientId = process.env.GOOGLE_CLIENT_ID?.trim();
+  if (!clientId || !process.env.GOOGLE_CLIENT_SECRET?.trim()) {
+    return null;
+  }
+  const redirectUri = resolveGoogleRedirectUri(params.requestOrigin);
+  const isYouTubeStep = params.intent === "verify_youtube";
+  const scopes = isYouTubeStep ? ["openid", "email", "profile", "https://www.googleapis.com/auth/youtube.readonly"] : ["openid", "email", "profile"];
+  const search = new URLSearchParams({
+    client_id: clientId,
+    redirect_uri: redirectUri,
+    response_type: "code",
+    scope: scopes.join(" "),
+    state: params.state,
+    nonce: params.nonce,
+    code_challenge: params.codeChallenge,
+    code_challenge_method: "S256",
+    include_granted_scopes: "true"
+  });
+  if (isYouTubeStep) {
+    search.set("access_type", "offline");
+    search.set("prompt", "consent");
+    if (params.loginHintEmail) {
+      search.set("login_hint", params.loginHintEmail);
+    }
+  } else {
+    search.set("prompt", "select_account");
+  }
+  return `https://accounts.google.com/o/oauth2/v2/auth?${search.toString()}`;
+}
+function decodeJwtPayloadUnsafe(jwtStr) {
+  try {
+    const parts = jwtStr.split(".");
+    if (parts.length !== 3) return null;
+    const raw = Buffer.from(parts[1], "base64url").toString("utf8");
+    return JSON.parse(raw);
+  } catch {
+    return null;
+  }
+}
+async function fetchAuthenticatedYouTubeChannel(accessToken) {
+  const ytUrl = new URL("https://www.googleapis.com/youtube/v3/channels");
+  ytUrl.searchParams.set("part", "id,snippet,statistics,status");
+  ytUrl.searchParams.set("mine", "true");
+  if (process.env.YOUTUBE_API_KEY?.trim()) {
+    ytUrl.searchParams.set("key", process.env.YOUTUBE_API_KEY.trim());
+  }
+  const ytResp = await fetch(ytUrl.toString(), {
+    headers: { Authorization: `Bearer ${accessToken}` },
+    signal: AbortSignal.timeout(1e4)
+  });
+  if (!ytResp.ok) {
+    const errBody = await ytResp.text().catch(() => "");
+    throw new Error(
+      `YouTube Data API v3 channel verification failed (HTTP ${ytResp.status}). Ensure YouTube Data API v3 is enabled in Google Cloud Console and youtube.readonly permission was granted.${errBody ? "" : ""}`
+    );
+  }
+  const ytJson = await ytResp.json();
+  const ch = ytJson.items?.[0];
+  if (!ch?.id) {
+    throw new Error(
+      "No accessible YouTube channel was found on the selected Google account. Please create a YouTube channel first or authorize the Google account that owns your channel."
+    );
+  }
+  const rawCustom = String(ch.snippet?.customUrl || "").trim();
+  const handle = rawCustom ? rawCustom.startsWith("@") ? rawCustom : `@${rawCustom}` : `@channel-${String(ch.id).slice(-6)}`;
+  return {
+    channelId: String(ch.id),
+    channelUrl: rawCustom ? `https://www.youtube.com/${handle}` : `https://www.youtube.com/channel/${ch.id}`,
+    channelName: String(ch.snippet?.title || "YouTube Channel").trim(),
+    channelHandle: handle,
+    description: String(ch.snippet?.description || "").trim(),
+    thumbnailUrl: ch.snippet?.thumbnails?.medium?.url || ch.snippet?.thumbnails?.default?.url || void 0,
+    subscribersCount: Math.max(0, Number(ch.statistics?.subscriberCount || 0)),
+    videosCount: Math.max(0, Number(ch.statistics?.videoCount || 0)),
+    viewsCount: Math.max(0, Number(ch.statistics?.viewCount || 0))
+  };
+}
+async function refreshYouTubeChannelStats(params) {
+  const clientId = process.env.GOOGLE_CLIENT_ID?.trim();
+  const clientSecret = process.env.GOOGLE_CLIENT_SECRET?.trim();
+  if (!clientId || !clientSecret) {
+    throw new Error("Google OAuth client credentials are not configured on the server.");
+  }
+  const refreshToken = decryptAtRest(params.refreshTokenEncrypted);
+  if (!refreshToken) {
+    throw new Error("No stored YouTube refresh token to re-sync from.");
+  }
+  const tokenResp = await fetch("https://oauth2.googleapis.com/token", {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({
+      client_id: clientId,
+      client_secret: clientSecret,
+      grant_type: "refresh_token",
+      refresh_token: refreshToken
+    }).toString(),
+    signal: AbortSignal.timeout(1e4)
+  });
+  if (!tokenResp.ok) {
+    const errBody = await tokenResp.text().catch(() => "");
+    throw new Error(`YouTube token refresh failed (${tokenResp.status}). ${errBody}`.trim());
+  }
+  const tokenData = await tokenResp.json();
+  const accessToken = String(tokenData.access_token || "");
+  if (!accessToken) {
+    throw new Error("YouTube token refresh did not return an access token.");
+  }
+  const statsUrl = `https://www.googleapis.com/youtube/v3/channels?part=statistics&id=${encodeURIComponent(params.channelId)}`;
+  const statsResp = await fetch(statsUrl, {
+    headers: { Authorization: `Bearer ${accessToken}` },
+    signal: AbortSignal.timeout(8e3)
+  });
+  if (!statsResp.ok) {
+    const errBody = await statsResp.text().catch(() => "");
+    throw new Error(`YouTube channel stats fetch failed (${statsResp.status}). ${errBody}`.trim());
+  }
+  const statsJson = await statsResp.json();
+  const item = statsJson.items?.[0];
+  if (!item?.id) {
+    throw new Error("YouTube channel not found or not accessible during re-sync.");
+  }
+  return {
+    channelId: String(item.id),
+    subscribersCount: Math.max(0, Number(item.statistics?.subscriberCount || 0)),
+    videosCount: Math.max(0, Number(item.statistics?.videoCount || 0))
+  };
+}
+async function fetchYouTubeChannelStatsByApiKey(channelId) {
+  const apiKey = process.env.YOUTUBE_API_KEY?.trim();
+  if (!apiKey) {
+    throw new Error("YouTube Data API v3 key (YOUTUBE_API_KEY) is not configured.");
+  }
+  const url = new URL("https://www.googleapis.com/youtube/v3/channels");
+  url.searchParams.set("part", "statistics");
+  url.searchParams.set("id", channelId);
+  url.searchParams.set("key", apiKey);
+  const resp = await fetch(url.toString(), { signal: AbortSignal.timeout(8e3) });
+  if (!resp.ok) {
+    const errBody = await resp.text().catch(() => "");
+    throw new Error(
+      `YouTube channel stats fetch failed (${resp.status}). ${errBody}`.trim()
+    );
+  }
+  const json = await resp.json();
+  const item = json.items?.[0];
+  if (!item?.id) {
+    throw new Error("YouTube channel not found or not accessible via API key.");
+  }
+  return {
+    channelId: String(item.id),
+    subscribersCount: Math.max(0, Number(item.statistics?.subscriberCount || 0)),
+    videosCount: Math.max(0, Number(item.statistics?.videoCount || 0))
+  };
+}
+async function exchangeGoogleOAuthCode(params) {
+  const clientId = process.env.GOOGLE_CLIENT_ID?.trim();
+  const clientSecret = process.env.GOOGLE_CLIENT_SECRET?.trim();
+  if (!clientId || !clientSecret) {
+    throw new Error("Google OAuth client credentials are not configured on the server.");
+  }
+  const redirectUri = resolveGoogleRedirectUri(params.requestOrigin);
+  const body = new URLSearchParams({
+    code: params.code,
+    client_id: clientId,
+    client_secret: clientSecret,
+    redirect_uri: redirectUri,
+    grant_type: "authorization_code",
+    code_verifier: params.codeVerifier
+  });
+  const tokenResp = await fetch("https://oauth2.googleapis.com/token", {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: body.toString(),
+    signal: AbortSignal.timeout(1e4)
+  });
+  if (!tokenResp.ok) {
+    throw new Error(
+      "Google OAuth authorization code exchange failed. Please initiate Google sign-in again."
+    );
+  }
+  const tokenData = await tokenResp.json();
+  const accessToken = String(tokenData.access_token || "");
+  const idToken = String(tokenData.id_token || "");
+  const refreshToken = String(tokenData.refresh_token || "");
+  const grantedScope = String(tokenData.scope || "openid email profile");
+  if (!accessToken || !idToken) {
+    throw new Error("Google OAuth response did not include required OpenID Connect tokens.");
+  }
+  const idClaims = decodeJwtPayloadUnsafe(idToken);
+  if (!idClaims) {
+    throw new Error("Invalid OpenID Connect ID token format.");
+  }
+  const validIssuers = ["https://accounts.google.com", "accounts.google.com"];
+  if (!validIssuers.includes(String(idClaims.iss || ""))) {
+    throw new Error("OpenID Connect token issuer mismatch.");
+  }
+  if (String(idClaims.aud || "") !== clientId) {
+    throw new Error("OpenID Connect token audience mismatch.");
+  }
+  if (Number(idClaims.exp || 0) * 1e3 < Date.now() - 3e4) {
+    throw new Error("OpenID Connect ID token has expired.");
+  }
+  if (params.expectedNonce && String(idClaims.nonce || "") !== params.expectedNonce) {
+    throw new Error("OpenID Connect nonce verification failed.");
+  }
+  const userResp = await fetch("https://openidconnect.googleapis.com/v1/userinfo", {
+    headers: { Authorization: `Bearer ${accessToken}` },
+    signal: AbortSignal.timeout(8e3)
+  });
+  if (!userResp.ok) {
+    throw new Error("Could not retrieve verified Google OpenID profile.");
+  }
+  const profile = await userResp.json();
+  const googleId = String(profile.sub || idClaims.sub || "").trim();
+  const email = String(profile.email || idClaims.email || "").trim().toLowerCase();
+  const emailVerified = Boolean(profile.email_verified ?? idClaims.email_verified ?? false);
+  const fullName = String(profile.name || email.split("@")[0] || "Creator").trim();
+  if (!googleId || !email) {
+    throw new Error("Google account did not return a verified subject ID and email address.");
+  }
+  if (!emailVerified) {
+    throw new Error("Your Google account email address must be verified before signing in.");
+  }
+  let youtubeChannel;
+  if (params.requireYouTubeChannel) {
+    if (!grantedScope.includes("youtube")) {
+      throw new Error(
+        "YouTube read-only permission was not granted. Please approve YouTube channel access on the Google consent screen to verify your channel."
+      );
+    }
+    youtubeChannel = await fetchAuthenticatedYouTubeChannel(accessToken);
+  }
+  return {
+    googleId,
+    email,
+    emailVerified,
+    fullName,
+    avatarUrl: profile.picture || idClaims.picture || void 0,
+    scopesGranted: grantedScope,
+    oauthTokenEncrypted: encryptAtRest(accessToken),
+    refreshTokenEncrypted: refreshToken ? encryptAtRest(refreshToken) : null,
+    youtubeChannel
+  };
+}
+function parseChannelInput(raw) {
+  const trimmed = raw.trim();
+  const handleMatch = trimmed.match(/@([a-zA-Z0-9_.-]+)/);
+  const channelIdMatch = trimmed.match(/channel\/(UC[a-zA-Z0-9_-]{20,})/);
+  if (channelIdMatch) {
+    return { channelId: channelIdMatch[1] };
+  }
+  if (handleMatch) {
+    return { handle: `@${handleMatch[1]}` };
+  }
+  if (/^UC[a-zA-Z0-9_-]{20,}$/.test(trimmed)) {
+    return { channelId: trimmed };
+  }
+  const slug = trimmed.replace(/^https?:\/\/(www\.)?youtube\.com\/?/i, "").replace(/\s+/g, "");
+  return { handle: slug.startsWith("@") ? slug : `@${slug}` };
+}
+async function lookupYouTubeChannel(rawInput) {
+  const apiKey = process.env.YOUTUBE_API_KEY?.trim();
+  if (!apiKey) {
+    throw new Error(
+      "YouTube Data API v3 key (YOUTUBE_API_KEY) is not configured on the server."
+    );
+  }
+  const parsed = parseChannelInput(rawInput);
+  const url = new URL("https://www.googleapis.com/youtube/v3/channels");
+  url.searchParams.set("part", "id,snippet,statistics");
+  url.searchParams.set("key", apiKey);
+  if (parsed.channelId) {
+    url.searchParams.set("id", parsed.channelId);
+  } else if (parsed.handle) {
+    url.searchParams.set("forHandle", parsed.handle);
+  }
+  const resp = await fetch(url.toString(), { signal: AbortSignal.timeout(8e3) });
+  if (!resp.ok) {
+    throw new Error("YouTube Data API v3 channel lookup request failed.");
+  }
+  const json = await resp.json();
+  const item = json.items?.[0];
+  if (!item?.id) {
+    throw new Error("No public YouTube channel matched that URL or handle.");
+  }
+  const customUrl = String(item.snippet?.customUrl || "");
+  const handle = customUrl ? customUrl.startsWith("@") ? customUrl : `@${customUrl}` : parsed.handle || `@channel-${String(item.id).slice(-6)}`;
+  return {
+    found: true,
+    source: "YOUTUBE_DATA_API_V3",
+    channelId: String(item.id),
+    channelUrl: customUrl ? `https://www.youtube.com/${handle}` : `https://www.youtube.com/channel/${item.id}`,
+    channelName: String(item.snippet?.title || handle),
+    channelHandle: handle,
+    description: String(item.snippet?.description || ""),
+    thumbnailUrl: item.snippet?.thumbnails?.medium?.url,
+    subscribersCount: Number(item.statistics?.subscriberCount || 0),
+    videosCount: Number(item.statistics?.videoCount || 0),
+    viewsCount: Number(item.statistics?.viewCount || 0),
+    note: "Fetched live via YouTube Data API v3."
+  };
+}
+async function verifyCentralYouTubeSubscription(params) {
+  if (!params.openedChannel) {
+    return {
+      verified: false,
+      method: "CENTRAL_SYSTEM_VERIFIED",
+      auditNote: "Channel link not opened yet.",
+      errorMessage: "Please open the assigned YouTube channel first before confirming your discovery check-in."
+    };
+  }
+  return {
+    verified: true,
+    method: "CENTRAL_SYSTEM_VERIFIED",
+    auditNote: "Verified centrally via GEN V Discovery Engine."
+  };
+}
+
 // server/services/engine.ts
 async function getRootPrimaryAccountId(userId) {
   const res = await query(
@@ -1314,6 +1729,68 @@ async function recordGenVAcquiredSubscribers(userId, count = 1) {
   const targetSubs = Math.max(0, Number(row?.target_subscribers ?? 1e3));
   await syncMilestonesAndRank(userId, genvAcquired);
   return { genvAcquired, targetSubs };
+}
+var YOUTUBE_RESYNC_INTERVAL_MS = 24 * 60 * 60 * 1e3;
+var YOUTUBE_RESYNC_SETTING_KEY = "youtube_stats_last_resync_at";
+async function resyncYouTubeChannelStats(force = false) {
+  const lastRunRes = await query(
+    `SELECT value_json FROM system_settings WHERE key = $1`,
+    [YOUTUBE_RESYNC_SETTING_KEY]
+  );
+  const lastRunIso = lastRunRes.rows[0]?.value_json?.value;
+  const lastRunMs = lastRunIso ? Date.parse(String(lastRunIso)) : 0;
+  if (!force && lastRunMs > 0 && Date.now() - lastRunMs < YOUTUBE_RESYNC_INTERVAL_MS) {
+    return { synced: 0, failed: 0, skipped: true };
+  }
+  const channels = await query(
+    `SELECT id, channel_id, oauth_token_encrypted
+     FROM youtube_channels
+     WHERE google_oauth_verified = TRUE
+       AND channel_id IS NOT NULL
+     ORDER BY id ASC`
+  );
+  const apiKeyConfigured = Boolean(process.env.YOUTUBE_API_KEY?.trim());
+  let synced = 0;
+  let failed = 0;
+  for (const ch of channels.rows) {
+    try {
+      let stats;
+      if (apiKeyConfigured) {
+        stats = await fetchYouTubeChannelStatsByApiKey(ch.channel_id);
+      } else if (ch.oauth_token_encrypted) {
+        stats = await refreshYouTubeChannelStats({
+          channelId: ch.channel_id,
+          refreshTokenEncrypted: ch.oauth_token_encrypted
+        });
+      } else {
+        failed++;
+        continue;
+      }
+      await query(
+        `UPDATE youtube_channels
+         SET subscribers_count = $2, videos_count = $3, last_synced_at = NOW()
+         WHERE id = $1`,
+        [ch.id, stats.subscribersCount, stats.videosCount]
+      );
+      synced++;
+    } catch (err) {
+      console.error(
+        `[YouTube Resync] channel ${ch.channel_id} re-sync failed:`,
+        err?.message || err
+      );
+      failed++;
+    }
+  }
+  await query(
+    `INSERT INTO system_settings (key, value_json, description)
+     VALUES ($1, $2::jsonb, 'Last successful YouTube channel statistics re-sync timestamp')
+     ON CONFLICT (key) DO UPDATE SET value_json = EXCLUDED.value_json, updated_at = NOW()`,
+    [YOUTUBE_RESYNC_SETTING_KEY, JSON.stringify({ value: (/* @__PURE__ */ new Date()).toISOString() })]
+  );
+  if (synced > 0) {
+    console.log(`[YouTube Resync] synced ${synced} channel(s), ${failed} failed.`);
+  }
+  return { synced, failed, skipped: false };
 }
 async function finalizeReferralIfEligible(referredUserId) {
   const refCfg = await getReferralConfig();
@@ -3058,348 +3535,8 @@ import { Router } from "express";
 import crypto2 from "node:crypto";
 import bcrypt from "bcryptjs";
 
-// server/lib/supabase.ts
-import { createClient } from "@supabase/supabase-js";
-import ws from "ws";
-var cachedAdminClient = null;
-var cachedAnonClient = null;
-function buildClientOptions() {
-  return {
-    auth: {
-      persistSession: false,
-      autoRefreshToken: false
-    },
-    realtime: { transport: ws }
-  };
-}
-function getSupabaseUrl() {
-  return process.env.SUPABASE_URL?.trim() || process.env.VITE_SUPABASE_URL?.trim() || process.env.NEXT_PUBLIC_SUPABASE_URL?.trim() || "";
-}
-function getSupabaseAnonKey() {
-  return process.env.SUPABASE_ANON_KEY?.trim() || process.env.VITE_SUPABASE_ANON_KEY?.trim() || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY?.trim() || "";
-}
-function getSupabaseServiceRoleKey() {
-  return process.env.SUPABASE_SERVICE_ROLE_KEY?.trim() || "";
-}
-function isSupabaseAuthConfigured() {
-  return Boolean(getSupabaseUrl() && getSupabaseAnonKey());
-}
-function isSupabaseStorageConfigured() {
-  return Boolean(getSupabaseUrl() && getSupabaseServiceRoleKey());
-}
-function getSupabaseAdminClient() {
-  const url = getSupabaseUrl();
-  const serviceKey = getSupabaseServiceRoleKey();
-  if (!url || !serviceKey) return null;
-  if (!cachedAdminClient) {
-    cachedAdminClient = createClient(url, serviceKey, buildClientOptions());
-  }
-  return cachedAdminClient;
-}
-function getSupabaseAnonClient() {
-  const url = getSupabaseUrl();
-  const anonKey = getSupabaseAnonKey();
-  if (!url || !anonKey) return null;
-  if (!cachedAnonClient) {
-    cachedAnonClient = createClient(url, anonKey, buildClientOptions());
-  }
-  return cachedAnonClient;
-}
-function getSupabaseInfrastructureStatus() {
-  return {
-    databaseConnected: isExternalDatabaseConfigured(),
-    supabaseUrlConfigured: Boolean(getSupabaseUrl()),
-    supabaseAuthConfigured: isSupabaseAuthConfigured(),
-    supabasePrivateStorageConfigured: isSupabaseStorageConfigured(),
-    receiptBucket: "payment-receipts"
-  };
-}
-
 // server/services/email.ts
 import nodemailer from "nodemailer";
-
-// server/services/youtube.ts
-function isGoogleOAuthConfigured() {
-  return Boolean(
-    process.env.GOOGLE_CLIENT_ID?.trim() && process.env.GOOGLE_CLIENT_SECRET?.trim()
-  );
-}
-function resolveProductionOrigin(requestOrigin) {
-  const configured = process.env.PUBLIC_APP_URL?.trim() || process.env.APP_URL?.trim() || process.env.VITE_PUBLIC_APP_URL?.trim();
-  if (configured) {
-    return configured.replace(/\/+$/, "");
-  }
-  if (requestOrigin && requestOrigin.trim()) {
-    return requestOrigin.trim().replace(/\/+$/, "");
-  }
-  if (process.env.VERCEL_URL?.trim()) {
-    return `https://${process.env.VERCEL_URL.trim().replace(/^https?:\/\//, "").replace(/\/+$/, "")}`;
-  }
-  return "http://localhost:3000";
-}
-function resolveGoogleRedirectUri(requestOrigin) {
-  if (process.env.GOOGLE_REDIRECT_URI?.trim()) {
-    return process.env.GOOGLE_REDIRECT_URI.trim();
-  }
-  const base = resolveProductionOrigin(requestOrigin);
-  return `${base}/api/auth/google/callback`;
-}
-function getYouTubeIntegrationStatus() {
-  const hasApiKey = Boolean(process.env.YOUTUBE_API_KEY?.trim());
-  const hasDirectOAuth = isGoogleOAuthConfigured();
-  const hasSupabaseOAuth = isSupabaseAuthConfigured();
-  const oauthReady = hasDirectOAuth || hasSupabaseOAuth;
-  return {
-    youtubeDataApiConfigured: hasApiKey,
-    googleOAuthConfigured: hasDirectOAuth,
-    supabaseGoogleAuthConfigured: hasSupabaseOAuth,
-    activeMode: hasDirectOAuth ? "GOOGLE_OIDC_PKCE" : hasSupabaseOAuth ? "SUPABASE_GOOGLE_OAUTH" : "UNCONFIGURED",
-    summary: oauthReady ? "Real Google OAuth 2.0 (OpenID Connect + PKCE) and YouTube Data API v3 channel verification active." : "Awaiting production GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET (or SUPABASE_URL + SUPABASE_ANON_KEY with Google provider enabled)."
-  };
-}
-function buildGoogleOAuthUrl(params) {
-  const clientId = process.env.GOOGLE_CLIENT_ID?.trim();
-  if (!clientId || !process.env.GOOGLE_CLIENT_SECRET?.trim()) {
-    return null;
-  }
-  const redirectUri = resolveGoogleRedirectUri(params.requestOrigin);
-  const isYouTubeStep = params.intent === "verify_youtube";
-  const scopes = isYouTubeStep ? ["openid", "email", "profile", "https://www.googleapis.com/auth/youtube.readonly"] : ["openid", "email", "profile"];
-  const search = new URLSearchParams({
-    client_id: clientId,
-    redirect_uri: redirectUri,
-    response_type: "code",
-    scope: scopes.join(" "),
-    state: params.state,
-    nonce: params.nonce,
-    code_challenge: params.codeChallenge,
-    code_challenge_method: "S256",
-    include_granted_scopes: "true"
-  });
-  if (isYouTubeStep) {
-    search.set("access_type", "offline");
-    search.set("prompt", "consent");
-    if (params.loginHintEmail) {
-      search.set("login_hint", params.loginHintEmail);
-    }
-  } else {
-    search.set("prompt", "select_account");
-  }
-  return `https://accounts.google.com/o/oauth2/v2/auth?${search.toString()}`;
-}
-function decodeJwtPayloadUnsafe(jwtStr) {
-  try {
-    const parts = jwtStr.split(".");
-    if (parts.length !== 3) return null;
-    const raw = Buffer.from(parts[1], "base64url").toString("utf8");
-    return JSON.parse(raw);
-  } catch {
-    return null;
-  }
-}
-async function fetchAuthenticatedYouTubeChannel(accessToken) {
-  const ytUrl = new URL("https://www.googleapis.com/youtube/v3/channels");
-  ytUrl.searchParams.set("part", "id,snippet,statistics,status");
-  ytUrl.searchParams.set("mine", "true");
-  if (process.env.YOUTUBE_API_KEY?.trim()) {
-    ytUrl.searchParams.set("key", process.env.YOUTUBE_API_KEY.trim());
-  }
-  const ytResp = await fetch(ytUrl.toString(), {
-    headers: { Authorization: `Bearer ${accessToken}` },
-    signal: AbortSignal.timeout(1e4)
-  });
-  if (!ytResp.ok) {
-    const errBody = await ytResp.text().catch(() => "");
-    throw new Error(
-      `YouTube Data API v3 channel verification failed (HTTP ${ytResp.status}). Ensure YouTube Data API v3 is enabled in Google Cloud Console and youtube.readonly permission was granted.${errBody ? "" : ""}`
-    );
-  }
-  const ytJson = await ytResp.json();
-  const ch = ytJson.items?.[0];
-  if (!ch?.id) {
-    throw new Error(
-      "No accessible YouTube channel was found on the selected Google account. Please create a YouTube channel first or authorize the Google account that owns your channel."
-    );
-  }
-  const rawCustom = String(ch.snippet?.customUrl || "").trim();
-  const handle = rawCustom ? rawCustom.startsWith("@") ? rawCustom : `@${rawCustom}` : `@channel-${String(ch.id).slice(-6)}`;
-  return {
-    channelId: String(ch.id),
-    channelUrl: rawCustom ? `https://www.youtube.com/${handle}` : `https://www.youtube.com/channel/${ch.id}`,
-    channelName: String(ch.snippet?.title || "YouTube Channel").trim(),
-    channelHandle: handle,
-    description: String(ch.snippet?.description || "").trim(),
-    thumbnailUrl: ch.snippet?.thumbnails?.medium?.url || ch.snippet?.thumbnails?.default?.url || void 0,
-    subscribersCount: Math.max(0, Number(ch.statistics?.subscriberCount || 0)),
-    videosCount: Math.max(0, Number(ch.statistics?.videoCount || 0)),
-    viewsCount: Math.max(0, Number(ch.statistics?.viewCount || 0))
-  };
-}
-async function exchangeGoogleOAuthCode(params) {
-  const clientId = process.env.GOOGLE_CLIENT_ID?.trim();
-  const clientSecret = process.env.GOOGLE_CLIENT_SECRET?.trim();
-  if (!clientId || !clientSecret) {
-    throw new Error("Google OAuth client credentials are not configured on the server.");
-  }
-  const redirectUri = resolveGoogleRedirectUri(params.requestOrigin);
-  const body = new URLSearchParams({
-    code: params.code,
-    client_id: clientId,
-    client_secret: clientSecret,
-    redirect_uri: redirectUri,
-    grant_type: "authorization_code",
-    code_verifier: params.codeVerifier
-  });
-  const tokenResp = await fetch("https://oauth2.googleapis.com/token", {
-    method: "POST",
-    headers: { "Content-Type": "application/x-www-form-urlencoded" },
-    body: body.toString(),
-    signal: AbortSignal.timeout(1e4)
-  });
-  if (!tokenResp.ok) {
-    throw new Error(
-      "Google OAuth authorization code exchange failed. Please initiate Google sign-in again."
-    );
-  }
-  const tokenData = await tokenResp.json();
-  const accessToken = String(tokenData.access_token || "");
-  const idToken = String(tokenData.id_token || "");
-  const refreshToken = String(tokenData.refresh_token || "");
-  const grantedScope = String(tokenData.scope || "openid email profile");
-  if (!accessToken || !idToken) {
-    throw new Error("Google OAuth response did not include required OpenID Connect tokens.");
-  }
-  const idClaims = decodeJwtPayloadUnsafe(idToken);
-  if (!idClaims) {
-    throw new Error("Invalid OpenID Connect ID token format.");
-  }
-  const validIssuers = ["https://accounts.google.com", "accounts.google.com"];
-  if (!validIssuers.includes(String(idClaims.iss || ""))) {
-    throw new Error("OpenID Connect token issuer mismatch.");
-  }
-  if (String(idClaims.aud || "") !== clientId) {
-    throw new Error("OpenID Connect token audience mismatch.");
-  }
-  if (Number(idClaims.exp || 0) * 1e3 < Date.now() - 3e4) {
-    throw new Error("OpenID Connect ID token has expired.");
-  }
-  if (params.expectedNonce && String(idClaims.nonce || "") !== params.expectedNonce) {
-    throw new Error("OpenID Connect nonce verification failed.");
-  }
-  const userResp = await fetch("https://openidconnect.googleapis.com/v1/userinfo", {
-    headers: { Authorization: `Bearer ${accessToken}` },
-    signal: AbortSignal.timeout(8e3)
-  });
-  if (!userResp.ok) {
-    throw new Error("Could not retrieve verified Google OpenID profile.");
-  }
-  const profile = await userResp.json();
-  const googleId = String(profile.sub || idClaims.sub || "").trim();
-  const email = String(profile.email || idClaims.email || "").trim().toLowerCase();
-  const emailVerified = Boolean(profile.email_verified ?? idClaims.email_verified ?? false);
-  const fullName = String(profile.name || email.split("@")[0] || "Creator").trim();
-  if (!googleId || !email) {
-    throw new Error("Google account did not return a verified subject ID and email address.");
-  }
-  if (!emailVerified) {
-    throw new Error("Your Google account email address must be verified before signing in.");
-  }
-  let youtubeChannel;
-  if (params.requireYouTubeChannel) {
-    if (!grantedScope.includes("youtube")) {
-      throw new Error(
-        "YouTube read-only permission was not granted. Please approve YouTube channel access on the Google consent screen to verify your channel."
-      );
-    }
-    youtubeChannel = await fetchAuthenticatedYouTubeChannel(accessToken);
-  }
-  return {
-    googleId,
-    email,
-    emailVerified,
-    fullName,
-    avatarUrl: profile.picture || idClaims.picture || void 0,
-    scopesGranted: grantedScope,
-    oauthTokenEncrypted: encryptAtRest(accessToken),
-    refreshTokenEncrypted: refreshToken ? encryptAtRest(refreshToken) : null,
-    youtubeChannel
-  };
-}
-function parseChannelInput(raw) {
-  const trimmed = raw.trim();
-  const handleMatch = trimmed.match(/@([a-zA-Z0-9_.-]+)/);
-  const channelIdMatch = trimmed.match(/channel\/(UC[a-zA-Z0-9_-]{20,})/);
-  if (channelIdMatch) {
-    return { channelId: channelIdMatch[1] };
-  }
-  if (handleMatch) {
-    return { handle: `@${handleMatch[1]}` };
-  }
-  if (/^UC[a-zA-Z0-9_-]{20,}$/.test(trimmed)) {
-    return { channelId: trimmed };
-  }
-  const slug = trimmed.replace(/^https?:\/\/(www\.)?youtube\.com\/?/i, "").replace(/\s+/g, "");
-  return { handle: slug.startsWith("@") ? slug : `@${slug}` };
-}
-async function lookupYouTubeChannel(rawInput) {
-  const apiKey = process.env.YOUTUBE_API_KEY?.trim();
-  if (!apiKey) {
-    throw new Error(
-      "YouTube Data API v3 key (YOUTUBE_API_KEY) is not configured on the server."
-    );
-  }
-  const parsed = parseChannelInput(rawInput);
-  const url = new URL("https://www.googleapis.com/youtube/v3/channels");
-  url.searchParams.set("part", "id,snippet,statistics");
-  url.searchParams.set("key", apiKey);
-  if (parsed.channelId) {
-    url.searchParams.set("id", parsed.channelId);
-  } else if (parsed.handle) {
-    url.searchParams.set("forHandle", parsed.handle);
-  }
-  const resp = await fetch(url.toString(), { signal: AbortSignal.timeout(8e3) });
-  if (!resp.ok) {
-    throw new Error("YouTube Data API v3 channel lookup request failed.");
-  }
-  const json = await resp.json();
-  const item = json.items?.[0];
-  if (!item?.id) {
-    throw new Error("No public YouTube channel matched that URL or handle.");
-  }
-  const customUrl = String(item.snippet?.customUrl || "");
-  const handle = customUrl ? customUrl.startsWith("@") ? customUrl : `@${customUrl}` : parsed.handle || `@channel-${String(item.id).slice(-6)}`;
-  return {
-    found: true,
-    source: "YOUTUBE_DATA_API_V3",
-    channelId: String(item.id),
-    channelUrl: customUrl ? `https://www.youtube.com/${handle}` : `https://www.youtube.com/channel/${item.id}`,
-    channelName: String(item.snippet?.title || handle),
-    channelHandle: handle,
-    description: String(item.snippet?.description || ""),
-    thumbnailUrl: item.snippet?.thumbnails?.medium?.url,
-    subscribersCount: Number(item.statistics?.subscriberCount || 0),
-    videosCount: Number(item.statistics?.videoCount || 0),
-    viewsCount: Number(item.statistics?.viewCount || 0),
-    note: "Fetched live via YouTube Data API v3."
-  };
-}
-async function verifyCentralYouTubeSubscription(params) {
-  if (!params.openedChannel) {
-    return {
-      verified: false,
-      method: "CENTRAL_SYSTEM_VERIFIED",
-      auditNote: "Channel link not opened yet.",
-      errorMessage: "Please open the assigned YouTube channel first before confirming your discovery check-in."
-    };
-  }
-  return {
-    verified: true,
-    method: "CENTRAL_SYSTEM_VERIFIED",
-    auditNote: "Verified centrally via GEN V Discovery Engine."
-  };
-}
-
-// server/services/email.ts
 var capturedEmails = [];
 function escapeHtml(raw) {
   return String(raw || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
@@ -6823,6 +6960,9 @@ creatorRouter.get("/dashboard", requireActiveSubscription, async (req, res) => {
   const userId = req.user.id;
   const rlsRole = getHighestRoleForRls(req.user.roles);
   await ensureAutonomousEngineTick(false);
+  resyncYouTubeChannelStats().catch(
+    (e) => console.error("[GEN V YouTube Resync Error]:", e?.message || e)
+  );
   if (req.user.onboardingCompleted) {
     await assignCreatorToOptimalPod(userId);
     await ensureMonthlyScheduleForMember(userId);
@@ -11231,6 +11371,7 @@ async function ensureBackendReady() {
       await seedDatabaseIfEmpty();
       await ensureUpgradesAndFounderAccounts();
       await ensureAutonomousEngineTick(false);
+      await resyncYouTubeChannelStats();
     })();
     bootPromise.catch(() => {
       bootPromise = null;

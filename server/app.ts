@@ -4,7 +4,7 @@ import cookieParser from 'cookie-parser';
 import { initializeDatabase } from './db/client.js';
 import { ensureUpgradesAndFounderAccounts, seedDatabaseIfEmpty } from './db/seed.js';
 import { attachUserIfPresent } from './middleware/auth.js';
-import { ensureAutonomousEngineTick } from './services/engine.js';
+import { ensureAutonomousEngineTick, resyncYouTubeChannelStats } from './services/engine.js';
 import { authRouter } from './routes/auth.js';
 import { onboardingRouter } from './routes/onboarding.js';
 import { creatorRouter } from './routes/creator.js';
@@ -22,6 +22,10 @@ export async function ensureBackendReady(): Promise<void> {
       await seedDatabaseIfEmpty();
       await ensureUpgradesAndFounderAccounts();
       await ensureAutonomousEngineTick(false);
+      // Re-sync verified YouTube channels' live stats (subscribers + videos).
+      // Independent of the GEN V activity hold; throttled to ~daily via a
+      // persisted timestamp so it runs on cold starts without burning quota.
+      await resyncYouTubeChannelStats();
     })();
     // If boot fails (e.g. a transient cold-start DB error on serverless), do NOT
     // cache the rejection: reset bootPromise so the next request retries instead of
