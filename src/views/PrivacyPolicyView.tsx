@@ -69,7 +69,7 @@ export function PrivacyPolicyView({ theme, onToggleTheme }: PrivacyPolicyProps) 
             <p>
               Gen V ("GEN V", "we", "our", or "us") is a creator community and growth operating
               system for YouTube creators. We help creators stay consistent, grow their channels
-              through genuine peer discovery, and track their growth over a 360-day cycle.
+              through genuine peer discovery, and track their growth over a 365-day cycle.
             </p>
             <p>
               This Privacy Policy explains what information GEN V collects, how we use it, how we

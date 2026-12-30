@@ -217,7 +217,7 @@ export async function getSystemConfig() {
     tribeTargetMembers: Number(map.tribe_target_members?.value ?? 1000),
     tribeEnrolledCap: Number(map.tribe_enrolled_cap?.value ?? 1200),
     monthlyFeeNgn: Number(map.monthly_fee_ngn?.value ?? 1000),
-    cycleDays: Number(map.cycle_days?.value ?? 360),
+    cycleDays: Number(map.cycle_days?.value ?? 365),
     auditIntervalDays: Number(map.audit_interval_days?.value ?? 90),
     activitiesFrozen,
     earlyAccessPaymentLimit: Number(map.early_access_payment_limit?.value ?? 50),

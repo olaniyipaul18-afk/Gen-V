@@ -1448,7 +1448,7 @@ async function getSystemConfig() {
     tribeTargetMembers: Number(map.tribe_target_members?.value ?? 1e3),
     tribeEnrolledCap: Number(map.tribe_enrolled_cap?.value ?? 1200),
     monthlyFeeNgn: Number(map.monthly_fee_ngn?.value ?? 1e3),
-    cycleDays: Number(map.cycle_days?.value ?? 360),
+    cycleDays: Number(map.cycle_days?.value ?? 365),
     auditIntervalDays: Number(map.audit_interval_days?.value ?? 90),
     activitiesFrozen,
     earlyAccessPaymentLimit: Number(map.early_access_payment_limit?.value ?? 50)
@@ -6555,7 +6555,7 @@ onboardingRouter.post("/onboarding/step", requireAuth, async (req, res) => {
          baseline_videos_count, genv_subscribers_acquired,
          monthly_upload_goal, target_date, updated_at
        )
-       VALUES ($1, $2, 1000, $3, 0, 4, CURRENT_DATE + INTERVAL '360 days', NOW())
+       VALUES ($1, $2, 1000, $3, 0, 4, CURRENT_DATE + INTERVAL '365 days', NOW())
        ON CONFLICT (user_id) DO UPDATE SET
          baseline_subscribers = EXCLUDED.baseline_subscribers,
          baseline_videos_count = EXCLUDED.baseline_videos_count,
@@ -6620,7 +6620,7 @@ onboardingRouter.post("/onboarding/step", requireAuth, async (req, res) => {
       `UPDATE creator_goals
        SET target_subscribers = 1000,
            monthly_upload_goal = $2,
-           target_date = CURRENT_DATE + INTERVAL '360 days',
+           target_date = CURRENT_DATE + INTERVAL '365 days',
            updated_at = NOW()
        WHERE user_id = $1`,
       [userId, freq]
@@ -6628,7 +6628,7 @@ onboardingRouter.post("/onboarding/step", requireAuth, async (req, res) => {
     await query(
       `UPDATE creator_profiles
        SET posting_frequency_monthly = $2,
-           target_completion_date = CURRENT_DATE + INTERVAL '360 days',
+           target_completion_date = CURRENT_DATE + INTERVAL '365 days',
            updated_at = NOW()
        WHERE user_id = $1`,
       [userId, freq]

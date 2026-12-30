@@ -128,7 +128,7 @@ export function OnboardingWizard({
       : '0'
   );
 
-  // Step 5 — 360-Day Growth Goal
+  // Step 5 — 365-Day Growth Goal
   // The 1,000-subscriber goal is a fixed GEN V programme milestone, NOT user-configurable.
   const [targetSubscribers, setTargetSubscribers] = useState<string>('1000');
   const [postingFrequencyMonthly, setPostingFrequencyMonthly] = useState<string>('4');
@@ -1402,23 +1402,23 @@ export function OnboardingWizard({
           </form>
         )}
 
-        {/* STEP 5: 360-Day Growth Goal & Finish */}
+        {/* STEP 5: 365-Day Growth Goal & Finish */}
         {step === 5 && !awaitingApproval && (
           <form
             onSubmit={handleCompleteStep5}
             className="p-6 rounded-2xl border border-slate-800 bg-[#11131C] space-y-5 studio-surface"
           >
             <div>
-              <h2 className="text-lg font-bold">Step 5: 360-Day Growth Goal &amp; Finish</h2>
+              <h2 className="text-lg font-bold">Step 5: 365-Day Growth Goal &amp; Finish</h2>
               <p className="text-xs text-slate-400 mt-0.5">
-                Set your 360-day subscriber goal and monthly upload commitment to complete your GEN V onboarding.
+                Set your 365-day subscriber goal and monthly upload commitment to complete your GEN V onboarding.
               </p>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
                 <label className="block text-xs font-semibold text-slate-300 mb-1">
-                  360-Day Subscriber Goal
+                  365-Day Subscriber Goal
                 </label>
                 <input
                   type="number"

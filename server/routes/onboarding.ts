@@ -417,7 +417,7 @@ onboardingRouter.get('/payments/:submissionId/receipt', requireAuth, async (req,
  *   Step 2: Subscription Plan & Bank Transfer Receipt Upload -> Without payment receipt, cannot proceed to Step 3; once submitted (even while awaiting approval), unlocks Step 3
  *   Step 3: Google Identity & YouTube Data API v3 Channel Ownership Verification -> Strictly blocks Step 4 until verified; unlocks Step 4 once verified
  *   Step 4: Starting Baseline (Current Subscribers & Published Video Count) -> Unlocks Step 5 once saved
- *   Step 5: 360-Day Growth Goal & Finalize Setup -> Sends Welcome + Awaiting Approval email and holds login/dashboard access until Founder approves payment!
+ *   Step 5: 365-Day Growth Goal & Finalize Setup -> Sends Welcome + Awaiting Approval email and holds login/dashboard access until Founder approves payment!
  */
 onboardingRouter.post('/onboarding/step', requireAuth, async (req, res) => {
   const userId = req.user!.id;
@@ -795,7 +795,7 @@ onboardingRouter.post('/onboarding/step', requireAuth, async (req, res) => {
          baseline_videos_count, genv_subscribers_acquired,
          monthly_upload_goal, target_date, updated_at
        )
-       VALUES ($1, $2, 1000, $3, 0, 4, CURRENT_DATE + INTERVAL '360 days', NOW())
+       VALUES ($1, $2, 1000, $3, 0, 4, CURRENT_DATE + INTERVAL '365 days', NOW())
        ON CONFLICT (user_id) DO UPDATE SET
          baseline_subscribers = EXCLUDED.baseline_subscribers,
          baseline_videos_count = EXCLUDED.baseline_videos_count,
@@ -824,7 +824,7 @@ onboardingRouter.post('/onboarding/step', requireAuth, async (req, res) => {
       [userId]
     );
   } else if (stepNum === 5) {
-    // Step 5: Final Stage — 360-Day Growth Goal
+    // Step 5: Final Stage — 365-Day Growth Goal
     if (!isStep1Verified) {
       res.status(403).json({
         error: 'Complete Step 1 (Creator Profile & Content Niches) before finishing account setup.',
@@ -875,7 +875,7 @@ onboardingRouter.post('/onboarding/step', requireAuth, async (req, res) => {
       `UPDATE creator_goals
        SET target_subscribers = 1000,
            monthly_upload_goal = $2,
-           target_date = CURRENT_DATE + INTERVAL '360 days',
+           target_date = CURRENT_DATE + INTERVAL '365 days',
            updated_at = NOW()
        WHERE user_id = $1`,
       [userId, freq]
@@ -884,7 +884,7 @@ onboardingRouter.post('/onboarding/step', requireAuth, async (req, res) => {
     await query(
       `UPDATE creator_profiles
        SET posting_frequency_monthly = $2,
-           target_completion_date = CURRENT_DATE + INTERVAL '360 days',
+           target_completion_date = CURRENT_DATE + INTERVAL '365 days',
            updated_at = NOW()
        WHERE user_id = $1`,
       [userId, freq]
@@ -912,7 +912,7 @@ onboardingRouter.post('/onboarding/step', requireAuth, async (req, res) => {
     const activitiesFrozen = await isActivitiesFrozen();
 
     // Account-created welcome email — sent to every creator whose account is now set up,
-    // stating that activities (daily assignments + 360-day growth) are fully operational by January.
+    // stating that activities (daily assignments + 365-day growth) are fully operational by January.
     const welcomeDispatch = await sendAccountWelcomeEmail({
       userId,
       toEmail: cur.email,
