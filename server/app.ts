@@ -23,6 +23,13 @@ export async function ensureBackendReady(): Promise<void> {
       await ensureUpgradesAndFounderAccounts();
       await ensureAutonomousEngineTick(false);
     })();
+    // If boot fails (e.g. a transient cold-start DB error on serverless), do NOT
+    // cache the rejection: reset bootPromise so the next request retries instead of
+    // every request on this container failing forever. The original promise still
+    // rejects for the in-flight request so the caller can surface a clean error.
+    bootPromise.catch(() => {
+      bootPromise = null;
+    });
   }
   return bootPromise;
 }

@@ -11232,6 +11232,9 @@ async function ensureBackendReady() {
       await ensureUpgradesAndFounderAccounts();
       await ensureAutonomousEngineTick(false);
     })();
+    bootPromise.catch(() => {
+      bootPromise = null;
+    });
   }
   return bootPromise;
 }
@@ -11266,7 +11269,17 @@ function createApiExpressApp() {
 // server/vercel-entry.ts
 var app = createApiExpressApp();
 async function handler(req, res) {
-  await ensureBackendReady();
+  try {
+    await ensureBackendReady();
+  } catch (err) {
+    console.error("[GEN V Boot Error]:", err?.message || err);
+    if (!res.headersSent) {
+      res.status(500).json({
+        error: "We are having trouble loading the platform right now. Please try again in a moment."
+      });
+    }
+    return;
+  }
   if (req.url && !req.url.startsWith("/api")) {
     req.url = `/api${req.url.startsWith("/") ? "" : "/"}${req.url}`;
   }
