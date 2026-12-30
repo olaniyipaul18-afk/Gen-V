@@ -9374,6 +9374,9 @@ adminRouter.post("/admin/broadcast", async (req, res) => {
 import { Router as Router7 } from "express";
 import crypto5 from "node:crypto";
 import bcrypt2 from "bcryptjs";
+import * as XLSX from "xlsx";
+import { jsPDF } from "jspdf";
+import { autoTable } from "jspdf-autotable";
 var MAX_POD_CAPACITY2 = 40;
 var MAX_FOUNDERS_COUNT = 2;
 var foundersRouter = Router7();
@@ -9432,6 +9435,161 @@ async function resolveBroadcastRecipientIds(recipientScope, recipientUserId, rec
        )`
   );
   return res.rows.map((r) => r.user_id);
+}
+async function buildUserProfile(userId) {
+  const base = await query(
+    `SELECT
+       u.id AS user_id,
+       u.email,
+       u.google_id,
+       u.primary_account_id,
+       u.account_sequence,
+       u.created_at AS account_created_at,
+       p.full_name,
+       p.display_name,
+       p.country,
+       p.city,
+       p.timezone,
+       p.bio,
+       p.phone_encrypted,
+       p.alt_phone_encrypted,
+       p.referred_by_phone,
+       p.date_of_birth,
+       p.adult_confirmed,
+       p.ndpa_consent,
+       p.ndpa_consent_at,
+       p.terms_accepted,
+       p.terms_accepted_at,
+       p.onboarding_step,
+       p.onboarding_completed,
+       cp.member_status,
+       cp.current_rank,
+       cp.membership_status,
+       cp.subscription_plan,
+       cp.subscription_expires_at,
+       cp.membership_approved_at,
+       cp.reciprocity_balance,
+       cp.referral_value_earned,
+       cp.posting_frequency_monthly,
+       yc.channel_id,
+       yc.channel_url,
+       yc.channel_name,
+       yc.channel_handle,
+       yc.description AS channel_description,
+       yc.category AS channel_category,
+       yc.verification_status,
+       yc.verification_mode,
+       yc.google_oauth_verified,
+       yc.verified_at,
+       yc.subscribers_count,
+       yc.videos_count,
+       pm.pod_id,
+       pods.pod_number,
+       pods.name AS pod_name
+     FROM users u
+     LEFT JOIN profiles p ON p.user_id = u.id
+     LEFT JOIN creator_profiles cp ON cp.user_id = u.id
+     LEFT JOIN youtube_channels yc ON yc.user_id = u.id
+     LEFT JOIN pod_members pm ON pm.user_id = u.id
+     LEFT JOIN pods ON pods.id = pm.pod_id
+     WHERE u.id = $1`,
+    [userId]
+  );
+  if (base.rows.length === 0) return null;
+  const r = base.rows[0];
+  const rolesRes = await query(
+    `SELECT r.slug, r.name
+     FROM user_roles ur JOIN roles r ON r.id = ur.role_id
+     WHERE ur.user_id = $1 ORDER BY r.id ASC`,
+    [userId]
+  );
+  const nichesRes = await query(
+    `SELECT n.name, s.name AS sub_niche, cn.is_primary
+     FROM creator_niches cn
+     JOIN niches n ON n.id = cn.niche_id
+     LEFT JOIN sub_niches s ON s.id = cn.sub_niche_id
+     WHERE cn.user_id = $1
+     ORDER BY cn.is_primary DESC, n.name ASC`,
+    [userId]
+  );
+  const skillsRes = await query(
+    `SELECT skill_name, proficiency FROM creator_skills WHERE user_id = $1 ORDER BY skill_name ASC`,
+    [userId]
+  );
+  const goalsRes = await query(
+    `SELECT target_subscribers, genv_subscribers_acquired, baseline_subscribers,
+            monthly_upload_goal, target_date, personal_why
+     FROM creator_goals WHERE user_id = $1`,
+    [userId]
+  );
+  const paymentRes = await query(
+    `SELECT plan_code, plan_label, amount_ngn, duration_days, verification_status,
+            submitted_at, reviewed_at, rejection_reason, reviewed_by_founder_id
+     FROM payment_submissions
+     WHERE user_id = $1
+     ORDER BY submitted_at DESC LIMIT 1`,
+    [userId]
+  );
+  const isFounder = rolesRes.rows.some((role) => role.slug === "founder");
+  const accountClassification = isFounder ? "PRIMARY" : cp_isComplete(r) ? r.primary_account_id == null ? "PRIMARY" : "SECONARY" : "IN_PROGRESS";
+  return {
+    // Personal information
+    user_id: r.user_id,
+    full_name: r.full_name || null,
+    display_name: r.display_name || null,
+    email: r.email,
+    phone: decryptAtRest(r.phone_encrypted),
+    alt_phone: decryptAtRest(r.alt_phone_encrypted),
+    referred_by_phone: r.referred_by_phone || null,
+    country: r.country || null,
+    city: r.city || null,
+    timezone: r.timezone || null,
+    bio: r.bio || null,
+    date_of_birth: r.date_of_birth || null,
+    adult_confirmed: r.adult_confirmed ?? false,
+    ndpa_consent: r.ndpa_consent ?? false,
+    terms_accepted: r.terms_accepted ?? false,
+    // Registration information
+    onboarding_step: r.onboarding_step ?? null,
+    onboarding_completed: r.onboarding_completed ?? false,
+    account_created_at: r.account_created_at,
+    niches: nichesRes.rows,
+    skills: skillsRes.rows,
+    goals: goalsRes.rows[0] || null,
+    // YouTube information
+    channel_name: r.channel_name || null,
+    channel_url: r.channel_url || null,
+    channel_handle: r.channel_handle || null,
+    channel_id: r.channel_id || null,
+    channel_description: r.channel_description || null,
+    channel_category: r.channel_category || null,
+    verification_status: r.verification_status || null,
+    verification_mode: r.verification_mode || null,
+    google_oauth_verified: r.google_oauth_verified ?? false,
+    verified_at: r.verified_at || null,
+    // Payment information
+    payment: paymentRes.rows[0] || null,
+    membership_status: r.membership_status || null,
+    subscription_plan: r.subscription_plan || null,
+    subscription_expires_at: r.subscription_expires_at || null,
+    membership_approved_at: r.membership_approved_at || null,
+    // Gen V account information
+    account_classification: accountClassification,
+    member_status: r.member_status || null,
+    current_rank: r.current_rank || null,
+    roles: rolesRes.rows.map((role) => role.slug),
+    role_names: rolesRes.rows.map((role) => role.name),
+    subscribers_count: r.subscribers_count ?? 0,
+    videos_count: r.videos_count ?? 0,
+    pod_assignment: r.pod_id ? { pod_id: r.pod_id, pod_number: r.pod_number, pod_name: r.pod_name } : null,
+    reciprocity_balance: r.reciprocity_balance ?? 0,
+    referral_value_earned: r.referral_value_earned ?? 0,
+    primary_account_id: r.primary_account_id || null,
+    account_sequence: r.account_sequence ?? 1
+  };
+}
+function cp_isComplete(r) {
+  return (r.membership_status === "ACTIVE" || r.membership_status === "WAIVED") && r.google_oauth_verified === true && r.channel_id != null && r.onboarding_completed === true;
 }
 foundersRouter.get("/founders/auth/setup-status", async (_req, res) => {
   const cntRes = await query(
@@ -9714,7 +9872,21 @@ foundersRouter.get("/founders/overview", async (_req, res) => {
     query(
       `SELECT
          (SELECT COUNT(*)::int FROM users WHERE is_demo = FALSE) AS total_users,
-         (SELECT COUNT(*)::int FROM creator_profiles WHERE membership_status = 'IN_PROGRESS') AS in_progress_users,
+         (SELECT COUNT(*)::int
+          FROM users u
+          JOIN creator_profiles cp ON cp.user_id = u.id
+          LEFT JOIN profiles p ON p.user_id = u.id
+          LEFT JOIN youtube_channels yc ON yc.user_id = u.id
+          WHERE NOT EXISTS (
+            SELECT 1 FROM user_roles ur_f JOIN roles r_f ON r_f.id = ur_f.role_id
+            WHERE ur_f.user_id = u.id AND r_f.slug = 'founder'
+          )
+          AND NOT (
+            (cp.membership_status IN ('ACTIVE', 'WAIVED'))
+            AND COALESCE(yc.google_oauth_verified, FALSE)
+            AND yc.channel_id IS NOT NULL
+            AND COALESCE(p.onboarding_completed, FALSE)
+          )) AS in_progress_users,
          (SELECT COUNT(*)::int FROM creator_profiles WHERE member_status = 'ACTIVE' AND membership_status IN ('ACTIVE', 'WAIVED')) AS active_creators,
          (SELECT COUNT(*)::int FROM creator_profiles WHERE member_status = 'WARNING') AS warning_creators,
          (SELECT COUNT(*)::int FROM creator_profiles WHERE member_status = 'PAUSED') AS paused_creators,
@@ -9761,10 +9933,26 @@ foundersRouter.get("/founders/overview", async (_req, res) => {
          u.id AS user_id,
          u.email,
          (u.primary_account_id IS NULL) AS is_primary_account,
+         -- Account classification is DERIVED from the user's actual registration,
+         -- payment, YouTube verification and onboarding records \u2014 never from a stored
+         -- flag that a background process can overwrite. Founders (platform owners)
+         -- are always classified Primary. A creator is Primary/Secondary ONLY when
+         -- EVERY mandatory requirement is satisfied; otherwise they remain In Progress:
+         --   (1) payment verified & approved  -> cp.membership_status IN ('ACTIVE','WAIVED')
+         --   (2) YouTube verification done    -> yc.google_oauth_verified
+         --   (3) YouTube channel linked      -> yc.channel_id IS NOT NULL
+         --   (4) onboarding complete         -> p.onboarding_completed
          CASE
-           WHEN cp.membership_status = 'IN_PROGRESS' THEN 'IN_PROGRESS'
-           WHEN u.primary_account_id IS NULL THEN 'PRIMARY'
-           ELSE 'SECONARY'
+           WHEN EXISTS (
+             SELECT 1 FROM user_roles ur_f JOIN roles r_f ON r_f.id = ur_f.role_id
+             WHERE ur_f.user_id = u.id AND r_f.slug = 'founder'
+           ) THEN 'PRIMARY'
+           WHEN (cp.membership_status IN ('ACTIVE', 'WAIVED'))
+             AND COALESCE(yc.google_oauth_verified, FALSE)
+             AND yc.channel_id IS NOT NULL
+             AND COALESCE(p.onboarding_completed, FALSE) THEN
+             CASE WHEN u.primary_account_id IS NULL THEN 'PRIMARY' ELSE 'SECONARY' END
+           ELSE 'IN_PROGRESS'
          END AS account_classification,
          u.primary_account_id,
          u.google_id AS google_oauth_sub,
@@ -10261,6 +10449,215 @@ foundersRouter.post("/founders/users/:userId/status", async (req, res) => {
     { previousStatus, newStatus }
   );
   res.json({ message: `Status updated from ${previousStatus} to ${newStatus}.` });
+});
+foundersRouter.get("/founders/users/:userId/profile", async (req, res) => {
+  const userId = String(req.params.userId);
+  const profile = await buildUserProfile(userId);
+  if (!profile) {
+    res.status(404).json({ error: "User not found." });
+    return;
+  }
+  res.json({ user: profile });
+});
+var EXPORT_FORMATS = ["xlsx", "csv", "pdf"];
+function buildExportRows(profiles) {
+  return profiles.map((p) => {
+    const fmt = (v) => v === null || v === void 0 || v === "" ? "Not provided" : String(v);
+    const payment = p.payment;
+    return {
+      "Full Name": fmt(p.full_name),
+      "Display Name": fmt(p.display_name),
+      "Email": fmt(p.email),
+      "Phone Number": fmt(p.phone),
+      "Alt Phone": fmt(p.alt_phone),
+      "Country": fmt(p.country),
+      "City": fmt(p.city),
+      "Timezone": fmt(p.timezone),
+      "Bio": fmt(p.bio),
+      "Date of Birth": fmt(p.date_of_birth),
+      "Adult Confirmed": p.adult_confirmed ? "Yes" : "No",
+      "NDPA Consent": p.ndpa_consent ? "Yes" : "No",
+      "Terms Accepted": p.terms_accepted ? "Yes" : "No",
+      "Account Created": p.account_created_at ? String(p.account_created_at) : "Not provided",
+      "Registration Completed": p.onboarding_completed ? "Yes" : "No",
+      "Onboarding Step": p.onboarding_step != null ? String(p.onboarding_step) : "Not provided",
+      "YouTube Channel Name": fmt(p.channel_name),
+      "YouTube Channel URL": fmt(p.channel_url),
+      "YouTube Channel ID": fmt(p.channel_id),
+      "YouTube Channel Handle": fmt(p.channel_handle),
+      "YouTube Category": fmt(p.channel_category),
+      "YouTube Verification Status": fmt(p.verification_status),
+      "YouTube Verification Mode": fmt(p.verification_mode),
+      "YouTube OAuth Verified": p.google_oauth_verified ? "Yes" : "No",
+      "YouTube Verified At": p.verified_at ? String(p.verified_at) : "Not provided",
+      "Subscribers Count": p.subscribers_count ?? 0,
+      "Videos Count": p.videos_count ?? 0,
+      "Payment Plan": fmt(payment?.plan_label || payment?.plan_code),
+      "Payment Amount (NGN)": payment?.amount_ngn ?? "Not provided",
+      "Payment Status": fmt(payment?.verification_status),
+      "Payment Submitted At": payment?.submitted_at ? String(payment.submitted_at) : "Not provided",
+      "Payment Reviewed At": payment?.reviewed_at ? String(payment.reviewed_at) : "Not provided",
+      "Payment Rejection Reason": fmt(payment?.rejection_reason),
+      "Membership Status": fmt(p.membership_status),
+      "Subscription Plan": fmt(p.subscription_plan),
+      "Subscription Expires At": p.subscription_expires_at ? String(p.subscription_expires_at) : "Not provided",
+      "Membership Approved At": p.membership_approved_at ? String(p.membership_approved_at) : "Not provided",
+      "Account Status": p.account_classification,
+      "Member Status": fmt(p.member_status),
+      "Current Rank": fmt(p.current_rank),
+      "Roles": p.roles && p.roles.length ? p.roles.join(", ") : "Not provided",
+      "Pod Assignment": p.pod_assignment ? `Pod ${p.pod_assignment.pod_number} (${p.pod_assignment.pod_name})` : "Not assigned",
+      "Niches": p.niches && p.niches.length ? p.niches.map((n) => n.name).join(", ") : "Not provided",
+      "Skills": p.skills && p.skills.length ? p.skills.map((s) => s.skill_name).join(", ") : "Not provided",
+      "Target Subscribers": p.goals?.target_subscribers ?? "Not provided",
+      "GEN V Subscribers Acquired": p.goals?.genv_subscribers_acquired ?? "Not provided",
+      "Monthly Upload Goal": p.goals?.monthly_upload_goal ?? "Not provided",
+      "Reciprocity Balance": p.reciprocity_balance ?? 0,
+      "Referral Value Earned": p.referral_value_earned ?? 0
+    };
+  });
+}
+foundersRouter.get("/founders/users/export", async (req, res) => {
+  const format = String(req.query.format || "").toLowerCase();
+  if (!EXPORT_FORMATS.includes(format)) {
+    res.status(400).json({
+      error: `Invalid or missing format. Use one of: ${EXPORT_FORMATS.join(", ")}.`
+    });
+    return;
+  }
+  const userListRes = await query(
+    `SELECT u.id AS user_id FROM users u ORDER BY u.created_at ASC`
+  );
+  const profiles = [];
+  for (const { user_id } of userListRes.rows) {
+    const p = await buildUserProfile(user_id);
+    if (p) profiles.push(p);
+  }
+  const rows = buildExportRows(profiles);
+  if (format === "csv") {
+    const headers = Object.keys(rows[0] || {});
+    const escape = (v) => {
+      const s = v == null ? "" : String(v);
+      return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+    };
+    const csv = [headers.join(","), ...rows.map((r) => headers.map((h) => escape(r[h])).join(","))].join("\n");
+    const buf = Buffer.from("\uFEFF" + csv, "utf8");
+    res.setHeader("Content-Type", "text/csv; charset=utf-8");
+    res.setHeader("Content-Disposition", 'attachment; filename="GenV_Users_Export.csv"');
+    res.send(buf);
+    return;
+  }
+  if (format === "xlsx") {
+    const ws2 = XLSX.utils.json_to_sheet(rows);
+    ws2["!cols"] = Object.keys(rows[0] || {}).map((h) => ({ wch: Math.min(40, Math.max(14, h.length + 4)) }));
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws2, "Users");
+    const buf = XLSX.write(wb, { type: "buffer", bookType: "xlsx" });
+    res.setHeader("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+    res.setHeader("Content-Disposition", 'attachment; filename="GenV_Users_Export.xlsx"');
+    res.send(buf);
+    return;
+  }
+  const doc = new jsPDF({ unit: "pt", format: "a4" });
+  doc.setFontSize(14);
+  doc.setTextColor(30, 41, 59);
+  doc.text("GEN V \u2014 Users & Subscribers Export", 40, 36);
+  doc.setFontSize(9);
+  doc.setTextColor(100, 116, 139);
+  doc.text(`Generated ${(/* @__PURE__ */ new Date()).toISOString()} \xB7 ${profiles.length} user records`, 40, 50);
+  const fmtVal = (v) => v === null || v === void 0 || v === "" ? "Not provided" : String(v);
+  const pairsFor = (p) => {
+    const pay = p.payment;
+    return [
+      ["FULL NAME", fmtVal(p.full_name)],
+      ["DISPLAY NAME", fmtVal(p.display_name)],
+      ["EMAIL", fmtVal(p.email)],
+      ["PHONE NUMBER", fmtVal(p.phone)],
+      ["ALTERNATIVE PHONE", fmtVal(p.alt_phone)],
+      ["COUNTRY / CITY", `${fmtVal(p.country)} / ${fmtVal(p.city)}`],
+      ["TIMEZONE", fmtVal(p.timezone)],
+      ["BIO", fmtVal(p.bio)],
+      ["DATE OF BIRTH", fmtVal(p.date_of_birth)],
+      ["ADULT CONFIRMED", p.adult_confirmed ? "Yes" : "No"],
+      ["NDPA CONSENT", p.ndpa_consent ? "Yes" : "No"],
+      ["TERMS ACCEPTED", p.terms_accepted ? "Yes" : "No"],
+      ["ACCOUNT CREATED", fmtVal(p.account_created_at)],
+      ["REGISTRATION COMPLETED", p.onboarding_completed ? "Yes" : "No"],
+      ["ONBOARDING STEP", p.onboarding_step != null ? String(p.onboarding_step) : "Not provided"],
+      ["NICHES", p.niches?.length ? p.niches.map((n) => n.name).join(", ") : "Not provided"],
+      ["SKILLS", p.skills?.length ? p.skills.map((s) => s.skill_name).join(", ") : "Not provided"],
+      ["TARGET SUBSCRIBERS", fmtVal(p.goals?.target_subscribers)],
+      ["MONTHLY UPLOAD GOAL", fmtVal(p.goals?.monthly_upload_goal)],
+      ["PERSONAL WHY", fmtVal(p.goals?.personal_why)],
+      ["YOUTUBE CHANNEL NAME", fmtVal(p.channel_name)],
+      ["YOUTUBE CHANNEL URL", fmtVal(p.channel_url)],
+      ["YOUTUBE CHANNEL ID", fmtVal(p.channel_id)],
+      ["YOUTUBE CHANNEL HANDLE", fmtVal(p.channel_handle)],
+      ["YOUTUBE CATEGORY", fmtVal(p.channel_category)],
+      ["YOUTUBE VERIFICATION STATUS", fmtVal(p.verification_status)],
+      ["YOUTUBE OAUTH VERIFIED", p.google_oauth_verified ? "Yes" : "No"],
+      ["YOUTUBE VERIFIED AT", fmtVal(p.verified_at)],
+      ["SUBSCRIBERS", String(p.subscribers_count ?? 0)],
+      ["VIDEOS", String(p.videos_count ?? 0)],
+      ["PAYMENT PLAN", fmtVal(pay?.plan_label || pay?.plan_code)],
+      ["PAYMENT AMOUNT (NGN)", fmtVal(pay?.amount_ngn)],
+      ["PAYMENT STATUS", fmtVal(pay?.verification_status)],
+      ["PAYMENT SUBMITTED AT", fmtVal(pay?.submitted_at)],
+      ["PAYMENT REVIEWED AT", fmtVal(pay?.reviewed_at)],
+      ["MEMBERSHIP STATUS", fmtVal(p.membership_status)],
+      ["SUBSCRIPTION PLAN", fmtVal(p.subscription_plan)],
+      ["SUBSCRIPTION EXPIRES", fmtVal(p.subscription_expires_at)],
+      ["ACCOUNT STATUS", fmtVal(p.account_classification)],
+      ["MEMBER STATUS", fmtVal(p.member_status)],
+      ["CURRENT RANK", fmtVal(p.current_rank)],
+      ["ROLES", p.roles?.length ? p.roles.join(", ") : "Not provided"],
+      ["POD ASSIGNMENT", p.pod_assignment ? `Pod ${p.pod_assignment.pod_number} (${p.pod_assignment.pod_name})` : "Not assigned"],
+      ["RECIPROCITY BALANCE", String(p.reciprocity_balance ?? 0)],
+      ["REFERRAL VALUE EARNED", String(p.referral_value_earned ?? 0)]
+    ];
+  };
+  let y = 68;
+  for (let i = 0; i < profiles.length; i++) {
+    const p = profiles[i];
+    doc.setFillColor(30, 41, 59);
+    doc.rect(40, y, 515, 26, "F");
+    doc.setTextColor(255, 255, 255);
+    doc.setFontSize(10);
+    doc.setFont("helvetica", "bold");
+    doc.text(`${i + 1}. ${p.full_name || p.display_name || "User"} \u2014 ${p.email}`, 48, y + 16);
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(8);
+    doc.setTextColor(148, 196, 255);
+    doc.text(`Status: ${p.account_classification}`, 48, y + 24);
+    y += 32;
+    autoTable(doc, {
+      startY: y,
+      head: [["Field", "Value"]],
+      body: pairsFor(p).map(([label, value]) => [label, value]),
+      theme: "grid",
+      styles: { fontSize: 7, cellPadding: 3 },
+      headStyles: { fillColor: [51, 65, 85], textColor: [255, 255, 255] },
+      bodyStyles: { textColor: [15, 23, 42] },
+      alternateRowStyles: { fillColor: [241, 245, 249] },
+      columnStyles: { 0: { cellWidth: 160, fontStyle: "bold", textColor: [71, 85, 105] } },
+      didParseCell: (data) => {
+        if (data.section === "body" && data.cell.raw === "Not provided") {
+          data.cell.styles.textColor = [148, 163, 184];
+          data.cell.styles.fontStyle = "italic";
+        }
+      }
+    });
+    y = doc.lastAutoTable?.finalY ?? y;
+    y += 10;
+    if (y > 770) {
+      doc.addPage();
+      y = 40;
+    }
+  }
+  const pdfBuf = doc.output("arraybuffer");
+  res.setHeader("Content-Type", "application/pdf");
+  res.setHeader("Content-Disposition", 'attachment; filename="GenV_Users_Export.pdf"');
+  res.send(Buffer.from(pdfBuf));
 });
 foundersRouter.put("/founders/pods/:podId", async (req, res) => {
   const founderId = req.founderUser.id;

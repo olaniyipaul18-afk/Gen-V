@@ -5,9 +5,14 @@ import {
   Bell,
   Building2,
   CheckCircle2,
+  ChevronDown,
   CreditCard,
   Crown,
+  Download,
   Eye,
+  FileBarChart,
+  FileSpreadsheet,
+  FileText,
   KeyRound,
   Layers,
   Lock,
@@ -37,6 +42,32 @@ import {
 interface FoundersPortalProps {
   theme: 'dark' | 'light';
   onExitPortal: () => void;
+}
+
+// Small presentational helpers for the user-profile modal (Modification 2).
+function Section({ title, children }: { title: string; children: React.ReactNode }) {
+  return (
+    <div className="rounded-xl border border-slate-800 bg-slate-950/50 p-4">
+      <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-400 mb-3">
+        {title}
+      </h3>
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-2.5">{children}</div>
+    </div>
+  );
+}
+
+function Field({ label, value }: { label: string; value?: string | number | null }) {
+  const display =
+    value === null || value === undefined || value === '' ? 'Not provided' : String(value);
+  const missing = value === null || value === undefined || value === '';
+  return (
+    <div className="min-w-0">
+      <div className="text-[10px] uppercase tracking-wide text-slate-500">{label}</div>
+      <div className={`text-sm break-words ${missing ? 'text-slate-600 italic' : 'text-slate-200'}`}>
+        {display}
+      </div>
+    </div>
+  );
 }
 
 export function FoundersPortalView({ onExitPortal }: FoundersPortalProps) {
@@ -139,6 +170,14 @@ export function FoundersPortalView({ onExitPortal }: FoundersPortalProps) {
   const [userSearch, setUserSearch] = useState('');
   const [roleFilter, setRoleFilter] = useState('ALL');
   const [accountStatusFilter, setAccountStatusFilter] = useState('ALL');
+
+  // Modification 2 — clickable user profile modal
+  const [profileUser, setProfileUser] = useState<any | null>(null);
+  const [profileLoading, setProfileLoading] = useState(false);
+
+  // Modification 3 — data export
+  const [exportMenuOpen, setExportMenuOpen] = useState(false);
+  const [exporting, setExporting] = useState(false);
 
   // Broadcast review notes
   const [broadcastReasons, setBroadcastReasons] = useState<Record<string, string>>({});
@@ -419,6 +458,57 @@ export function FoundersPortalView({ onExitPortal }: FoundersPortalProps) {
       await loadOverview();
     } catch (e: any) {
       setErrorMsg(e.message);
+    }
+  }
+
+  // Modification 2 — open a user's complete registration profile
+  async function handleOpenProfile(userId: string) {
+    setProfileLoading(true);
+    setProfileUser({ user_id: userId });
+    try {
+      const res = await foundersApiFetch(`/founders/users/${userId}/profile`);
+      setProfileUser(res.user);
+    } catch (e: any) {
+      setErrorMsg(e.message);
+      setProfileUser(null);
+    } finally {
+      setProfileLoading(false);
+    }
+  }
+
+  function handleCloseProfile() {
+    setProfileUser(null);
+  }
+
+  // Modification 3 — download the complete user dataset in the chosen format
+  async function handleExport(format: 'xlsx' | 'csv' | 'pdf') {
+    setExporting(true);
+    setExportMenuOpen(false);
+    setFeedback(null);
+    setErrorMsg(null);
+    try {
+      const res = await fetch(`/api/founders/users/export?format=${format}`, {
+        headers: { 'X-Founders-Token': getStoredFoundersToken() || '' },
+        credentials: 'include',
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err?.error || `Export failed (${res.status}).`);
+      }
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `GenV_Users_Export.${format}`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      setFeedback(`Exported ${format.toUpperCase()} file successfully.`);
+    } catch (e: any) {
+      setErrorMsg(e.message);
+    } finally {
+      setExporting(false);
     }
   }
 
@@ -1811,6 +1901,50 @@ export function FoundersPortalView({ onExitPortal }: FoundersPortalProps) {
                     In Progress ({Number(metrics.in_progress_users || 0)})
                   </option>
                 </select>
+                {/* Modification 3 — Comprehensive User Data Export */}
+                <div className="relative">
+                  <button
+                    type="button"
+                    onClick={() => setExportMenuOpen((v) => !v)}
+                    disabled={exporting}
+                    className="px-3 py-1.5 rounded-xl bg-slate-950 border border-slate-800 text-xs font-semibold inline-flex items-center gap-1.5 text-sky-300 hover:border-sky-500/50 disabled:opacity-60"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    {exporting ? 'Exporting…' : 'Export Data'}
+                    <ChevronDown className="w-3 h-3" />
+                  </button>
+                  {exportMenuOpen && (
+                    <div className="absolute right-0 mt-1.5 w-52 rounded-xl border border-slate-800 bg-[#11131C] shadow-xl z-30 py-1">
+                      <p className="px-3 py-1.5 text-[10px] uppercase tracking-wide text-slate-500">
+                        Download all users
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => handleExport('xlsx')}
+                        className="w-full flex items-center gap-2 px-3 py-2 text-left text-xs text-slate-200 hover:bg-slate-800/60"
+                      >
+                        <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-400" />
+                        Excel (.xlsx)
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleExport('csv')}
+                        className="w-full flex items-center gap-2 px-3 py-2 text-left text-xs text-slate-200 hover:bg-slate-800/60"
+                      >
+                        <FileBarChart className="w-3.5 h-3.5 text-sky-400" />
+                        CSV (.csv)
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleExport('pdf')}
+                        className="w-full flex items-center gap-2 px-3 py-2 text-left text-xs text-slate-200 hover:bg-slate-800/60"
+                      >
+                        <FileText className="w-3.5 h-3.5 text-rose-400" />
+                        PDF (.pdf)
+                      </button>
+                    </div>
+                  )}
+                </div>
               </div>
             </div>
 
@@ -1834,14 +1968,34 @@ export function FoundersPortalView({ onExitPortal }: FoundersPortalProps) {
 
                     return (
                       <tr key={u.user_id}>
-                        <td className="py-3 pr-3">
+                        <td
+                          className="py-3 pr-3 cursor-pointer"
+                          onClick={(e) => {
+                            const t = e.target as HTMLElement;
+                            if (t.closest('button, select, a')) return;
+                            handleOpenProfile(u.user_id);
+                          }}
+                        >
                           <div className="flex items-center gap-1.5 flex-wrap">
-                            <span className="font-semibold text-white">{u.display_name}</span>
-                            <PrimaryAccountBadge
-                              isPrimaryAccount={u.is_primary_account}
-                              accountSequence={1}
-                              accountClassification={u.account_classification}
-                            />
+                            <button
+                              type="button"
+                              onClick={() => handleOpenProfile(u.user_id)}
+                              className="font-semibold text-white hover:text-sky-300 inline-flex items-center gap-1"
+                            >
+                              {u.display_name}
+                              <Eye className="w-3 h-3 text-slate-500" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleOpenProfile(u.user_id)}
+                              className="cursor-pointer"
+                            >
+                              <PrimaryAccountBadge
+                                isPrimaryAccount={u.is_primary_account}
+                                accountSequence={1}
+                                accountClassification={u.account_classification}
+                              />
+                            </button>
                           </div>
                           <div className="text-sm text-slate-400">
                             {u.email} · {u.videos_count || 0} videos
@@ -1937,6 +2091,163 @@ export function FoundersPortalView({ onExitPortal }: FoundersPortalProps) {
                   })}
                 </tbody>
               </table>
+            </div>
+          </div>
+        )}
+
+        {/* Modification 2 — User Profile Modal (complete registration details) */}
+        {profileUser && (
+          <div
+            className="fixed inset-0 z-50 flex items-start justify-center bg-black/70 p-4 overflow-y-auto"
+            onClick={handleCloseProfile}
+          >
+            <div
+              className="w-full max-w-2xl my-8 rounded-2xl border border-slate-800 bg-[#11131C] shadow-2xl studio-surface overflow-hidden"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-center justify-between gap-3 p-5 border-b border-slate-800">
+                <div className="min-w-0">
+                  <h2 className="text-base font-semibold text-white truncate">
+                    {profileUser.full_name || profileUser.display_name || 'User Profile'}
+                  </h2>
+                  <p className="text-xs text-slate-400 truncate">{profileUser.email}</p>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleCloseProfile}
+                  className="shrink-0 p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800"
+                  aria-label="Close"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              {profileLoading ? (
+                <div className="p-10 text-center text-sm text-slate-400">Loading profile…</div>
+              ) : (
+                <div className="p-5 space-y-6 max-h-[70vh] overflow-y-auto">
+                  {/* Account status banner */}
+                  <div className="flex flex-wrap items-center gap-2">
+                    <PrimaryAccountBadge
+                      isPrimaryAccount={profileUser.account_classification !== 'SECONARY'}
+                      accountClassification={profileUser.account_classification}
+                    />
+                    <span className="px-2 py-0.5 rounded bg-slate-800/60 text-xs text-slate-300">
+                      {profileUser.member_status || 'Not provided'}
+                    </span>
+                    {profileUser.current_rank && (
+                      <RankBadge rank={profileUser.current_rank} />
+                    )}
+                  </div>
+
+                  {/* Personal information */}
+                  <Section title="Personal Information">
+                    <Field label="Full Name" value={profileUser.full_name} />
+                    <Field label="Display Name" value={profileUser.display_name} />
+                    <Field label="Email" value={profileUser.email} />
+                    <Field label="Phone Number" value={profileUser.phone} />
+                    <Field label="Alternative Phone" value={profileUser.alt_phone} />
+                    <Field label="Referred By Phone" value={profileUser.referred_by_phone} />
+                    <Field label="Country" value={profileUser.country} />
+                    <Field label="City" value={profileUser.city} />
+                    <Field label="Timezone" value={profileUser.timezone} />
+                    <Field label="Bio" value={profileUser.bio} />
+                    <Field label="Date of Birth" value={profileUser.date_of_birth} />
+                    <Field label="Adult Confirmed" value={profileUser.adult_confirmed ? 'Yes' : 'No'} />
+                    <Field label="NDPA Consent" value={profileUser.ndpa_consent ? 'Yes' : 'No'} />
+                    <Field label="Terms Accepted" value={profileUser.terms_accepted ? 'Yes' : 'No'} />
+                  </Section>
+
+                  {/* YouTube information */}
+                  <Section title="YouTube Information">
+                    <Field label="Channel Name" value={profileUser.channel_name} />
+                    <Field label="Channel URL" value={profileUser.channel_url} />
+                    <Field label="Channel Handle" value={profileUser.channel_handle} />
+                    <Field label="Channel ID" value={profileUser.channel_id} />
+                    <Field label="Category" value={profileUser.channel_category} />
+                    <Field label="Verification Status" value={profileUser.verification_status} />
+                    <Field label="Verification Mode" value={profileUser.verification_mode} />
+                    <Field label="OAuth Verified" value={profileUser.google_oauth_verified ? 'Yes' : 'No'} />
+                    <Field label="Verified At" value={profileUser.verified_at} />
+                    <Field label="Subscribers" value={profileUser.subscribers_count ?? 0} />
+                    <Field label="Videos" value={profileUser.videos_count ?? 0} />
+                  </Section>
+
+                  {/* Registration information */}
+                  <Section title="Registration Information">
+                    <Field label="Account Created" value={profileUser.account_created_at} />
+                    <Field label="Onboarding Completed" value={profileUser.onboarding_completed ? 'Yes' : 'No'} />
+                    <Field label="Onboarding Step" value={profileUser.onboarding_step != null ? String(profileUser.onboarding_step) : null} />
+                    <Field
+                      label="Niches"
+                      value={
+                        profileUser.niches && profileUser.niches.length
+                          ? profileUser.niches.map((n: any) => n.name).join(', ')
+                          : null
+                      }
+                    />
+                    <Field
+                      label="Skills"
+                      value={
+                        profileUser.skills && profileUser.skills.length
+                          ? profileUser.skills.map((s: any) => s.skill_name).join(', ')
+                          : null
+                      }
+                    />
+                    <Field
+                      label="Target Subscribers"
+                      value={profileUser.goals?.target_subscribers ?? null}
+                    />
+                    <Field
+                      label="Monthly Upload Goal"
+                      value={profileUser.goals?.monthly_upload_goal ?? null}
+                    />
+                    <Field label="Personal Why" value={profileUser.goals?.personal_why} />
+                  </Section>
+
+                  {/* Payment information */}
+                  <Section title="Payment Information">
+                    <Field label="Payment Plan" value={profileUser.payment?.plan_label || profileUser.payment?.plan_code} />
+                    <Field label="Amount (NGN)" value={profileUser.payment?.amount_ngn ?? null} />
+                    <Field label="Payment Status" value={profileUser.payment?.verification_status} />
+                    <Field label="Submitted At" value={profileUser.payment?.submitted_at} />
+                    <Field label="Reviewed At" value={profileUser.payment?.reviewed_at} />
+                    <Field label="Rejection Reason" value={profileUser.payment?.rejection_reason} />
+                    <Field label="Membership Status" value={profileUser.membership_status} />
+                    <Field label="Subscription Plan" value={profileUser.subscription_plan} />
+                    <Field label="Subscription Expires" value={profileUser.subscription_expires_at} />
+                    <Field label="Membership Approved At" value={profileUser.membership_approved_at} />
+                  </Section>
+
+                  {/* Gen V account information */}
+                  <Section title="Gen V Account Information">
+                    <Field label="Account Status" value={profileUser.account_classification} />
+                    <Field label="Roles" value={profileUser.roles?.length ? profileUser.roles.join(', ') : null} />
+                    <Field label="Subscriber Count" value={profileUser.subscribers_count ?? 0} />
+                    <Field
+                      label="Pod Assignment"
+                      value={
+                        profileUser.pod_assignment
+                          ? `Pod ${profileUser.pod_assignment.pod_number} (${profileUser.pod_assignment.pod_name})`
+                          : null
+                      }
+                    />
+                    <Field label="Reciprocity Balance" value={profileUser.reciprocity_balance ?? 0} />
+                    <Field label="Referral Value Earned" value={profileUser.referral_value_earned ?? 0} />
+                    <Field label="Primary Account ID" value={profileUser.primary_account_id} />
+                  </Section>
+
+                  <div className="flex justify-end pt-2">
+                    <button
+                      type="button"
+                      onClick={handleCloseProfile}
+                      className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-white text-xs font-semibold"
+                    >
+                      Close
+                    </button>
+                  </div>
+                </div>
+              )}
             </div>
           </div>
         )}
