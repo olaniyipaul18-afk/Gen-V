@@ -6317,6 +6317,7 @@ onboardingRouter.post("/onboarding/step", requireAuth, async (req, res) => {
   const isYouTubeVerified = Boolean(cur.google_id && cur.google_oauth_verified && cur.channel_id);
   if (stepNum === 1) {
     const {
+      email: stepEmail,
       fullName,
       displayName,
       country,
@@ -6334,6 +6335,19 @@ onboardingRouter.post("/onboarding/step", requireAuth, async (req, res) => {
       termsAccepted,
       countryCode
     } = stepPayload;
+    const cleanEmail = typeof stepEmail === "string" ? stepEmail.trim().toLowerCase() : "";
+    if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      res.status(400).json({ error: "Please enter a valid email address." });
+      return;
+    }
+    const emailOwnership = await query(
+      `SELECT id FROM users WHERE lower(email) = $1 AND id <> $2`,
+      [cleanEmail, userId]
+    );
+    if (emailOwnership.rows.length > 0) {
+      res.status(400).json({ error: "That email address is already in use by another account." });
+      return;
+    }
     const cleanFullName = typeof fullName === "string" ? fullName.trim() : "";
     const cleanDisplayName = typeof displayName === "string" ? displayName.trim() : "";
     const cleanCountry = typeof country === "string" ? country.trim() : "";
@@ -6434,6 +6448,14 @@ onboardingRouter.post("/onboarding/step", requireAuth, async (req, res) => {
     const encryptedWp = encryptAtRest(wpCheck.formatted);
     const wpHash = hashPhoneForLookup(wpCheck.formatted);
     const encryptedAlt = altCheck.formatted ? encryptAtRest(altCheck.formatted) : null;
+    await query(`UPDATE users SET email = $2, updated_at = NOW() WHERE id = $1`, [
+      userId,
+      cleanEmail
+    ]);
+    await query(`UPDATE google_identities SET email = $2 WHERE user_id = $1`, [
+      userId,
+      cleanEmail
+    ]);
     await query(
       `UPDATE profiles
        SET full_name = $2,

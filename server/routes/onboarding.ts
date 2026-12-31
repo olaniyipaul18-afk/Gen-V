@@ -503,6 +503,7 @@ onboardingRouter.post('/onboarding/step', requireAuth, async (req, res) => {
 
   if (stepNum === 1) {
     const {
+      email: stepEmail,
       fullName,
       displayName,
       country,
@@ -520,6 +521,21 @@ onboardingRouter.post('/onboarding/step', requireAuth, async (req, res) => {
       termsAccepted,
       countryCode,
     } = stepPayload;
+
+    // Email correction: validate format + uniqueness before any update.
+    const cleanEmail = typeof stepEmail === 'string' ? stepEmail.trim().toLowerCase() : '';
+    if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      res.status(400).json({ error: 'Please enter a valid email address.' });
+      return;
+    }
+    const emailOwnership = await query<{ id: string }>(
+      `SELECT id FROM users WHERE lower(email) = $1 AND id <> $2`,
+      [cleanEmail, userId]
+    );
+    if (emailOwnership.rows.length > 0) {
+      res.status(400).json({ error: 'That email address is already in use by another account.' });
+      return;
+    }
 
     const cleanFullName = typeof fullName === 'string' ? fullName.trim() : '';
     const cleanDisplayName = typeof displayName === 'string' ? displayName.trim() : '';
@@ -637,6 +653,16 @@ onboardingRouter.post('/onboarding/step', requireAuth, async (req, res) => {
     const encryptedWp = encryptAtRest(wpCheck.formatted);
     const wpHash = hashPhoneForLookup(wpCheck.formatted);
     const encryptedAlt = altCheck.formatted ? encryptAtRest(altCheck.formatted) : null;
+
+    // Email correction: update users.email + google_identities.email when changed.
+    await query(`UPDATE users SET email = $2, updated_at = NOW() WHERE id = $1`, [
+      userId,
+      cleanEmail,
+    ]);
+    await query(`UPDATE google_identities SET email = $2 WHERE user_id = $1`, [
+      userId,
+      cleanEmail,
+    ]);
 
     await query(
       `UPDATE profiles

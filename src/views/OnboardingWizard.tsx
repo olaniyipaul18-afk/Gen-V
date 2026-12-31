@@ -83,6 +83,9 @@ export function OnboardingWizard({
   // Step 1 — Creator Profile & Content Niches
   const [fullName, setFullName] = useState(user?.full_name || '');
   const [displayName, setDisplayName] = useState(user?.display_name || '');
+  // Email is set from the Google account at registration but can be corrected here
+  // (e.g. a typo made during sign-up). Synced from the server user payload.
+  const [email, setEmail] = useState(user?.email || '');
   const [country, setCountry] = useState(user?.country || 'Nigeria');
   const [city, setCity] = useState(user?.city || 'Lagos');
   const [timezone, setTimezone] = useState(user?.timezone || 'Africa/Lagos');
@@ -142,18 +145,17 @@ export function OnboardingWizard({
   const [targetSubscribers, setTargetSubscribers] = useState<string>('1000');
   const [postingFrequencyMonthly, setPostingFrequencyMonthly] = useState<string>('4');
 
-  // Sync the unlocked step forward when the server reports progress — but NEVER
-  // move backward. A stale `user.onboarding_step` (async prop update race, network
-  // retry, or refresh mid-flight) must not yank the user off a step they've already
-  // completed. Session progress (sessionMaxStep) is the floor; the server can only
-  // raise it.
+  // Sync the session progress floor forward when the server reports progress —
+  // but NEVER touch `step` here. `step` is controlled only by user navigation
+  // (stepper clicks, Back/Continue buttons) and the step-completion handlers.
+  // A stale `user.onboarding_step` (async prop update race, network retry, or
+  // refresh mid-flight) must not yank the user off a step they deliberately
+  // navigated back to. `sessionMaxStep` is a forward-only floor that keeps
+  // completed steps unlocked; the server can only raise it.
   useEffect(() => {
     const nextServer = Math.max(1, Math.min(5, Number(user?.onboarding_step || 1)));
     setSessionMaxStep((prev) => Math.max(prev, nextServer));
-    // Only advance forward: if the current step is beyond the newly-synced server
-    // step, keep the current step (it was completed this session).
-    setStep((cur) => (cur > Math.max(serverOnboardingStep, sessionMaxStep) ? cur : Math.max(serverOnboardingStep, sessionMaxStep)));
-  }, [user?.onboarding_step, serverOnboardingStep, sessionMaxStep]);
+  }, [user?.onboarding_step]);
 
   async function loadSubscriptionPlans() {
     try {
@@ -356,6 +358,7 @@ export function OnboardingWizard({
         method: 'POST',
         body: JSON.stringify({
           step: 1,
+          email: email.trim(),
           fullName: fullName.trim(),
           displayName: displayName.trim(),
           country: country.trim(),
@@ -710,6 +713,23 @@ export function OnboardingWizard({
               <h2 className="text-lg font-bold">Step 1: Creator Profile &amp; Content Niches</h2>
               <p className="text-xs text-slate-400 mt-0.5">
                 Set up your creator profile and pick 1 to 5 content niches so GEN V can place you in the right Pod.
+              </p>
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-300 mb-1">
+                Email Address *
+              </label>
+              <input
+                type="email"
+                required
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                placeholder="you@example.com"
+                className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-sm"
+              />
+              <p className="text-xs text-slate-500 mt-1">
+                This is the email tied to your GEN V account. You can correct it here if you made a mistake during sign-up.
               </p>
             </div>
 
@@ -1221,6 +1241,14 @@ export function OnboardingWizard({
 
             <button
               type="button"
+              onClick={() => setStep(1)}
+              className="w-full py-2.5 mt-1 rounded-xl bg-slate-900 hover:bg-slate-800 text-slate-300 text-sm font-semibold transition"
+            >
+              ← Back to Step 1
+            </button>
+
+            <button
+              type="button"
               disabled={!hasValidReceiptSubmitted || loading}
               onClick={handleCompleteStep2}
               className="w-full py-3 rounded-xl bg-rose-600 hover:bg-rose-500 disabled:opacity-40 text-white keep-white text-sm font-bold transition"
@@ -1375,6 +1403,14 @@ export function OnboardingWizard({
             )}
 
             <button
+              type="button"
+              onClick={() => setStep(2)}
+              className="w-full py-2.5 mt-1 rounded-xl bg-slate-900 hover:bg-slate-800 text-slate-300 text-sm font-semibold transition"
+            >
+              ← Back to Step 2
+            </button>
+
+            <button
               type="submit"
               disabled={!isGoogleVerified || !isYoutubeOAuthVerified || loading}
               className="w-full py-3 rounded-xl bg-rose-600 hover:bg-rose-500 disabled:opacity-40 text-white keep-white text-sm font-bold transition"
@@ -1435,6 +1471,14 @@ export function OnboardingWizard({
                 </span>
               </div>
             )}
+
+            <button
+              type="button"
+              onClick={() => setStep(3)}
+              className="w-full py-2.5 mt-1 rounded-xl bg-slate-900 hover:bg-slate-800 text-slate-300 text-sm font-semibold transition"
+            >
+              ← Back to Step 3
+            </button>
 
             <button
               type="submit"
@@ -1501,6 +1545,14 @@ export function OnboardingWizard({
                 </span>
               </div>
             )}
+
+            <button
+              type="button"
+              onClick={() => setStep(4)}
+              className="w-full py-2.5 mt-1 rounded-xl bg-slate-900 hover:bg-slate-800 text-slate-300 text-sm font-semibold transition"
+            >
+              ← Back to Step 4
+            </button>
 
             <button
               type="submit"
