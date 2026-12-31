@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   CheckCircle2,
   ShieldCheck,
@@ -30,6 +30,7 @@ interface OnboardingProps {
   onUpdatedUser: (user: any) => void;
   onSwitchLinkedAccount?: (targetUserId: string) => void;
   onLogout: () => void;
+  initialAuthError?: string;
 }
 
 const TIMEZONES = [
@@ -63,11 +64,19 @@ export function OnboardingWizard({
   onUpdatedUser,
   onSwitchLinkedAccount,
   onLogout,
+  initialAuthError,
 }: OnboardingProps) {
-  const unlockedStep = Math.max(1, Math.min(5, Number(user?.onboarding_step || 1)));
+  const serverOnboardingStep = Math.max(1, Math.min(5, Number(user?.onboarding_step || 1)));
+  // Session progress tracker: the highest step the user has completed during this
+  // browser session. This protects completed steps from being yanked backwards when
+  // the `user` prop is stale (async onUpdatedUser race) or after a refresh.
+  const [sessionMaxStep, setSessionMaxStep] = useState<number>(serverOnboardingStep);
+  // Guard against duplicate submissions of the same step within a session.
+  const completingStepRef = useRef<number | null>(null);
+  const unlockedStep = Math.max(1, Math.min(5, Math.max(serverOnboardingStep, sessionMaxStep)));
   const [step, setStep] = useState<number>(unlockedStep);
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState('');
+  const [error, setError] = useState<string>(initialAuthError || '');
   const [notice, setNotice] = useState('');
   const [awaitingApproval, setAwaitingApproval] = useState<string>('');
 
@@ -133,12 +142,18 @@ export function OnboardingWizard({
   const [targetSubscribers, setTargetSubscribers] = useState<string>('1000');
   const [postingFrequencyMonthly, setPostingFrequencyMonthly] = useState<string>('4');
 
+  // Sync the unlocked step forward when the server reports progress — but NEVER
+  // move backward. A stale `user.onboarding_step` (async prop update race, network
+  // retry, or refresh mid-flight) must not yank the user off a step they've already
+  // completed. Session progress (sessionMaxStep) is the floor; the server can only
+  // raise it.
   useEffect(() => {
-    const nextUnlocked = Math.max(1, Math.min(5, Number(user?.onboarding_step || 1)));
-    if (step > nextUnlocked) {
-      setStep(nextUnlocked);
-    }
-  }, [user?.onboarding_step, step]);
+    const nextServer = Math.max(1, Math.min(5, Number(user?.onboarding_step || 1)));
+    setSessionMaxStep((prev) => Math.max(prev, nextServer));
+    // Only advance forward: if the current step is beyond the newly-synced server
+    // step, keep the current step (it was completed this session).
+    setStep((cur) => (cur > Math.max(serverOnboardingStep, sessionMaxStep) ? cur : Math.max(serverOnboardingStep, sessionMaxStep)));
+  }, [user?.onboarding_step, serverOnboardingStep, sessionMaxStep]);
 
   async function loadSubscriptionPlans() {
     try {
@@ -332,6 +347,9 @@ export function OnboardingWizard({
       setError('Please select a primary content niche (exactly one required).');
       return;
     }
+    // Prevent duplicate submissions of the same step.
+    if (completingStepRef.current === 1 || loading) return;
+    completingStepRef.current = 1;
     setLoading(true);
     try {
       const res = await apiFetch('/onboarding/step', {
@@ -355,10 +373,13 @@ export function OnboardingWizard({
       });
       if (res.token) setStoredToken(res.token);
       if (res.user) onUpdatedUser(res.user);
+      // Record progress locally so a stale `user` prop cannot yank us backwards.
+      setSessionMaxStep((prev) => Math.max(prev, 2));
       setStep(2);
     } catch (err: any) {
       setError(err.message);
     } finally {
+      completingStepRef.current = null;
       setLoading(false);
     }
   }
@@ -398,6 +419,8 @@ export function OnboardingWizard({
     e.preventDefault();
     setError('');
     setNotice('');
+    if (completingStepRef.current === 2 || loading) return;
+    completingStepRef.current = 2;
     setLoading(true);
     try {
       const res = await apiFetch('/onboarding/step', {
@@ -406,10 +429,12 @@ export function OnboardingWizard({
       });
       if (res.token) setStoredToken(res.token);
       if (res.user) onUpdatedUser(res.user);
+      setSessionMaxStep((prev) => Math.max(prev, 3));
       setStep(3);
     } catch (err: any) {
       setError(err.message);
     } finally {
+      completingStepRef.current = null;
       setLoading(false);
     }
   }
@@ -418,6 +443,8 @@ export function OnboardingWizard({
     e.preventDefault();
     setError('');
     setNotice('');
+    if (completingStepRef.current === 3 || loading) return;
+    completingStepRef.current = 3;
     setLoading(true);
     try {
       const res = await apiFetch('/onboarding/step', {
@@ -431,10 +458,12 @@ export function OnboardingWizard({
       });
       if (res.token) setStoredToken(res.token);
       if (res.user) onUpdatedUser(res.user);
+      setSessionMaxStep((prev) => Math.max(prev, 4));
       setStep(4);
     } catch (err: any) {
       setError(err.message);
     } finally {
+      completingStepRef.current = null;
       setLoading(false);
     }
   }
@@ -443,6 +472,8 @@ export function OnboardingWizard({
     e.preventDefault();
     setError('');
     setNotice('');
+    if (completingStepRef.current === 4 || loading) return;
+    completingStepRef.current = 4;
     setLoading(true);
     try {
       const res = await apiFetch('/onboarding/step', {
@@ -455,10 +486,12 @@ export function OnboardingWizard({
       });
       if (res.token) setStoredToken(res.token);
       if (res.user) onUpdatedUser(res.user);
+      setSessionMaxStep((prev) => Math.max(prev, 5));
       setStep(5);
     } catch (err: any) {
       setError(err.message);
     } finally {
+      completingStepRef.current = null;
       setLoading(false);
     }
   }
@@ -467,6 +500,8 @@ export function OnboardingWizard({
     e.preventDefault();
     setError('');
     setNotice('');
+    if (completingStepRef.current === 5 || loading) return;
+    completingStepRef.current = 5;
     setLoading(true);
     try {
       const res = await apiFetch('/onboarding/step', {
@@ -479,6 +514,7 @@ export function OnboardingWizard({
       });
       if (res.token) setStoredToken(res.token);
       if (res.user) onUpdatedUser(res.user);
+      setSessionMaxStep((prev) => Math.max(prev, 5));
       if (res.awaitingPaymentApproval) {
         setAwaitingApproval(res.message || res.email || user?.email || '');
         setNotice(res.message || '');
@@ -497,6 +533,7 @@ export function OnboardingWizard({
     } catch (err: any) {
       setError(err.message);
     } finally {
+      completingStepRef.current = null;
       setLoading(false);
     }
   }
@@ -1218,6 +1255,13 @@ export function OnboardingWizard({
               <h2 className="text-lg font-bold">Step 3: YouTube Channel Verification</h2>
               <p className="text-xs text-slate-400 mt-0.5">
                 Verify your Google identity and link your YouTube channel so GEN V can track authentic subscriber growth.
+              </p>
+            </div>
+
+            <div className="flex items-start gap-2.5 p-3.5 rounded-xl bg-amber-500/10 border border-amber-500/35">
+              <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+              <p className="text-xs text-amber-200/90 leading-relaxed">
+                You must use the <span className="font-bold text-amber-300">same Google account</span> you used to create your Gen V account in Step 1. Your registered Google account is <span className="font-semibold text-white">{user?.email || '—'}</span>. If you select a different Google account, verification will be rejected.
               </p>
             </div>
 

@@ -447,6 +447,7 @@ onboardingRouter.post('/onboarding/step', requireAuth, async (req, res) => {
     channel_name: string | null;
     channel_handle: string | null;
     niche_count: number;
+    primary_niche_id: string | null;
   }>(
     `SELECT
        u.email,
@@ -459,6 +460,7 @@ onboardingRouter.post('/onboarding/step', requireAuth, async (req, res) => {
        p.onboarding_step,
        p.onboarding_completed,
        cp.membership_status,
+       cp.primary_niche_id,
        COALESCE(yc.google_oauth_verified, FALSE) AS google_oauth_verified,
        yc.channel_id,
        yc.channel_url,
@@ -491,9 +493,11 @@ onboardingRouter.post('/onboarding/step', requireAuth, async (req, res) => {
   const activeOrPendingSubmission = subRes.rows[0] || null;
   const isApprovedOrWaived = ['ACTIVE', 'WAIVED'].includes(cur.membership_status);
   const hasSubmittedPayment = Boolean(activeOrPendingSubmission) || isApprovedOrWaived;
+  const hasNicheSelection =
+    cur.primary_niche_id !== null || cur.niche_count >= 1;
   const isStep1Verified =
     Boolean(cur.full_name && cur.display_name && cur.phone_encrypted) &&
-    cur.niche_count >= 1 &&
+    hasNicheSelection &&
     Boolean(cur.ndpa_consent && cur.terms_accepted);
   const isYouTubeVerified = Boolean(cur.google_id && cur.google_oauth_verified && cur.channel_id);
 

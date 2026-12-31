@@ -412,6 +412,7 @@ export function App() {
         }}
         onSwitchLinkedAccount={handleSwitchLinkedAccount}
         onLogout={handleLogout}
+        initialAuthError={bootError}
       />
     );
   }

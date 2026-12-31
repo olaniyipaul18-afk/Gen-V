@@ -4916,6 +4916,20 @@ async function provisionOrAuthenticateGoogleUser(params) {
         "This YouTube channel is already verified and linked to another GEN V account."
       );
     }
+    const regIdentity = await query(
+      `SELECT u.google_id, gi.google_sub
+       FROM users u
+       LEFT JOIN google_identities gi ON gi.user_id = u.id
+       WHERE u.id = $1`,
+      [uid]
+    );
+    const regRow = regIdentity.rows[0];
+    const registeredGoogleSub = regRow?.google_sub || regRow?.google_id || null;
+    if (registeredGoogleSub && googleId !== registeredGoogleSub) {
+      throw new Error(
+        "Google Account Mismatch: You selected a different Google account from the one used to create your Gen V account. Please switch to the same Google account you used during registration to connect and verify your YouTube channel."
+      );
+    }
     await query(
       `UPDATE users
        SET google_id = COALESCE(google_id, $2),
@@ -6267,6 +6281,7 @@ onboardingRouter.post("/onboarding/step", requireAuth, async (req, res) => {
        p.onboarding_step,
        p.onboarding_completed,
        cp.membership_status,
+       cp.primary_niche_id,
        COALESCE(yc.google_oauth_verified, FALSE) AS google_oauth_verified,
        yc.channel_id,
        yc.channel_url,
@@ -6297,7 +6312,8 @@ onboardingRouter.post("/onboarding/step", requireAuth, async (req, res) => {
   const activeOrPendingSubmission = subRes.rows[0] || null;
   const isApprovedOrWaived = ["ACTIVE", "WAIVED"].includes(cur.membership_status);
   const hasSubmittedPayment = Boolean(activeOrPendingSubmission) || isApprovedOrWaived;
-  const isStep1Verified = Boolean(cur.full_name && cur.display_name && cur.phone_encrypted) && cur.niche_count >= 1 && Boolean(cur.ndpa_consent && cur.terms_accepted);
+  const hasNicheSelection = cur.primary_niche_id !== null || cur.niche_count >= 1;
+  const isStep1Verified = Boolean(cur.full_name && cur.display_name && cur.phone_encrypted) && hasNicheSelection && Boolean(cur.ndpa_consent && cur.terms_accepted);
   const isYouTubeVerified = Boolean(cur.google_id && cur.google_oauth_verified && cur.channel_id);
   if (stepNum === 1) {
     const {

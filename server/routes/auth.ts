@@ -432,6 +432,27 @@ async function provisionOrAuthenticateGoogleUser(params: {
       );
     }
 
+    // Google Account Consistency Check (Step 1 vs Step 3).
+    // The Google account used to authenticate at Step 3 MUST be the same account
+    // used to create the Gen V account at Step 1. We compare the stable,
+    // non-user-editable Google subject ID (google_sub) recorded at registration
+    // against the subject returned by the current OAuth exchange. Email alone is
+    // not trusted for identity matching because it is user-editable.
+    const regIdentity = await query<{ google_id: string | null; google_sub: string | null }>(
+      `SELECT u.google_id, gi.google_sub
+       FROM users u
+       LEFT JOIN google_identities gi ON gi.user_id = u.id
+       WHERE u.id = $1`,
+      [uid]
+    );
+    const regRow = regIdentity.rows[0];
+    const registeredGoogleSub = regRow?.google_sub || regRow?.google_id || null;
+    if (registeredGoogleSub && googleId !== registeredGoogleSub) {
+      throw new Error(
+        'Google Account Mismatch: You selected a different Google account from the one used to create your Gen V account. Please switch to the same Google account you used during registration to connect and verify your YouTube channel.'
+      );
+    }
+
     await query(
       `UPDATE users
        SET google_id = COALESCE(google_id, $2),
